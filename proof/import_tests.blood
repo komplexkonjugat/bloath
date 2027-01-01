@@ -18,7 +18,7 @@ test "independent graph elaboration rebases names, notation and bodies in revers
     // Both exports draw from one remaining graph allowance, after sharing.
     let tree = parse("theorem n -> Nat { 1 }",false)?
     for limit in [0u64,1,3,4] {
-        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() } }
+        let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() } }
         if limit == 4 { assert e.compile_items(tree,limit)?.nodes == 4 }
         else { assert (try e.compile_items(tree,limit)) is .Err(Diagnostic { code: "limit" }) }
     }
@@ -84,9 +84,7 @@ test "opaque Nat witnesses can change under one graph identity without becoming 
             text[2] = "theorem indirect -> S(5) == $n { refl }"
             let target = elaborate_graph(edges,text,true)?
             graph[2].spec = target.graph[2].spec.clone()
-            let forged = encode_graph(graph)?
-            let raw = decode_graph(forged.statements.view_of(),forged.evidence.view_of())?
-            assert (try oath.core.check_graph(raw)) is .Err(oath.core.Rejection { slot: 2, reason: .TypeMismatch })
+            assert (try encode_graph(graph)) is .Err(_)
         }
     }
 }

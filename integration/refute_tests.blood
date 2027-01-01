@@ -25,21 +25,25 @@ test "refute rechecks the exact baseline totality graph before reporting a fresh
     let why = refused.get("reason")?.as_str() ?? ""
     assert why.contains("baseline totality") && why.contains("oath.lock") && why.contains("pin") && !why.contains("--proof")
     let args: Vec<str> = ["refute","varint.blood",name.clone(),"--budget","0","--counterexample","0","--cache","certs"]
-    let graph = oath.proof.decode_graph(std.sys.Fs.read("$base.ogs")?.view_of(),std.sys.Fs.read("$base.ogp")?.view_of())?
+    let graph = oath.proof.decode_graph(std.sys.Fs.read("$base.oks")?.view_of(),std.sys.Fs.read("$base.okp")?.view_of())?
     let last = graph.len()-1
     // Both mutations are well-framed. The first changes the goal and
     // the second preserves it but fails the fresh kernel check.
     for edit in 0..3 {
         let changed = graph.clone()
         if edit == 0 { changed[last].spec.entries[0].name = "different" }
-        if edit == 1 { changed[last].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] } }
+        if edit == 1 {
+            changed[last].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+            assert (try oath.proof.encode_graph(changed)) is .Err
+            continue
+        }
         let frames = oath.proof.encode_graph(changed)?
-        std.sys.Fs.write_atomic("$base.ogs",frames.statements.view_of())?
-        std.sys.Fs.write_atomic("$base.ogp",frames.evidence.view_of())?
+        std.sys.Fs.write_atomic("$base.oks",frames.statements.view_of())?
+        std.sys.Fs.write_atomic("$base.okp",frames.evidence.view_of())?
         if edit == 2 { break }
         let bad = report(exe,dir,args.clone(),2)?
         let reason = bad.get("reason")?.as_str() ?? ""
-        assert reason.contains(if edit == 0 { "reconstructed reference" } else { "core rejected" })
+        assert reason.contains("reconstructed reference")
     }
     let found = report(exe,dir,move args,1)?
     assert found.get("subject")? != warm.get("subject")? && found.get("graph")? == warm.get("graph")?

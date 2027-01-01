@@ -101,7 +101,7 @@ test "native scan finds the first true flag in every array with marked and stock
         std.sys.Fs.write_atomic("$dir/driver.blood",FLAG_DRIVER)?
         if tool == "blood" { std.sys.Fs.write_atomic("$dir/first.blood",plain)? }
         else { std.sys.Fs.write_atomic("$dir/first.blood",src)? }
-        let r = report(exe,dir,["prove",".","example.first","--cache","cache","--out","first.ocp"],0)?
+        let r = report(exe,dir,["prove",".","example.first","--cache","cache","--out","first.okp"],0)?
         let version = report(exe,dir,["--version"],0)?
         assert r.get("iteration_base")? == version.get("iteration_base")?
         assert r.get("arithmetic_base")? == version.get("arithmetic_base")?
@@ -109,7 +109,7 @@ test "native scan finds the first true flag in every array with marked and stock
         let digest = r.get("bir")?.as_str() ?? ""
         assert digest.len == 64
         digests.push(digest.clone())
-        let cold = report(exe,dir,["replay",".","example.first","first.ocp","--dump"],0)?
+        let cold = report(exe,dir,["replay",".","example.first","first.okp","--dump"],0)?
         let goals = cold.get("goals")?.as_str() ?? ""
         assert cold.get("proof")? == r.get("proof")? && goals.contains("visits(Nat,")
         assert goals.contains("FirstHit(8,") && goals.contains("Exact(True,") && goals.contains("Live(True,")

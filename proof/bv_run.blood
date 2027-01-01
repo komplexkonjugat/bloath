@@ -4,17 +4,17 @@ namespace oath.proof
 
 // Only the continuation below introduces these pairs of binders. Read
 // one defining equation at a time; never inline the preceding stages.
-priv fn Elab.bv_local(mut e: Elab, x: u32) -> Quoted fails { oath.core.Refusal } {
+priv fn Elab.bv_local(mut e: Elab, x: u32) -> Quoted fails { oath.surface.Refusal } {
     let same = Quoted { value: x }
     let .Var(i) = e.k.at(x) else { return same }
     if i == 0 || i.to_u64() >= e.locals.len() { return same }
     let pos = e.locals.len()-i.to_u64()
     if e.locals[pos] != "#word" { return same }
-    let .App { argument, .. } = e.k.at(e.k.context[pos]) else { fail oath.core.Refusal.Malformed }
+    let .App { argument, .. } = e.k.at(e.k.context[pos]) else { fail oath.surface.Refusal.Malformed }
     Quoted { value: e.lift(argument,i)?, path: .Some(e.k.emit(.Var(i-1))?) }
 }
 
-fn Elab.bv_stage(mut e: Elab, x: u32) -> Quoted fails { Diagnostic, oath.core.Refusal } {
+fn Elab.bv_stage(mut e: Elab, x: u32) -> Quoted fails { Diagnostic, oath.surface.Refusal } {
     let q = e.bv_local(x)?
     if q.path is .Some { return q }
     // The mask can be outside the binder holding a checked sum.
@@ -39,7 +39,7 @@ priv fn Recipe.positive_divisor(mut d: Recipe, n: u64, source: u32, eq: u32) -> 
 }
 
 fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let bad = problem(e.at,"arithmetic","cannot establish the checked word bound")
     if w == 0 || w > 64 { fail bad }
@@ -107,14 +107,14 @@ fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64
 }
 
 priv fn Elab.bv_guard(mut e: Elab, p: u32, test_id: u32, tail: u32, rest: u32) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let c = e.spine(test_id)?
     let bad = problem(e.at,"arithmetic","expected a checked shift, divisor, sum, product or subtraction guard")
     if c.args.len() != 2 { fail bad }
     let x = c.args[0]
     let y = c.args[1]
-    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let d = Recipe { at: e.at, limit: oath.surface.MAX_NODES }
     let inputs: Vec<u32> = []
     if c.name is "machine.lt" | "order.lt" {
         let (a,u,ax) = e.bv_operand(mut d,mut inputs,x)?
@@ -137,7 +137,7 @@ priv fn Elab.bv_guard(mut e: Elab, p: u32, test_id: u32, tail: u32, rest: u32) -
 }
 
 priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, depth: u64) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
     let at = e.at
@@ -252,7 +252,7 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
 // A run lemma can leave a symbolic saturation in a branch. Fold only
 // scalar bindings, preserving their continuations including every guard.
 priv fn Elab.bv_bindings(mut e: Elab, left: u32, right: u32, hint: Spine, proof: u32, depth: u64) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
     if (try e.spine(right)) is .Ok(op) && op.name is "machine.guard" | "run.guard" &&
@@ -270,7 +270,7 @@ priv fn Elab.bv_bindings(mut e: Elab, left: u32, right: u32, hint: Spine, proof:
 }
 
 fn Elab.bv_run(mut e: Elab, tree: Syntax, at: Position, run: Spine, args: Vec<u64>) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let bad = problem(at,"arithmetic","expected Returns(exact(n),run), by_bv(finite) or by_bv(equivalence,saturation)")
     if run.args.len() != 2 { fail bad }

@@ -28,13 +28,13 @@ fn Elab.bv_window_target(e: Elab, value: u32) -> Option<Spine> {
     if target.name == "suffix.saturate" && target.args.len() == 3 { .Some(move target) } else { .None }
 }
 
-fn Elab.bv_path(mut e: Elab, q: Quoted) -> u32 fails { oath.core.Refusal } {
+fn Elab.bv_path(mut e: Elab, q: Quoted) -> u32 fails { oath.surface.Refusal } {
     if q.path is .Some(p) { return p }
     e.same_nat(q.value)?
 }
 
 fn Elab.bv_trans(mut e: Elab, source: u32, via: Quoted, last: Quoted) -> Quoted
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let a = via.path ?? return last
     let b = last.path ?? return via
@@ -45,7 +45,7 @@ fn Elab.bv_trans(mut e: Elab, source: u32, via: Quoted, last: Quoted) -> Quoted
 // Match the actual eliminator against the *statement* of the fold
 // theorem. In particular neither the step nor its Boolean operator is
 // inferred from the width, the use site or the expected answer.
-fn Elab.bv_operator(mut e: Elab, id: u32) -> Quoted fails { Diagnostic, oath.core.Refusal } {
+fn Elab.bv_operator(mut e: Elab, id: u32) -> Quoted fails { Diagnostic, oath.surface.Refusal } {
     let unchanged = Quoted { value: id }
     let .App { callee, argument } = e.k.at(id) else { return unchanged }
     let head = callee
@@ -64,8 +64,8 @@ fn Elab.bv_operator(mut e: Elab, id: u32) -> Quoted fails { Diagnostic, oath.cor
 
 // Check the beta step while the operator is neutral. Instantiating that
 // proof then exposes the body without reducing a 64-bit eliminator.
-fn Elab.bv_beta(mut e: Elab, f: u32, result: u32, arg: u32) -> u32 fails { Diagnostic, oath.core.Refusal } {
-    let .Lam { domain, body } = e.k.at(f) else { fail oath.core.Refusal.Malformed }
+fn Elab.bv_beta(mut e: Elab, f: u32, result: u32, arg: u32) -> u32 fails { Diagnostic, oath.surface.Refusal } {
+    let .Lam { domain, body } = e.k.at(f) else { fail oath.surface.Refusal.Malformed }
     let r = e.lift(result,1)?
     let p = e.builtin(.Refl,[r,body])?
     let proof = e.lemma("radix.beta_at",[e.lift(domain,1)?,r,e.lift(f,1)?,e.k.emit(.Var(0))?,body,p])?
@@ -73,7 +73,7 @@ fn Elab.bv_beta(mut e: Elab, f: u32, result: u32, arg: u32) -> u32 fails { Diagn
 }
 
 priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let .Ok(s) = try e.spine(f) else { return .None }
     if s.name == "words.bit_zip" && s.args.len() == 2 {
@@ -104,7 +104,7 @@ priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
 // Close a doubling step before substituting the shared result. The next
 // application then sees saturate(w,x,i), never two copies of the prefix.
 priv fn Elab.bv_window(mut e: Elab, id: u32, q: Quoted, target: Spine) -> Quoted
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let .Ok(op) = try e.spine(q.value) else { return q }
     if op.name != "words.bor" || op.args.len() != 3 || target.args.len() != 3 { return q }
@@ -122,7 +122,7 @@ priv fn Elab.bv_window(mut e: Elab, id: u32, q: Quoted, target: Spine) -> Quoted
     if i >= 64 || i >= e.bv_num(target.args[2])? || e.bv_shift(a[2],a[1])? != 1u64 << i {
         fail problem(e.at,"arithmetic","expected a doubling shift")
     }
-    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let d = Recipe { at: e.at, limit: oath.surface.MAX_NODES }
     let (shift,p) = d.bv_radix(i,false)?
     let t = d.put(.Input(2))?
     let h = d.use("suffix.saturate_step",[d.put(.Input(0))?,d.put(.Input(1))?,d.literal(i)?,t,d.literal(shift)?,
@@ -135,7 +135,7 @@ priv fn Elab.bv_window(mut e: Elab, id: u32, q: Quoted, target: Spine) -> Quoted
 }
 
 fn Elab.bv_quote(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
     if view.seen.get_cloned(id) is .Some(q) { return q }
@@ -146,7 +146,7 @@ fn Elab.bv_quote(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
 }
 
 priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let same = Quoted { value: id }
     let .App { callee, argument } = e.k.at(id) else { return same }
@@ -191,8 +191,8 @@ priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Qu
         raw.path = .Some(e.transport(path,fiber,e.same_nat(id)?)?.term)
     }
     let step = if alias is .Some(v) { e.bv_trans(id,raw,v)? } else { raw }
-    let .App { callee: fx, argument: y } = e.k.at(step.value) else { fail oath.core.Refusal.Malformed }
-    let .App { callee: g, argument: x } = e.k.at(fx) else { fail oath.core.Refusal.Malformed }
+    let .App { callee: fx, argument: y } = e.k.at(step.value) else { fail oath.surface.Refusal.Malformed }
+    let .App { callee: g, argument: x } = e.k.at(fx) else { fail oath.surface.Refusal.Malformed }
     let u = e.bv_quote(x,mut view,depth)?
     let v = e.bv_quote(y,mut view,depth)?
     if u.path is .None && v.path is .None { return step }

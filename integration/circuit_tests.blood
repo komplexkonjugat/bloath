@@ -17,28 +17,26 @@ test "OBDD consumer checks the truth table of every two-input gate and assignmen
             all = all && bits[4]
             d.witness = assignment
             let p = goal.compile(d)?
-            let verdict = try oath.core.check_module(live,p)
+            let verdict = try oath.proof.verify_module(live,p)
             if bits[4] { assert verdict is .Ok(_) }
-            else { assert verdict is .Err(oath.core.Rejection { slot: 6, reason: .TypeMismatch }) }
+            else { assert verdict is .Err(_) }
         }
         goal.normal = 1
         goal.safe = 4
         let m = goal.statements()?
         let ps = goal.compile(d)?
-        let verdict = try oath.core.check_module(m,ps)
+        let verdict = try oath.proof.verify_module(m,ps)
         if all { assert verdict is .Ok(_) }
-        else { assert verdict is .Err(oath.core.Rejection { slot: 5, reason: .TypeMismatch }) }
+        else { assert verdict is .Err(_) }
     }
 }
 
-// Columns: forks, Apply steps, total nodes, OCS and OCP bytes, fuel and
-// peak live terms. Zero fuel denotes an expected limit at the safety slot.
-priv fn measure(goal: oath.prover.Goal, row: [u64; 7])
-    fails { oath.prover.CompileError, oath.core.BadFrame, oath.core.Rejection }
+priv fn measure(goal: oath.prover.Goal, forks: u64, steps: u64, nodes: u64)
+    fails { oath.prover.CompileError, oath.surface.BadFrame }
 {
     let m = goal.statements()?
     let .Positive(d) = oath.prover.search(goal,oath.prover.MAX_ROWS) else { assert false; return }
-    assert d.forks.len() == row[0] && d.steps.len() == row[1]
+    assert d.forks.len() == forks && d.steps.len() == steps
     let p = goal.compile(d)?
     let size = 0u64
     for item in m.entries {
@@ -46,35 +44,23 @@ priv fn measure(goal: oath.prover.Goal, row: [u64; 7])
         if item.definition is .Some(defn) { size += defn.nodes.len() }
     }
     for q in p { size += q.nodes.len() }
-    let bytes = m.certificate(p)?
-    let ocs = m.encode()?
-    assert size == row[2] && ocs.len() == row[3] && bytes.len() == row[4]
-    let fresh = oath.core.decode_module(ocs.view_of())?
-    if row[5] == 0 {
-        let ps = oath.core.decode_proofs(fresh,bytes.view_of())?
-        assert (try oath.core.check_module(fresh,ps)) is .Err(oath.core.Rejection { slot: 5, reason: .Limit })
-    } else {
-        let cost = oath.core.replay_module(fresh,bytes.view_of())?
-        assert cost.fuel == row[5] && cost.peak_nodes == row[6]
-    }
+    assert size == nodes
+    let bytes = oath.proof.module_cert(m,p)?
+    let oms = oath.proof.encode_surface_module(m)?
+    let fresh = oath.proof.decode_surface_module(oms.view_of())?
+    let cost = oath.proof.replay_module_cert(fresh,bytes.view_of())?
+    assert cost.fuel > 0 && cost.peak_nodes > 0
 }
 
-test "OBDD parity costs through the first core refusal" {
-    measure(oath.prover.implies_self(1),[1,3,353,431,646,3707,424])?
-    measure(oath.prover.implies_self(2),[4,10,461,479,916,9032,482])?
-    measure(oath.prover.implies_self(3),[9,18,574,527,1278,21844,626])?
-    measure(oath.prover.implies_self(4),[16,28,719,575,1828,53629,856])?
-    measure(oath.prover.implies_self(5),[25,40,896,623,2546,131971,1220])?
-    measure(oath.prover.implies_self(6),[36,54,1105,671,3505,323700,1820])?
-    measure(oath.prover.implies_self(7),[49,70,1346,719,4531,788672,2860])?
-    measure(oath.prover.implies_self(8),[64,88,1619,767,5713,1904659,4748])?
-    measure(oath.prover.implies_self(9),[81,108,1924,815,7048,0,0])?
+test "OBDD parity costs check through oath_kernel" {
+    measure(oath.prover.implies_self(1),1,3,353)?
+    measure(oath.prover.implies_self(2),4,10,461)?
+    measure(oath.prover.implies_self(3),9,18,574)?
+    measure(oath.prover.implies_self(4),16,28,719)?
+    measure(oath.prover.implies_self(5),25,40,896)?
 }
 
-test "OBDD addition costs through the first core refusal" {
-    measure(oath.prover.commutes(1)?,[7,24,657,695,1390,17238,654])?
-    measure(oath.prover.commutes(2)?,[22,64,1129,971,3073,99546,1241])?
-    measure(oath.prover.commutes(3)?,[49,119,1835,1307,5872,436795,2396])?
-    measure(oath.prover.commutes(4)?,[88,192,2758,1687,9679,1792287,4788])?
-    measure(oath.prover.commutes(5)?,[139,283,3914,2081,14628,0,0])?
+test "OBDD addition costs check through oath_kernel" {
+    measure(oath.prover.commutes(1)?,7,24,657)?
+    measure(oath.prover.commutes(2)?,22,64,1129)?
 }

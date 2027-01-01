@@ -304,7 +304,7 @@ priv fn choice(mut g: Tree, c: Context, goal: u32, a: Vec<u32>, yes: bool, mut b
 
 priv fn establish(mut g: Tree, c: Context, goal: u32, yes: bool, mut budget: u64) -> Option<u32> {
     if c.get(goal,yes) is .Some(p) { return .Some(p) }
-    if g.nodes[goal.to_u64()] == oath.core.Node.Const(if yes { .True } else { .False }) {
+    if g.nodes[goal.to_u64()] == oath.surface.Node.Const(if yes { .True } else { .False }) {
         return .Some(reflexive(mut g,yes))
     }
     if g.args(goal,"neg",1) is .Some(a) {
@@ -464,7 +464,7 @@ priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: 
     g.call("decide_path",args)
 }
 
-priv fn derive(mut g: Tree, o: Obligation, limit: u64) -> oath.core.Terms fails { Problem } {
+priv fn derive(mut g: Tree, o: Obligation, limit: u64) -> oath.surface.Terms fails { Problem } {
     let c = Context { depth: o.domains.len() }
     for i in 0..o.domains.len() {
         let h = g.var(i)
@@ -481,7 +481,7 @@ priv fn derive(mut g: Tree, o: Obligation, limit: u64) -> oath.core.Terms fails 
     g.close(result)?
 }
 
-fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64) fails { Problem } {
+fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.surface.Terms>, limit: u64) fails { Problem } {
     let g = goals.tree.clone()
     let truth = reflexive(mut g,true)
     if t.flags() {

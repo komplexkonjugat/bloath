@@ -11,7 +11,7 @@ test "only consumer attachments can omit a role signature, in the designated ord
     assert ps == attachment(m,2,long)?
     let both = elaborate(prefix)?.proofs
     both.append_move(move ps)
-    let _ = oath.core.check_module(m,both)?
+    let _ = verify_module(m,both)?
     for bad in ["",entry.clone(),live.clone(),"$live $entry","$entry $entry","$short $live","$short theorem hidden -> Nat { 0 }",
         "attach domain := same $live","attach swap := same $live","attach entry(x: Nat) := refl $live",
         "attach entry := ? $live","attach entry := True $live","attach entry := live $live",
@@ -33,7 +33,7 @@ test "only consumer attachments can omit a role signature, in the designated ord
     }
 }
 
-priv fn attached_graph(helper: str, root: str, goals: oath.core.Module) -> GraphCandidate fails { Diagnostic } {
+priv fn attached_graph(helper: str, root: str, goals: oath.surface.Module) -> GraphCandidate fails { Diagnostic } {
     let imports: Vec<Imports> = [
         Imports { name: "spec" },Imports { name: "helper", deps: [0] },Imports { name: "goal", deps: [0,1] }
     ]
@@ -44,15 +44,15 @@ test "graph roles see checked helpers and earlier roles but never leak into impo
     let helper = "theorem identity(n: Nat) -> n == n { refl }"
     let long = "theorem domain -> value == value { helper.identity(value) }
                 theorem expected -> value == 0 { goal.domain }"
-    let original = attached_graph(helper,long,oath.core.Module {})?
+    let original = attached_graph(helper,long,oath.surface.Module {})?
     let goals = original.graph[2].spec
     let short = "attach domain := helper.identity(value)\nattach expected := goal.domain"
     let c = attached_graph(helper,short,goals)?
-    let _ = oath.core.check_graph(c.graph)?
+    let _ = verify_graph(c.graph)?
     let a = encode_graph(original.graph)?
     let b = encode_graph(c.graph)?
     assert a.statements == b.statements && a.evidence == b.evidence
-    assert (try attached_graph(helper,short,oath.core.Module {})) is .Err
+    assert (try attached_graph(helper,short,oath.surface.Module {})) is .Err
     assert (try attached_graph(short,long,goals)) is .Err(Diagnostic { code: "attachment" })
     for bad in ["goal.domain","goal.expected","helper.missing","missing.identity(value)","identity(True)"] {
         assert (try attached_graph(helper,short.replace("helper.identity(value)",bad),goals)) is .Err

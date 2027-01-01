@@ -5,7 +5,7 @@ namespace oath
 
 struct ViewComparison { left: ViewSide, right: ViewSide, subject: [u8;32] }
 
-fn view_comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter)
+fn view_comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, graph: Vec<oath.surface.Segment>, mut meter: Meter)
     -> ViewComparison needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "expected the same immutable caller with one selected scalar definition on each side" }
@@ -26,10 +26,10 @@ fn view_comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions,
     ViewComparison { left, right, subject: pair.key }
 }
 
-fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64, mut meter: Meter) -> Vec<oath.core.Segment>
+fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64, mut meter: Meter) -> Vec<oath.surface.Segment>
     needs { std.sys.Fs } fails { Problem }
 {
-    let a = if file.ends_with(".ogp") { read_artifact(file)? } else { s.attachment(p,file,budget,mut meter)? }
+    let a = if file.ends_with(".okp") { read_artifact(file)? } else { s.attachment(p,file,budget,mut meter)? }
     let graph = a.decode()?
     s.check(graph,graph.len()-1)?
     graph
@@ -37,14 +37,14 @@ fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64, mut meter:
 
 // Each address refers to the actual relocated definition or theorem,
 // never a name supplied by an attachment. The last dependency order is
-// exactly the global order (enforced independently by check_graph).
-priv fn leaf_slot(graph: Vec<oath.core.Segment>, i: u64) -> u32 fails { Problem } {
+// exactly the global order (enforced independently by oath_kernel).
+priv fn leaf_slot(graph: Vec<oath.surface.Segment>, i: u64) -> u32 fails { Problem } {
     let j = graph[i].deps[2]
     start_slot(graph,j+1)?-1
 }
 
-fn ViewComparison.equation(c: ViewComparison, graph: Vec<oath.core.Segment>, i: u64, j: u64)
-    -> oath.core.Segment fails { Problem }
+fn ViewComparison.equation(c: ViewComparison, graph: Vec<oath.surface.Segment>, i: u64, j: u64)
+    -> oath.surface.Segment fails { Problem }
 {
     let bad = Problem { why: "expected distinct ordered caller roots" }
     if i == j || i >= graph.len() || j >= graph.len() { fail bad }
@@ -65,7 +65,7 @@ fn ViewComparison.equation(c: ViewComparison, graph: Vec<oath.core.Segment>, i: 
     let equal = g.call("EqualRuns",[left,right])
     let ty = g.bind_all(domains,equal,true)
     let name = "equiv_${std.enc.base32_str(c.subject,.StandardNoPad)}"
-    let spec = oath.core.Module { entries: [oath.core.Declaration { name, statement: g.close(ty)? }] }
+    let spec = oath.surface.Module { entries: [oath.surface.Declaration { name, statement: g.close(ty)? }] }
     let args: Vec<u32> = [f,g.node(.Global(x-2)),h,g.node(.Global(y-2))]
     let inputs = xs.clone()
     inputs.push(g.var(xs.len()))
@@ -75,7 +75,7 @@ fn ViewComparison.equation(c: ViewComparison, graph: Vec<oath.core.Segment>, i: 
     let swap = start_slot(graph,graph[i].deps[1])?+2
     let result = g.apply_slot(swap,args)
     let proof = g.bind_all(domains,result,false)
-    oath.core.Segment { deps: [a.prefix.len()-1,i,j], spec, proofs: [g.close(proof)?] }
+    oath.surface.Segment { deps: [a.prefix.len()-1,i,j], spec, proofs: [g.close(proof)?] }
 }
 
 fn ViewComparison.compose(c: ViewComparison, p: Program, q: Program, opt: EquivOptions, mut meter: Meter)
@@ -90,11 +90,11 @@ fn ViewComparison.compose(c: ViewComparison, p: Program, q: Program, opt: EquivO
         let root = c.equation(graph,i,j)?
         graph.push(move root)
         artifact_of(graph)?
-    } catch { oath.core.BadFrame { why } => fail Problem { why }, _ => ? }
+    } catch { oath.surface.BadFrame { why } => fail Problem { why }, _ => ? }
 }
 
-fn ViewComparison.check(c: ViewComparison, graph: Vec<oath.core.Segment>, mut r: EquivReport, dump: bool)
-    -> oath.core.GraphUsage fails { Problem }
+fn ViewComparison.check(c: ViewComparison, graph: Vec<oath.surface.Segment>, mut r: EquivReport, dump: bool)
+    -> oath.surface.GraphUsage fails { Problem }
 {
     let bad = Problem { why: "expected the reconstructed ordered substitution theorem" }
     if graph.len() == 0 { fail bad }

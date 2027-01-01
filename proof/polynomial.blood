@@ -14,7 +14,7 @@ priv struct Polynomial {
 @derive(Copy)
 priv struct Normal { term: u32, proof: u32 }
 
-priv fn Polynomial.rank(mut p: Polynomial, mut e: Elab, x: u32) -> u64 fails { oath.core.Refusal } {
+priv fn Polynomial.rank(mut p: Polynomial, mut e: Elab, x: u32) -> u64 fails { oath.surface.Refusal } {
     for i in 0..p.atoms.len() {
         if e.matches(x,p.atoms[i],0,0,0)? { return i }
     }
@@ -28,13 +28,13 @@ priv fn operands(e: Elab, id: u32, op: u32) -> Option<(u32,u32)> {
     if e.k.at(f) == e.k.at(op) { .Some((a,b)) } else { .None }
 }
 
-priv fn apply2(mut e: Elab, op: u32, a: u32, b: u32) -> u32 fails { oath.core.Refusal } {
+priv fn apply2(mut e: Elab, op: u32, a: u32, b: u32) -> u32 fails { oath.surface.Refusal } {
     let f = e.call(op,a)?
     e.call(f,b)?
 }
 
 priv fn Polynomial.merge(mut p: Polynomial, mut e: Elab, op: u32, x: u32, y: u32, depth: u64)
-    -> Normal fails { Diagnostic, oath.core.Refusal }
+    -> Normal fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
     let add = op == p.plus
@@ -70,7 +70,7 @@ priv fn Polynomial.merge(mut p: Polynomial, mut e: Elab, op: u32, x: u32, y: u32
 }
 
 priv fn Polynomial.distribute(mut p: Polynomial, mut e: Elab, x: u32, y: u32, depth: u64)
-    -> Normal fails { Diagnostic, oath.core.Refusal }
+    -> Normal fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
     if x == p.zero { return Normal { term: p.zero, proof: e.lemma("product.zero_mul",[y])? } }
@@ -90,7 +90,7 @@ priv fn Polynomial.distribute(mut p: Polynomial, mut e: Elab, x: u32, y: u32, de
 }
 
 priv fn Polynomial.reduce(mut p: Polynomial, mut e: Elab, id: u32, depth: u64)
-    -> Normal fails { Diagnostic, oath.core.Refusal }
+    -> Normal fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
     if e.k.at(id) is .Const(.Zero) { return Normal { term: p.zero, proof: e.same_nat(p.zero)? } }
@@ -114,7 +114,7 @@ priv fn Polynomial.reduce(mut p: Polynomial, mut e: Elab, id: u32, depth: u64)
     Normal { term: r.term, proof: e.lemma("polynomial.combine",args)? }
 }
 
-fn Elab.polynomial(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+fn Elab.polynomial(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.surface.Refusal } {
     let ty = goal ?? fail problem(at,"goal","`by_poly` needs an expected equality")
     let xs = e.family(at,ty,.Id,3)?
     let z = e.k.emit(.Const(.Zero))?

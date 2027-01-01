@@ -92,12 +92,12 @@ fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
 
 // A numeric hint alone cannot change a symbolic operand or an interval
 // endpoint. Produce a path from the actual term to its binary spelling.
-fn Elab.radix_path(mut e: Elab, id: u32, r: RadixForm) -> Path fails { Diagnostic, oath.core.Refusal } {
-    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+fn Elab.radix_path(mut e: Elab, id: u32, r: RadixForm) -> Path fails { Diagnostic, oath.surface.Refusal } {
+    let d = Recipe { at: e.at, limit: oath.surface.MAX_NODES }
     let ones = r.ones && !r.successor
     let (n,h) = if e.slots.contains("normalize.mask_step") { d.radix(r.width,ones)? }
                 else { d.bv_radix(r.width,ones)? }
-    let right = e.binary(e.digits ?? fail oath.core.Refusal.Malformed,n)?
+    let right = e.binary(e.digits ?? fail oath.surface.Refusal.Malformed,n)?
     let carrier = e.k.emit(.Const(.Nat))?
     let proof = e.recipe_term(d,h)?
     if r.successor {
@@ -125,10 +125,10 @@ priv fn Spine.word_operation(s: Spine) -> bool {
 }
 
 priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u32>, depth: u64) -> u64
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     e.walk(depth)?
-    if g.nodes.len() >= oath.core.MAX_SOURCE { fail problem(e.at,"limit","word expression too large") }
+    if g.nodes.len() >= oath.surface.MAX_SOURCE { fail problem(e.at,"limit","word expression too large") }
     let node = if e.word_literal(id) is .Some(n) {
         let binary = if e.k.at(id) is .App { callee, .. } { e.k.at(callee) is .Global(_) } else { false }
         WordExpr { op: if binary { "binary" } else { "literal" }, number: n }
@@ -152,7 +152,7 @@ priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u
 }
 
 fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .None)
-    -> WordGoal fails { Diagnostic, oath.core.Refusal }
+    -> WordGoal fails { Diagnostic, oath.surface.Refusal }
 {
     if width == 0 || width > 64 { fail problem(e.at,"arithmetic","word width must be between 1 and 64") }
     let head = e.spine(ty)?
@@ -182,18 +182,18 @@ fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .Non
 }
 
 fn Elab.by_word(mut e: Elab, at: Position, goal: Option<u32>, width: u64 = 64) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let ty = goal ?? fail problem(at,"goal","`by_word` needs an expected proposition")
     let g = e.word_goal(ty,width)?
-    let d = Recipe { at, limit: oath.core.MAX_NODES }
+    let d = Recipe { at, limit: oath.surface.MAX_NODES }
     let root = d.word(g)?
     e.emit_recipe(d,root)?
 }
 
 // Bridge the binary radix proof to the literal used by Recipe.interval at
 // Nat, before transporting the whole interval under its dependent binders.
-priv fn Elab.endpoint(mut e: Elab, source: u32, n: u64) -> Option<Path> fails { Diagnostic, oath.core.Refusal } {
+priv fn Elab.endpoint(mut e: Elab, source: u32, n: u64) -> Option<Path> fails { Diagnostic, oath.surface.Refusal } {
     if e.radix_form(source) is .Some(r) {
         let path = e.radix_path(source,r)?
         let proof = e.symmetry(path)?.term
@@ -212,7 +212,7 @@ priv fn Elab.endpoint(mut e: Elab, source: u32, n: u64) -> Option<Path> fails { 
     .None
 }
 
-fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.surface.Refusal } {
     let bad = problem(at,"goal","expected `forall(x: Nat) -> Lt(x,n) -> ...` or `Interval(lo,hi,fn(x) => ...)`")
     let ty = goal ?? fail bad
     if e.range is .Some(range) && (try e.spine(ty)) is .Ok(op) {
@@ -240,8 +240,8 @@ fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails {
     }
     let lo = e.word_number(start) ?? fail bad
     let hi = e.word_number(end) ?? fail bad
-    if hi > lo && hi-lo > oath.core.MAX_SOURCE { fail problem(at,"limit","too many finite cases") }
-    let d = Recipe { at, limit: oath.core.MAX_NODES }
+    if hi > lo && hi-lo > oath.surface.MAX_SOURCE { fail problem(at,"limit","too many finite cases") }
+    let d = Recipe { at, limit: oath.surface.MAX_NODES }
     let p = d.put(.Input(0))?
     let root = d.interval(g,p,lo,hi)?
     let term = e.recipe_term(d,root,[predicate])?

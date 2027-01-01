@@ -69,20 +69,20 @@ fn manifest(path: str) -> Manifest needs { std.sys.Fs } fails { Problem } {
 /// address with the digest of that declaration's type and transparent
 /// body. Propagate opacity through both. The core has already checked all
 /// references, including ones hidden in types or discarded arguments.
-priv fn semantic_term(t: oath.core.Terms, local: Vec<Option<[u8;32]>>) -> Option<[u8;32]> {
+priv fn semantic_term(t: oath.surface.Terms, local: Vec<Option<[u8;32]>>) -> Option<[u8;32]> {
     let bytes: Vec<u8> = []
     bind.Pack.pack(t.nodes.len(),mut bytes.items)
     for n in t.nodes {
         if n is .Global(slot) {
             let id = local.get_cloned(slot.to_u64()) ?? return .None
-            bind.Pack.pack(oath.core.Node.Global(0),mut bytes.items)
+            bind.Pack.pack(oath.surface.Node.Global(0),mut bytes.items)
             bytes.push_bytes(id ?? return .None)
         } else { bind.Pack.pack(n,mut bytes.items) }
     }
     .Some(std.crypto.sha256(bytes.view_of()))
 }
 
-priv fn transparent_id(d: oath.core.Declaration, local: Vec<Option<[u8;32]>>) -> Option<[u8;32]> {
+priv fn transparent_id(d: oath.surface.Declaration, local: Vec<Option<[u8;32]>>) -> Option<[u8;32]> {
     let body = d.definition ?? return .None
     let ty = semantic_term(d.statement,local) ?? return .None
     let value = semantic_term(body,local) ?? return .None
@@ -93,11 +93,11 @@ priv fn transparent_id(d: oath.core.Declaration, local: Vec<Option<[u8;32]>>) ->
     .Some(h.finish())
 }
 
-priv fn transparent_ids(graph: Vec<oath.core.Segment>) -> Vec<Option<[u8;32]>> fails { Problem } {
-    let scopes: Vec<oath.core.Scope> = []
+priv fn transparent_ids(graph: Vec<oath.surface.Segment>) -> Vec<Option<[u8;32]>> fails { Problem } {
+    let scopes: Vec<oath.surface.Scope> = []
     let ids: Vec<Vec<Option<[u8;32]>>> = []
     for part in graph {
-        let scope = oath.core.import_scope(scopes,part.deps) ?? fail Problem { why: "invalid specification imports" }
+        let scope = oath.surface.import_scope(scopes,part.deps) ?? fail Problem { why: "invalid specification imports" }
         let local: Vec<Option<[u8;32]>> = []
         for i in scope.order {
             if i == ids.len() { break }
@@ -115,8 +115,8 @@ priv fn transparent_ids(graph: Vec<oath.core.Segment>) -> Vec<Option<[u8;32]>> f
     ids.pop() ?? fail Problem { why: "missing specification" }
 }
 
-priv fn select_definition(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: str, arity: u64,
-                          result: oath.core.Primitive) -> [u8;32] fails { Problem } {
+priv fn select_definition(m: oath.surface.Module, ids: Vec<Option<[u8;32]>>, name: str, arity: u64,
+                          result: oath.surface.Primitive) -> [u8;32] fails { Problem } {
     for i in 0..m.entries.len() {
         let d = m.entries[i]
         if d.name != name { continue }
@@ -126,10 +126,10 @@ priv fn select_definition(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: 
         let root = ns.len()-1
         for _arg in 0..arity {
             let .Pi { domain, body } = ns[root] else { fail bad }
-            if ns[domain.to_u64()] != oath.core.Node.Const(.Nat) { fail bad }
+            if ns[domain.to_u64()] != oath.surface.Node.Const(.Nat) { fail bad }
             root = body.to_u64()
         }
-        if ns[root] != oath.core.Node.Const(result) { fail bad }
+        if ns[root] != oath.surface.Node.Const(result) { fail bad }
         return id
     }
     fail Problem { why: "no definition `$name` in the selected specification module" }
@@ -150,13 +150,13 @@ priv struct ClaimKey {
 
 fn sha(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
 
-fn checked_graph(graph: Vec<oath.core.Segment>) -> oath.core.GraphUsage fails { Problem } {
-    try { oath.core.check_graph(graph)? } catch {
-        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected graph declaration $slot: ${refusal(reason)}" }
+fn checked_graph(graph: Vec<oath.surface.Segment>) -> oath.surface.GraphUsage fails { Problem } {
+    try { oath.proof.verify_graph(graph)? } catch {
+        oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected graph: $why" }
     }
 }
 
-fn Meter.checked_claim(mut meter: Meter, m: Manifest, graph: Vec<oath.core.Segment>) -> str fails { Problem } {
+fn Meter.checked_claim(mut meter: Meter, m: Manifest, graph: Vec<oath.surface.Segment>) -> str fails { Problem } {
     let checked = checked_graph(graph)?
     if meter.hash_only { meter.graph(graph,checked)? }
     let ids = transparent_ids(graph)?

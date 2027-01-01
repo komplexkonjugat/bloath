@@ -1,4 +1,4 @@
-namespace oath.core
+namespace oath.surface
 
 @derive(Copy)
 enum Edit { Lift(u32), Substitute([u32]) }

@@ -3,7 +3,7 @@ namespace oath.proof
 test "Murmur low-byte copies and post-scan scaling retain independent product guards" {
     // Exercise the recipe producer on the two checked products in value_size.
     // The second bound uses the modulus, regardless of the input word.
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0),
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() }, digits: .Some(0),
         globals: ["machine.bit0","machine.bit1","machine.mul","words.band","machine.remainder"] }
     let x = e.k.emit(.Var(0))?
     let mul = e.k.emit(.Global(2))?
@@ -13,7 +13,7 @@ test "Murmur low-byte copies and post-scan scaling retain independent product gu
     let selected = e.call(e.call(and64,copies)?,e.binary(0,0x10042108421)?)?
     let count = e.call(e.call(e.k.emit(.Global(4))?,selected)?,e.binary(0,31)?)?
     let scaled = e.call(e.call(mul,count)?,e.binary(0,2)?)?
-    let d = Recipe { at: Position {}, limit: oath.core.MAX_NODES }
+    let d = Recipe { at: Position {}, limit: oath.surface.MAX_NODES }
     let inputs: Vec<u32> = []
     let a = e.bv_safe(mut d,mut inputs,copies,64)?
     let b = e.bv_safe(mut d,mut inputs,scaled,64)?

@@ -7,7 +7,7 @@ const VIEW_COUNTER: str = "OCV3"
 priv const VIEW_HEADER_LIMIT: u64 = 16384
 // Quoting each Link costs two levels. Reserve space for the surrounding
 // representation, domain and result terms in an automatic point proof.
-priv const VIEW_TRIAL_LENGTH: u64 = (oath.core.MAX_DEPTH-16)/2
+priv const VIEW_TRIAL_LENGTH: u64 = (oath.surface.MAX_DEPTH-16)/2
 
 @derive(Eq)
 struct ViewPoint { args: Vec<ViewArg>, expected: Option<u64> = .None }

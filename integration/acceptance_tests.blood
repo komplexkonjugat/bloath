@@ -69,7 +69,7 @@ test "quiet NaN bitcasts justify 17 / b but the payload seam retains its checked
 
 // Each family fixes its own point and expected failure independently of
 // the generated OCV. Never pass a point or an attachment to discovery.
-priv const VIEW_CLAIM: str = "cb0e2f4bf52b8961c9cdfea850780ad2e17d4ff668848bd2d3e1bfc62f677523"
+priv const VIEW_CLAIM: str = "526fbe21a135f4709112a3d546f81bda12fc24442caf1799fe062ea1dd7b9f1c"
 
 @timeout(secs: 90)
 test "automatic refute shrinks deterministically and replays all five families within two seconds each" provide {
@@ -166,7 +166,7 @@ test "the four frozen release examples retain their proved scopes and replayable
                        else { bootstrap.direct_report(dir,name,replay)? }
             let r = std.json.Value.parse(text)?
             let coverage = if name.starts_with("prime-") { "matching entry requires" } else { "all represented inputs" }
-            assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("checker")?.as_str() == .Some("oath.core")
+            assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("checker")?.as_str() == .Some("oath_kernel")
             let edit = r.get("optimization")?
             assert edit.get("o1")?.as_str() == .Some("validated") && edit.get("applied")?.as_bool() == .Some(false)
             assert edit.get("scope")?.get("coverage")?.as_str() == .Some(coverage)

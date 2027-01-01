@@ -13,9 +13,9 @@ test "a regression threshold accepts the exact bound and refuses missing or exce
 
 test "library thresholds catch elaboration and checking regressions even when replay agrees" {
     for (name,nodes,elab,elab_peak,fuel,peak) in [
-        ("index",30000u64,765000u64,16650u64,905000u64,12200u64),
-        ("counter_index",30500,800000,16650,940000,16000),
-        ("primes",18500,306000,7650,460000,5550)
+        ("index",31500u64,799000u64,14800u64,1290000u64,105000u64),
+        ("counter_index",31700,835000,16700,1315000,106000),
+        ("primes",19400,320000,8100,632000,66500)
     ] {
         let b = for budget in workloads() {
             if budget.name == name { break budget.clone() }

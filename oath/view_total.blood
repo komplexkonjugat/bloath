@@ -56,8 +56,8 @@ fn TotalView.roots(a: TotalView, l: DirectLibrary, t: Trace, code: Option<u32> =
 
 // Keep the helper's checked contract, its code and the caller application
 // in the same graph. The public theorem quantifies only over the inputs.
-fn TotalView.close(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>, i: u64)
-    -> oath.core.Segment fails { Problem }
+fn TotalView.close(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.surface.Segment>, i: u64)
+    -> oath.surface.Segment fails { Problem }
 {
     let code = local_leaf(graph,i,i+1)?
     let closed = a.roots(l,t,.Some(code))?
@@ -65,10 +65,10 @@ fn TotalView.close(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.cor
     let g = Tree {}
     let args: Vec<u32> = [g.node(.Global(code)),g.node(.Global(code-2))]
     let proof = g.apply_slot(slot,args)
-    oath.core.Segment { deps: [2,i,i+1], spec: move closed.spec, proofs: [g.close(proof)?] }
+    oath.surface.Segment { deps: [2,i,i+1], spec: move closed.spec, proofs: [g.close(proof)?] }
 }
 
-fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>) fails { Problem } {
+fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.surface.Segment>) fails { Problem } {
     let roots = a.roots(l,t)?
     let bad = Problem { why: "expected the checked scalar leaf and the all-input caller" }
     if a.leaf is .Some(leaf) {
@@ -81,8 +81,8 @@ fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.cor
     } else { l.check(graph,roots)? }
 }
 
-fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>)
-    -> oath.core.GraphUsage fails { Problem }
+fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph: Vec<oath.surface.Segment>)
+    -> oath.surface.GraphUsage fails { Problem }
 {
     a.check(l,t,graph)?
     let cost = checked_graph(graph)?
@@ -94,14 +94,14 @@ fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph:
 // point must prove that premise and reproduce a trap. It cannot supply
 // an expected answer in place of a mathematical specification.
 priv fn total_counter(p: Program, opt: Options, src: Option<str>, mut r: Report)
-    -> (Verdict,Vec<oath.core.Segment>) needs { std.sys.Fs } fails { Problem }
+    -> (Verdict,Vec<oath.surface.Segment>) needs { std.sys.Fs } fails { Problem }
 {
     let t = trace(p)?
     let a = total_inputs(p,t,std.enc.base32_str(total_key(r.implementation),.StandardNoPad))?
     let result = if t.result_width == 32 { ViewType.U32 } else { ViewType.U64 }
     let supplied: Option<ViewHeader> = .None
     let e = Artifact { frames: oath.proof.GraphFrames {} }
-    let graph: Vec<oath.core.Segment> = []
+    let graph: Vec<oath.surface.Segment> = []
     let x = if src is .Some(path) {
         let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.GRAPH_BYTES)
             ?? fail Problem { why: "cannot read bounded OCV3 evidence at $path" }
@@ -132,7 +132,7 @@ priv fn total_counter(p: Program, opt: Options, src: Option<str>, mut r: Report)
     (.Refuted(move v),move graph)
 }
 
-fn run_total(p: Program, request: Options, mut r: Report) -> Option<(Verdict,Vec<oath.core.Segment>)> needs { std.sys.Fs } fails { Problem } {
+fn run_total(p: Program, request: Options, mut r: Report) -> Option<(Verdict,Vec<oath.surface.Segment>)> needs { std.sys.Fs } fails { Problem } {
     let opt = request.clone()
     let path = opt.attachment.clone()
     if opt.evidence is .None && !opt.refute && path is .None {
@@ -149,7 +149,7 @@ fn run_total(p: Program, request: Options, mut r: Report) -> Option<(Verdict,Vec
         return .Some(total_counter(p,opt,src,mut r)?)
     }
     let e = Artifact { frames: oath.proof.GraphFrames {} }
-    let graph: Vec<oath.core.Segment> = []
+    let graph: Vec<oath.surface.Segment> = []
     if src is .Some(file) { e = read_artifact(file)?; graph = e.decode()? }
     let t = trace(p)?
     let l = direct_library(p.base,graph,.Views)?

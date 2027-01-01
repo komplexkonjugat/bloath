@@ -1,7 +1,7 @@
 import OathKernel
 
 /- From lean/ after lake build OathKernel:
-     lake env lean -s65536 --run ../oath_kernel/tests/KernelGates.lean
+     lake env lean -s65536 --run ../kernel/tests/KernelGates.lean
 
    Parity exercises the v33 links and independent quotations, the scale
    cases, both transport reservations and the v33 job/certificate checks.
@@ -86,9 +86,9 @@ pub fn main() -> u8 needs { std.sys.Fs } {
 "#
 
 private def produce (dir : System.FilePath) : IO Unit := do
-  let base : System.FilePath := "../oath_kernel"
-  for f in ["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-            "kernel/rules","kernel/substitution","codec","encode","cert","share",
+  let base : System.FilePath := "../kernel"
+  for f in ["core/check","core/compute","core/data","core/graph","core/job",
+            "core/rules","core/substitution","codec","encode","cert","share",
             "tests/job_tests","tests/graph_samples_tests","tests/graph_cases_tests",
             "tests/encode_tests","tests/cert_tests","tests/share_tests"] do
     let file := (f.replace "/" "_" |>.replace "_tests" "") ++ ".blood"
@@ -175,7 +175,7 @@ private def sharing (dir : System.FilePath) : IO Unit := do
 
 def main : IO Unit := do
   let child ← IO.Process.spawn {
-    cmd := "lean", args := #["-s65536","-DwarningAsError=true","--run","../oath_kernel/tests/Parity.lean"]}
+    cmd := "lean", args := #["-s65536","-DwarningAsError=true","--run","../kernel/tests/Parity.lean"]}
   unless (← child.wait) == 0 do throw (IO.userError "Proof graph differential replay failed")
   IO.FS.withTempDir fun dir => do
     produce dir

@@ -37,7 +37,7 @@ test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the e
     assert c.get("kind")?.as_str() == .Some("mismatch") && c.get("expected")?.as_u64() == .Some(10u64)
     assert c.get("observed")?.as_u64() == .Some(6u64) && c.get("trap")?.as_str() == .Some("")
     let body = std.sys.Fs.read("$dir/bad.ocv")?
-    assert std.bytes.eq(body.view_of()[0..4],"OCV2") && !std.sys.Fs.exists("$dir/bad.ogs")?
+    assert std.bytes.eq(body.view_of()[0..4],"OCV2") && !std.sys.Fs.exists("$dir/bad.oks")?
     let short = "import spec\nattach domain := num_le(5,1000000)\nattach expected := num_mul(2,5)"
     std.sys.Fs.write_atomic("$dir/five.proof",short)?
     produce.push("--costs")
@@ -124,10 +124,10 @@ test "a separately approved oath governs source, explicit and zero-budget replay
     assert report(exe,dir,["oath","current.oath"],0)? == digest
     std.sys.Fs.write_atomic("$dir/clash.bir",manifest)?
     let clash = report(exe,dir,["prove","double.blood","demo.double","--proof","double.proof",
-        "--oath","clash.bir","--expect-oath",APPROVED_DOUBLE,"--out","clash.ogp","--emit-bir"],2)?
+        "--oath","clash.bir","--expect-oath",APPROVED_DOUBLE,"--out","clash.okp","--emit-bir"],2)?
     assert (clash.get("reason")?.as_str() ?? "").contains("overwrite")
     assert std.sys.Fs.read_text("$dir/clash.bir")? == manifest
-    assert !std.sys.Fs.exists("$dir/clash.ogs")? && !std.sys.Fs.exists("$dir/clash.ogp")?
+    assert !std.sys.Fs.exists("$dir/clash.oks")? && !std.sys.Fs.exists("$dir/clash.okp")?
     let goals = linked(exe,dir,["prove","double.blood","demo.double","--dump-obligations"],0)?
     assert goals.get("verdict")?.as_str() == .Some("OBLIGATIONS")
     let text = goals.get("goals")?.as_str() ?? ""
@@ -135,27 +135,28 @@ test "a separately approved oath governs source, explicit and zero-budget replay
     assert text.contains("machine.Admitted(spec.D(5)") && !text.contains("entry_")
     std.sys.Fs.write_atomic("$dir/holes.proof",text)?
     let prove: Vec<str> = ["prove","double.blood","demo.double","--proof","double.proof",
-                           "--budget","0","--cache","cache","--out","accepted.ogp"]
-    let replay: Vec<str> = ["replay","double.blood","demo.double","accepted.ogp"]
+                           "--budget","0","--cache","cache","--out","accepted.okp"]
+    let replay: Vec<str> = ["replay","double.blood","demo.double","accepted.okp"]
     let hit: Vec<str> = ["prove","double.blood","demo.double","--cache","cache","--budget","0"]
     let fresh = linked(exe,dir,prove.clone(),0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("cached")?.as_bool() == .Some(false)
-    let modern = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp",
+    let modern = report(exe,dir,["replay","double.blood","demo.double","accepted.okp",
                                  "--oath","current.oath","--expect-oath",APPROVED_DOUBLE],0)?
     for key in ["verdict","subject","oath_hash","evidence_id","graph"] {
         assert modern.get(key)? == fresh.get(key)?
     }
-    assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(301762u64)
+    let double_fuel = fresh.get("graph")?.get("fuel")?.as_u64() ?? 0
+    assert double_fuel > 0 && double_fuel <= 200000u64
     for field in ["oath_hash","implementation","subject","witness"] { assert fresh.get(field)? == goals.get(field)? }
     let key = fresh.get("subject")?.as_str() ?? ""
     assert key.len == 64 && fresh.get("evidence_id")?.len() == 64
-    let _ = invoke(exe,dir,["proof","replay","accepted.ogs","accepted.ogp","--dag"],0)?
+    let _ = invoke(exe,dir,["proof","replay","accepted.oks","accepted.okp"],0)?
     let short = "import spec\nimport bounds\nattach entry := fn(x,h) =>
         rw(input_ok(x,h),sum_ok(x,h),pair(refl,twice_value(x)))
         attach live := let h = within(5,num_le(5,1000000)); pair(h,fst(goal.entry(5,h)))"
     std.sys.Fs.write_atomic("$dir/short.proof",short)?
     let attached: Vec<str> = ["prove","double.blood","demo.double","--proof","short.proof",
-                               "--budget","0","--cache","cache","--out","short.ogp","--costs"]
+                               "--budget","0","--cache","cache","--out","short.okp","--costs"]
     let same = linked(exe,dir,attached.clone(),0)?
     let checked = checked_costs(same,["specification","attachment"])?
     let measured = hit.clone()
@@ -163,7 +164,7 @@ test "a separately approved oath governs source, explicit and zero-budget replay
     let same_hit = linked(exe,dir,move measured,0)?
     assert same_hit.get("cached")?.as_bool() == .Some(true) && checked_costs(same_hit,["specification"])? == checked
     assert same.get("evidence_id")? == fresh.get("evidence_id")? && same.get("cached")?.as_bool() == .Some(false)
-    for ext in ["ogs","ogp"] { assert std.sys.Fs.read("$dir/accepted.$ext")? == std.sys.Fs.read("$dir/short.$ext")? }
+    for ext in ["oks","okp"] { assert std.sys.Fs.read("$dir/accepted.$ext")? == std.sys.Fs.read("$dir/short.$ext")? }
     for bad in [short.replace("input_ok","missing"),short.replace("goal.entry","bounds.entry"),
                 short.replace("attach live","attach entry"),short.replace("attach live","attach domain"),
                 "$short\nattach expected := 0",short.replace("import bounds","")] {
@@ -186,7 +187,7 @@ test "a separately approved oath governs source, explicit and zero-budget replay
     }
     assert linked(exe,dir,hit.clone(),0)?.get("cached")?.as_bool() == .Some(true)
     let copy = hit.clone()
-    copy.append_move(["--out","cached.ogp","--emit-bir"])
+    copy.append_move(["--out","cached.okp","--emit-bir"])
     let exported = linked(exe,dir,move copy,0)?
     assert exported.get("cached")?.as_bool() == .Some(true)
     let bytes = std.sys.Fs.read("$dir/cached.bir")?
@@ -195,7 +196,7 @@ test "a separately approved oath governs source, explicit and zero-budget replay
         let bad = linked(exe,dir,["prove","double.blood","demo.double","--cache","cache","--proof",proof.clone()],2)?
         assert bad.get("cached")?.as_bool() == .Some(false) && bad.get("verdict")?.as_str() == .Some("UNKNOWN")
     }
-    let unauthorized = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp","--oath","double.oath"],2)?
+    let unauthorized = report(exe,dir,["replay","double.blood","demo.double","accepted.okp","--oath","double.oath"],2)?
     assert (unauthorized.get("reason")?.as_str() ?? "").contains("--expect-oath")
     let _ = report(exe,dir,replay.clone(),2)?
     let _ = report(exe,dir,["prove","double.blood","demo.double","--cache","cache"],2)?
@@ -239,7 +240,7 @@ test "a separately approved oath governs source, explicit and zero-budget replay
     assert other.get("subject")? != fresh.get("subject")? && other.get("evidence_id")? != fresh.get("evidence_id")?
     let _ = linked(exe,dir,replay.clone(),0,narrow)?
     assert linked(exe,dir,hit.clone(),0,narrow)?.get("cached")?.as_bool() == .Some(true)
-    for ext in ["ogs","ogp"] {
+    for ext in ["oks","okp"] {
         std.sys.Fs.write_atomic("$dir/cache/$key.$ext",std.sys.Fs.read("$dir/accepted.$ext")?.view_of())?
     }
     for request in [prove.clone(),replay.clone(),hit.clone()] {

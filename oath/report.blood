@@ -4,7 +4,7 @@ namespace oath
 struct Contract { function: str, clauses: Vec<str> }
 
 @derive(std.Json)
-struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: u64, peak_nodes: u64, ocs: u64, ocp: u64 }
+struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: u64, peak_nodes: u64, oks: u64, okp: u64 }
 
 // Report cardinalities only after checking both Total and Admitted.
 // The two pair policies have equal operand widths, hence w <= 32.
@@ -98,9 +98,9 @@ fn Report.identify(mut r: Report, p: Program) {
 
 fn Report.accept(mut r: Report, move result: Verdict) {
     match move result {
-        .Proved { admitted, excluded, total, usage, nodes, ocs, ocp } => {
+        .Proved { admitted, excluded, total, usage, nodes, oks, okp } => {
             r.verdict = "PROVED"
-            r.proof = .Some(Statistics { admitted, excluded, total, fuel: usage.fuel, peak_nodes: usage.peak_nodes, nodes, ocs, ocp })
+            r.proof = .Some(Statistics { admitted, excluded, total, fuel: usage.fuel, peak_nodes: usage.peak_nodes, nodes, oks, okp })
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
@@ -161,11 +161,11 @@ fn Report.render(r: Report) -> str {
             out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
         }
         if r.graph is .None {
-            out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
+            out = "$out  kernel      ${p.nodes} nodes, ${p.fuel} ticks, ${p.peak_nodes} rows; ${p.oks} OKS1 / ${p.okp} OKP1 bytes\n"
         }
     }
     if r.graph is .Some(g) {
-        out = "$out  core        ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} fuel, ${g.peak_nodes} peak; ${g.ogs_bytes} OGS / ${g.ogp_bytes} OGP bytes\n"
+        out = "$out  kernel      ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} ticks, ${g.peak_nodes} rows; ${g.oks_bytes} OKS1 / ${g.okp_bytes} OKP1 bytes\n"
     }
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]

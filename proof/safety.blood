@@ -3,9 +3,9 @@
 /// True = flow, then each guard has its own definition and theorem.
 namespace oath.prover
 
-pub fn safety_proofs(sites: u64) -> Vec<oath.core.Terms> fails { oath.core.Refusal } {
-    if sites == 0 || sites > (oath.core.MAX_DECLARATIONS-2)/2 { fail oath.core.Refusal.Limit }
-    let ps: Vec<oath.core.Terms> = []
+pub fn safety_proofs(sites: u64) -> Vec<oath.surface.Terms> fails { oath.surface.Refusal } {
+    if sites == 0 || sites > (oath.surface.MAX_DECLARATIONS-2)/2 { fail oath.surface.Refusal.Limit }
+    let ps: Vec<oath.surface.Terms> = []
     let g = oath.proof.SharedBook.new()
     let b = g.node(.Const(.Bool))
     let yes = g.node(.Const(.True))

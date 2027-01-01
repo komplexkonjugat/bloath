@@ -72,10 +72,10 @@ priv fn local_requests(image: WireImage, frame: u64, part: LocalPlan) -> Vec<Saf
     out
 }
 
-priv fn version_spec(src: [u8], image: WireImage, key: VersionKey) -> oath.core.Module fails { Problem } {
+priv fn version_spec(src: [u8], image: WireImage, key: VersionKey) -> oath.surface.Module fails { Problem } {
     let bad = Problem { why: "invalid guarded version" }
     if key.format != "oath.safety.guarded.v1" || key.original != sha(src) || key.parts.len() == 0 ||
-       key.requests.len() > (oath.core.MAX_DECLARATIONS-2)/2 { fail bad }
+       key.requests.len() > (oath.surface.MAX_DECLARATIONS-2)/2 { fail bad }
     let requests: Vec<SafetyRequest> = []
     let combined = Conditions {}
     let last: Option<oath.prover.Window> = .None
@@ -130,7 +130,7 @@ struct GuardedBlock {
 priv struct CheckedVersions {
     blocks: Vec<GuardedBlock> = []
     sites: Vec<OptSite>
-    usage: oath.core.Usage
+    usage: oath.surface.Usage
     nodes: u64
 }
 

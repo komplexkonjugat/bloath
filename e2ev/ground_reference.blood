@@ -210,5 +210,5 @@ priv fn reference_authority(d: Delivery, current: Subject, name: str, package: s
     }
     baseline_source(baseline,name,e.baseline[0].text)?
     admission(baseline,sig.witness[0],sig.value)?
-    check_runs(baseline,current,sig.domain.lo,sig.domain.hi,d.bytes("statements.ogs")?,d.bytes("proof.ogp")?)?
+    check_runs(baseline,current,sig.domain.lo,sig.domain.hi,d.bytes("statements.oks")?,d.bytes("proof.okp")?)?
 }

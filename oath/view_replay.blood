@@ -8,8 +8,8 @@ priv struct ViewEvidence {
     tag: str = "oath.evidence.slices.v2"
     subject: str
     inputs: Vec<ViewArg>
-    ogs: str
-    ogp: str
+    oks: str
+    okp: str
     ocv: str
 }
 
@@ -19,7 +19,7 @@ fn run_views(p: Program, path: str, expected: str, opt: Options, src: Option<str
     let key = report.subject.clone()
     let request = view_manifest(path)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
-    let graph: Vec<oath.core.Segment> = []
+    let graph: Vec<oath.surface.Segment> = []
     let counter: Option<ViewPoint> = .None
     let supplied: Option<ViewHeader> = .None
     if opt.counter is .Some(text) { counter = .Some(request.point(text)?) }
@@ -53,7 +53,7 @@ fn run_views(p: Program, path: str, expected: str, opt: Options, src: Option<str
             shrink_views(p,t,move found,key,.Approved(a.clone()))?
         } else { move found })
     }
-    let cost = oath.core.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
+    let cost = oath.surface.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
     let inputs = a.request.witness.clone()
     let verdict: Verdict = if counter is .Some(x) {
         bind_spec(.Counterexample(.Immutable { request: a.request.clone(), point: x.clone() }),p,t)?
@@ -120,8 +120,8 @@ fn run_views(p: Program, path: str, expected: str, opt: Options, src: Option<str
     artifact.publish(opt,src,mut report)?
     report.structured = .Some(view_witness(inputs))
     let stats = artifact.statistics(graph.len(),cost)
-    let id = ViewEvidence { subject: key.clone(), inputs: move inputs, ogs: stats.ogs_sha256.clone(),
-                            ogp: stats.ogp_sha256.clone(), ocv: sha(artifact.ocv.view_of()) }
+    let id = ViewEvidence { subject: key.clone(), inputs: move inputs, oks: stats.oks_sha256.clone(),
+                            okp: stats.okp_sha256.clone(), ocv: sha(artifact.ocv.view_of()) }
     report.evidence_id = sha(blood.codec.pack(id).view_of())
     report.graph = .Some(move stats)
     .Some(move verdict)

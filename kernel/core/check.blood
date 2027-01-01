@@ -1,139 +1,71 @@
-/// Type synthesis for the dependent core. The supplied statement and proof
-/// have disjoint node tables, and both start in the empty context.
-namespace oath.core
+namespace oath_kernel
 
-@derive(Copy)
-pub enum Refusal { Malformed, Unbound, ExpectedType, ExpectedFunction, TypeMismatch, Limit }
-
-const MAX_SOURCE: u64 = 8192
-const MAX_NODES: u64 = 65536
-const MAX_DEPTH: u64 = 128
-
-struct Kernel {
-    sig: Signature
-    globals: Vec<Binding> = []
-    // At a checking boundary only check_graph installs this map.
-    relocation: Option<Vec<u32>> = .None
-    context: Vec<u32> = []
-    fuel: u64 = 250000
-    synthesis: u64 = 0
-    peak_nodes: u64 = 0
+fn word(bytes: [u8], i: u64) -> u64 {
+    bytes[i].to_u64() + 256 * bytes[i + 1].to_u64()
 }
 
-fn Kernel.tick(mut k: Kernel, depth: u64) fails { Refusal } {
-    if k.fuel == 0 || depth >= MAX_DEPTH { fail Refusal.Limit }
-    k.fuel -= 1
-}
-
-fn Kernel.emit(mut k: Kernel, node: Node) -> u32 fails { Refusal } {
-    let size = k.sig.terms.nodes.len()
-    if size >= MAX_NODES { fail Refusal.Limit }
-    if size + 1 > k.peak_nodes { k.peak_nodes = size + 1 }
-    k.sig.terms.add(node)
-}
-
-fn Kernel.at(k: Kernel, id: u32) -> Node { k.sig.terms.nodes[id.to_u64()] }
-
-/// Drop scratch nodes only. Fuel spent and the high-water mark survive.
-fn Kernel.truncate(mut k: Kernel, frontier: u64) {
-    k.sig.terms.nodes.truncate(frontier)
-}
-
-fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
-    if terms.nodes.len() == 0 { fail Refusal.Malformed }
-    if terms.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
-    let offset = k.sig.terms.nodes.len().to_u32()
-    for i in 0..terms.nodes.len() {
-        let node: Node = match terms.nodes[i] {
-            .Var(index) => {
-                if index.to_u64() >= MAX_DEPTH { fail Refusal.Unbound }
-                .Var(index)
-            }
-            .Universe(level) => {
-                if level >= 32 { fail Refusal.Limit }
-                .Universe(level)
-            }
-            .Const(symbol) => .Const(symbol)
-            .Global(slot) => {
-                let absolute = if k.relocation is .Some(slots) {
-                    slots.get_cloned(slot.to_u64()) ?? fail Refusal.Unbound
-                } else { slot }
-                if absolute.to_u64() >= k.globals.len() { fail Refusal.Unbound }
-                .Global(absolute)
-            }
-            .App { callee, argument } => {
-                if callee.to_u64() >= i || argument.to_u64() >= i { fail Refusal.Malformed }
-                .App { callee: offset + callee, argument: offset + argument }
-            }
-            .Pi { domain, body } | .Lam { domain, body } => {
-                if domain.to_u64() >= i || body.to_u64() >= i { fail Refusal.Malformed }
-                if terms.nodes[i] is .Pi { .. } { Node.Pi { domain: offset + domain, body: offset + body } }
-                else { Node.Lam { domain: offset + domain, body: offset + body } }
-            }
-        }
-        let _ = k.emit(node)?
+priv fn read(bytes: [u8], i: u64) -> Row {
+    Row {
+        op: bytes[i]
+        a: word(bytes, i + 1)
+        b: word(bytes, i + 3)
+        c: word(bytes, i + 5)
+        d: word(bytes, i + 7)
+        e: word(bytes, i + 9)
+        f: word(bytes, i + 11)
     }
-    offset + terms.nodes.len().to_u32() - 1
 }
 
-fn Kernel.sort(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
-    // Only a universe level escapes this judgment, never an arena index.
-    let frontier = k.sig.terms.nodes.len()
-    defer k.truncate(frontier)
-    let ty = k.infer(expr, depth + 1)?
-    let wh = k.weak(ty, depth + 1)?
-    let .Universe(level) = k.at(wh) else { fail Refusal.ExpectedType }
-    level
+priv fn Table.permit(mut t: Table, r: Row) -> bool {
+    if r.op != 16 || t.grants.len() >= 64 || !t.at(r.a).formula() || !t.at(r.b).identity() ||
+        r.c != 0 || r.d != 0 || r.e != 0 || r.f != 0 { return false }
+    t.grants.push(Grant { statement: r.a, identity: r.b })
+    true
 }
 
-fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
-    let args: Vec<u32> = []
-    k.synth(expr, depth, mut args, false)?
-}
-
-/// A callee may return a syntactic Pi with its earlier arguments still
-/// pending. All other judgments start with an independent, empty batch.
-priv fn Kernel.synth(mut k: Kernel, expr: u32, depth: u64, mut args: Vec<u32>, more: bool) -> u32 fails { Refusal } {
-    k.tick(depth)?
-    k.synthesis += 1
-    let term = k.at(expr)
-    match term {
-        .Const(symbol) => k.sig.types.get_cloned(symbol) ?? fail Refusal.Malformed
-        .Global(slot) => k.globals[slot.to_u64()].ty
-        .Var(index) => {
-            let skip = index.to_u64() + 1
-            if skip > k.context.len() { fail Refusal.Unbound }
-            // A binder's domain was written outside that binder.
-            let domain = k.context[k.context.len() - skip]
-            k.rewrite(domain, .Lift(index + 1), 0, depth + 1)?
-        }
-        .Universe(level) => k.emit(.Universe(level + 1))?
-        .Pi { domain, body } | .Lam { domain, body } => {
-            let level = k.sort(domain, depth + 1)?
-            let size = k.context.len()
-            k.context.push(domain)
-            defer k.context.truncate(size)
-            if term is .Pi { .. } {
-                let result = k.sort(body, depth + 1)?
-                k.emit(.Universe(if result > level { result } else { level }))?
-            } else {
-                let ty = k.infer(body, depth + 1)?
-                k.emit(.Pi { domain, body: ty })?
-            }
-        }
-        .App { callee, argument } => {
-            let ty = k.synth(callee, depth + 1, mut args, true)?
-            let wh = k.weak(ty, depth + 1)?
-            let .Pi { domain, body } = k.at(wh) else { fail Refusal.ExpectedFunction }
-            // Only the original argument enters the result. Its inferred
-            // type and the scratch used to synthesize it are temporary.
-            let frontier = k.sig.terms.nodes.len()
-            let expected = k.instantiate(domain, args.view_of(), depth + 1)?
-            let actual = k.infer(argument, depth + 1)?
-            k.equal(actual, expected, depth + 1)?
-            k.truncate(frontier)
-            let delay = more && k.at(body) is .Pi { .. }
-            k.bind_argument(body, argument, mut args, delay, depth + 1)?
-        }
+// Both envelopes pass aligned row bodies and a fresh table. Keep the
+// original local addresses, including in the private expression suffix.
+fn Table.replay(mut t: Table, rows: [u8], proof: [u8]) -> Option<(Row, u64)> {
+    if rows.len < 13 || proof.len < 13 { return .None }
+    let i = 0u64
+    while i < rows.len - 13 {
+        let r = read(rows, i)
+        if r.op < 16 || r.op == 18 || r.op == 19 {
+            if t.grants.len() != 0 || !t.define(r) { return .None }
+        } else if !t.permit(r) { return .None }
+        i += 13
     }
+    let goal = read(rows, i)
+    if goal.op != 17 || !t.at(goal.a).formula() || !t.at(goal.b).formula() ||
+        !t.at(goal.c).identity() || goal.d != 0 || goal.e != 0 || goal.f != 0 { return .None }
+    i = 0
+    while i < proof.len - 13 {
+        let r = read(proof, i)
+        if r.op < 16 || r.op == 18 || r.op == 19 {
+            if t.plugs.len() != 0 || t.facts.len() != 0 || !t.define(r) { return .None }
+        } else if r.op < 32 {
+            if !t.substitute(r) { return .None }
+        } else if !t.infer(r) { return .None }
+        i += 13
+    }
+    let answer = read(proof, i)
+    if answer.op != 31 || answer.a >= t.facts.len() || answer.b != 0 || answer.c != 0 ||
+        answer.d != 0 || answer.e != 0 || answer.f != 0 { return .None }
+    let p = t.facts[answer.a]
+    if p.a != goal.a || p.b != goal.b { return .None }
+    .Some((goal, p.used))
+}
+
+/// Check the exact consumer statement and a producer certificate.
+/// The certificate repeats the entire pin. No cache or digest is consulted.
+pub fn check_frame(pin: [u8], proof: [u8], budget: u64) -> Verdict {
+    if proof.len < 6 || proof.len > 6 + 13 * std.num.min(budget, CAP) || pin.len > proof.len {
+        return .Refused
+    }
+    if pin.len < 15 || pin[0] != 83 || pin[1] != 2 || proof[0] != 80 || proof[1] != 2 ||
+        pin.len != 2 + 13 * word(proof, 2) || proof.len < 4 + pin.len + 13 ||
+        (proof.len - 6) % 13 != 0 || pin != proof[4..4 + pin.len] { return .Refused }
+    let t = Table {}
+    let .Some((_, used)) = t.replay(pin[2..], proof[4 + pin.len..]) else { return .Refused }
+    if used == 0 { .Closed } else { .Conditional(used) }
 }

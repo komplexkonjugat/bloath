@@ -380,7 +380,7 @@ fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan, dispatch: Option<E
     let bad = Problem { why: "incomplete invariant or site selection" }
     let n = flow.blocks.len()
     if n == 0 || plan.heads.len() != n || plan.results.len() != n ||
-       plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 { fail bad }
+       plan.sites.len() > (oath.surface.MAX_DECLARATIONS-2)/2 { fail bad }
     let c = Conditions {}
     for head in plan.heads {
         if head.values.len() != flow.initial.values.len() || head.differences.len() > 64 { fail bad }

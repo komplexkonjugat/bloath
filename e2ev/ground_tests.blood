@@ -63,8 +63,8 @@ priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
         t.add("oath.lock",lock)?
         t.add("oath.hash",hashes[1][..64])?
         t.add("reference.bir",std.sys.Fs.read("$root/$example.ref.bir")?)?
-        t.add("statements.ogs",std.sys.Fs.read("$root/$example.ogs")?)?
-        std.sys.Fs.write_atomic("$dir/bundle/proof.ogp",std.sys.Fs.read("$root/$example.ogp")?)?
+        t.add("statements.oks",std.sys.Fs.read("$root/$example.oks")?)?
+        std.sys.Fs.write_atomic("$dir/bundle/proof.okp",std.sys.Fs.read("$root/$example.okp")?)?
     }
     // Safety evidence describes the host Library entry. The compiler
     // cannot emit a plan for the C-layout Report; preserve that absence.
@@ -93,7 +93,7 @@ priv fn Trial.agree(mut t: Trial, cached: bool, index: bool, checked: bool)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
 {
     let lean = std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("${test_root()}/lean/.lake/build/bin/oath-replay")?
-    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/e2ev")?
+    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath-e2ev")?
     assert lean != blood
     let profile = if t.web { "wasm-ground" } else { "native-ground" }
     let mode = if cached { "cached" } else { "fresh" }
@@ -204,7 +204,7 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
 priv fn reference_controls(mut t: Trial, ext: str)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
 {
-    for name in ["source.1","oath.hash","oath.lock","reference.bir","statements.ogs","optimized.bir"] {
+    for name in ["source.1","oath.hash","oath.lock","reference.bir","statements.oks","optimized.bir"] {
         let data = std.sys.Fs.read("${t.dir}/pin/$name")?
         let pos = if name == "source.1" { std.bytes.find(data,0,data.len(),"|") } else { data.len()-1 }
         assert pos < data.len()
@@ -214,7 +214,7 @@ priv fn reference_controls(mut t: Trial, ext: str)
         t.write(name,data)?
     }
     t.measure()?
-    let names: Vec<str> = ["entry.$ext","proof.ogp"]
+    let names: Vec<str> = ["entry.$ext","proof.okp"]
     if t.web { names.push("digests") }
     for name in names {
         let path = "${t.dir}/bundle/$name"

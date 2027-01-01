@@ -85,7 +85,7 @@ fn Elab.issue(e: Elab, at: Position, code: str, message: str, expected: Option<u
 
 fn Elab.headroom(e: Elab, cause: str, remaining: Option<u64> = .None) -> Budget {
     Budget { cause: cause.clone(), fuel_remaining: e.k.fuel,
-             arena_nodes_remaining: oath.core.MAX_NODES-e.k.sig.terms.nodes.len(), export_nodes_remaining: remaining }
+             arena_nodes_remaining: oath.surface.MAX_NODES-e.k.sig.terms.nodes.len(), export_nodes_remaining: remaining }
 }
 
 // Snapshot the active context before unwinding a binder. Rendering reads
@@ -95,7 +95,7 @@ fn Elab.exhausted(e: Elab, at: Position, message: str, cause: str = "", goal: Op
     let d = e.issue(at,"limit",message,goal,.None)
     let reason = if cause != "" { cause.clone() }
         else if e.k.fuel == 0 { "fuel" }
-        else if e.k.sig.terms.nodes.len() >= oath.core.MAX_NODES { "arena_nodes" }
+        else if e.k.sig.terms.nodes.len() >= oath.surface.MAX_NODES { "arena_nodes" }
         else { "depth_or_term_limit" }
     d.budget = .Some(e.headroom(reason,remaining))
     d
@@ -116,7 +116,7 @@ pub fn Diagnostic.describe(d: Diagnostic) -> str {
     out
 }
 
-pub fn refusal(reason: oath.core.Refusal) -> str {
+pub fn refusal(reason: oath.surface.Refusal) -> str {
     match reason {
         .Malformed => "malformed term table or incorrect proof count"
         .Unbound => "unbound variable or forward declaration"

@@ -12,14 +12,14 @@ struct GraphTerms {
     need: Vec<u16> = []
 }
 
-fn GraphTerms.node(mut q: GraphTerms, op: u8, a: u16, b: u16) -> u16 fails { oath.core.Refusal } {
-    if q.nodes.len()+2 >= oath_kernel.CAP { fail oath.core.Refusal.Limit }
+fn GraphTerms.node(mut q: GraphTerms, op: u8, a: u16, b: u16) -> u16 fails { oath.surface.Refusal } {
+    if q.nodes.len()+2 >= oath_kernel.CAP { fail oath.surface.Refusal.Limit }
     let id = q.nodes.len().to_u16()
     q.nodes.push(oath_kernel.Descriptor { row: oath_kernel.WireRow { op, a, b } })
     id
 }
 
-fn GraphTerms.pair(mut q: GraphTerms, a: u16, b: u16) -> u16 fails { oath.core.Refusal } {
+fn GraphTerms.pair(mut q: GraphTerms, a: u16, b: u16) -> u16 fails { oath.surface.Refusal } {
     let key = (a.to_u32() << 16) | b.to_u32()
     if q.forks.get_cloned(key) is .Some(i) { return i }
     let i = q.node(2,a,b)?
@@ -29,14 +29,14 @@ fn GraphTerms.pair(mut q: GraphTerms, a: u16, b: u16) -> u16 fails { oath.core.R
 
 // Little-endian, bijective base two: 0 is nil, positive n carries
 // digit (n-1)%2 and the encoding of (n-1)/2.
-fn GraphTerms.natural(mut q: GraphTerms, n: u64) -> u16 fails { oath.core.Refusal } {
+fn GraphTerms.natural(mut q: GraphTerms, n: u64) -> u16 fails { oath.surface.Refusal } {
     if n == 0 { return 0 }
     let digit = if n % 2 == 1 { 0u16 } else { q.pair(0,0)? }
     let rest = q.natural((n-1)/2)?
     q.pair(digit,rest)?
 }
 
-priv fn symbol(p: oath.core.Primitive) -> u64 {
+priv fn symbol(p: oath.surface.Primitive) -> u64 {
     match p {
         .Nat => 0, .Zero => 1, .Succ => 2, .NatElim => 3
         .Vector => 4, .Nil => 5, .Cons => 6, .VecElim => 7
@@ -47,17 +47,17 @@ priv fn symbol(p: oath.core.Primitive) -> u64 {
     }
 }
 
-priv fn GraphTerms.tag(mut q: GraphTerms, tag: u64, arg: u16) -> u16 fails { oath.core.Refusal } {
+priv fn GraphTerms.tag(mut q: GraphTerms, tag: u64, arg: u16) -> u16 fails { oath.surface.Refusal } {
     let label = q.natural(tag)?
     q.pair(label,arg)?
 }
 
 // A memo table belongs to a single live arena prefix. Discard it before
 // releasing any scratch nodes: independent reductions can reuse their slots.
-fn GraphTerms.quote(mut q: GraphTerms, k: oath.core.Kernel, id: u32, mut seen: Map<u32,u16>, depth: u64)
-    -> u16 fails { oath.core.Refusal }
+fn GraphTerms.quote(mut q: GraphTerms, k: oath.surface.Kernel, id: u32, mut seen: Map<u32,u16>, depth: u64)
+    -> u16 fails { oath.surface.Refusal }
 {
-    if depth >= oath.core.MAX_DEPTH { fail oath.core.Refusal.Limit }
+    if depth >= oath.surface.MAX_DEPTH { fail oath.surface.Refusal.Limit }
     if seen.get_cloned(id) is .Some(i) { return i }
     let n = k.at(id)
     let out = match n {
@@ -76,8 +76,8 @@ fn GraphTerms.quote(mut q: GraphTerms, k: oath.core.Kernel, id: u32, mut seen: M
     out
 }
 
-fn GraphTerms.subject(mut q: GraphTerms, k: oath.core.Kernel, name: str, ty: u32, body: u32, transparent: bool)
-    -> u16 fails { oath.core.Refusal }
+fn GraphTerms.subject(mut q: GraphTerms, k: oath.surface.Kernel, name: str, ty: u32, body: u32, transparent: bool)
+    -> u16 fails { oath.surface.Refusal }
 {
     let seen = Map.new<u32,u16>()
     let a = q.quote(k,ty,mut seen,0)?
@@ -92,8 +92,8 @@ fn GraphTerms.subject(mut q: GraphTerms, k: oath.core.Kernel, name: str, ty: u32
     q.tag(if transparent { 7 } else { 8 },named)?
 }
 
-fn GraphTerms.cut(mut q: GraphTerms, k: oath.core.Kernel, actual: u32, expected: u32)
-    fails { oath.core.Refusal }
+fn GraphTerms.cut(mut q: GraphTerms, k: oath.surface.Kernel, actual: u32, expected: u32)
+    fails { oath.surface.Refusal }
 {
     let seen = Map.new<u32,u16>()
     let a = q.quote(k,actual,mut seen,0)?

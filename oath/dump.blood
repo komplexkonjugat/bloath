@@ -1,4 +1,4 @@
-/// Render the actual checked suffix of the OCS, including the witness.
+/// Render the actual checked suffix of the OMS1 module, including the witness.
 /// Expand sharing for readability. Refuse an oversized rendering in full.
 namespace oath
 
@@ -17,7 +17,7 @@ priv fn Display.name(out: Display, level: u64) -> str {
 
 // Collapse only a canonical, complete Horner chain in the pinned prefix.
 // The template gets checked again against the original statement tables.
-priv fn decimal(m: oath.core.Module, g: oath.core.Terms, id: u32) -> Option<u64> {
+priv fn decimal(m: oath.surface.Module, g: oath.surface.Terms, id: u32) -> Option<u64> {
     let node = id
     let n = 0u64
     for bit in 0..64 {
@@ -34,7 +34,7 @@ priv fn decimal(m: oath.core.Module, g: oath.core.Terms, id: u32) -> Option<u64>
     .None
 }
 
-priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, id: u32,
+priv fn Display.show(mut out: Display, m: oath.surface.Module, g: oath.surface.Terms, id: u32,
                      depth: u64, pad: str) -> str fails { Problem }
 {
     if out.remaining == 0 { fail Problem { why: "goal too large to print in full" } }
@@ -160,9 +160,9 @@ fn dump(spec: [u8]) -> str fails { Problem } {
     let start = if rec { RECURSION_SIZE } else if flags { FLAGS_SIZE } else if loops { LOOPS_SIZE }
         else if machine { MACHINE_SIZE } else { BASE_SIZE }
     if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
-    let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
+    let base = oath.surface.Module { entries: [m.entries[i].clone() for i in 0..start] }
     require_pin(base,start,digest)?
-    let text = "base OCS SHA-256 $digest\n"
+    let text = "base OMS1 SHA-256 $digest\n"
     for i in start..m.entries.len() {
         let d = m.entries[i]
         let root = (d.statement.nodes.len()-1).to_u32()
@@ -230,7 +230,7 @@ fn contract_template(p: Program, t: Trace, goal: Goals) -> str fails { Problem }
     let inputs = ["${p.sources[0].params[i]}=${goal.policy.witness[i]}" for i in 0..t.inputs]
     let witness = std.text.join(inputs,", ")
     let out = Display {}
-    let text = "// base OCS SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
+    let text = "// base OMS1 SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
     for plan in t.certificate.cuts { text = "$text${plan.comments()}" }
     for i in t.base_size()..m.entries.len() {
         let d = m.entries[i]
@@ -260,15 +260,15 @@ fn contract_template(p: Program, t: Trace, goal: Goals) -> str fails { Problem }
     text
 }
 
-priv fn graph_labels(g: Tree, loops: bool) -> oath.core.Module {
-    let m = oath.core.Module {}
+priv fn graph_labels(g: Tree, loops: bool) -> oath.surface.Module {
+    let m = oath.surface.Module {}
     let rec = if g.slots.contains("with_depth") { RECURSION_SIZE-LOOPS_SIZE } else { 0u64 }
     let ext = if loops { LOOPS_SIZE-MACHINE_SIZE } else { 0u64 }
     for i in 0..g.names.len() {
         let name = g.names[i]
         let label = if i >= g.names.len()-rec { "recursion.$name" }
             else if i >= g.names.len()-rec-ext { "loops.$name" } else { name.clone() }
-        m.entries.push(oath.core.Declaration { name: label, statement: oath.core.Terms {} })
+        m.entries.push(oath.surface.Declaration { name: label, statement: oath.surface.Terms {} })
     }
     m
 }
@@ -287,7 +287,7 @@ fn dump_equation(e: Equation, p: Program) -> str fails { Problem } {
 
 // Print the outer binders as theorem parameters. This keeps both runs of
 // a comparison within the expression nesting limit used for one body.
-priv fn Display.hole(mut out: Display, m: oath.core.Module, ty: oath.core.Terms, role: str) -> str fails { Problem } {
+priv fn Display.hole(mut out: Display, m: oath.surface.Module, ty: oath.surface.Terms, role: str) -> str fails { Problem } {
     let root = (ty.nodes.len()-1).to_u32()
     let args: Vec<str> = []
     while ty.nodes[root.to_u64()] is .Pi { domain, body } {
@@ -341,7 +341,7 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
     "$header$text"
 }
 
-fn view_labels(g: Tree) -> oath.core.Module {
+fn view_labels(g: Tree) -> oath.surface.Module {
     let m = graph_labels(g,false)
     for i in MACHINE_SIZE..LOOPS_SIZE {
         m.entries[i].name = "loops.${g.names[i]}"
@@ -364,7 +364,7 @@ fn direct_text(l: DirectLibrary, p: Program, roots: Roots, abbreviate_runs: bool
     text
 }
 
-fn view_equation_text(labels: oath.core.Module, d: oath.core.Declaration) -> str fails { Problem } {
+fn view_equation_text(labels: oath.surface.Module, d: oath.surface.Declaration) -> str fails { Problem } {
     let out = Display { linked_graph: true }
     let goal = out.show(labels,d.statement,(d.statement.nodes.len()-1).to_u32(),0,"  ")?
     "${d.name}:\n  $goal\n"

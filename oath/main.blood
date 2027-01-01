@@ -23,13 +23,13 @@ For a counterexample add --counterexample N against a Blood reference, INPUT[,IN
 Slice oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
 refute and prove --counterexample search automatically. An inconclusive search returns UNKNOWN.
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
-Add --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.
+Add --callee-proof FILE.proof or FILE.okp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
 --safety inspects local checks. --assume names a zero-based input and inclusive bounds; conditional results never authorize edits.
 --plan-out exports original.bir and an untrusted safety.plan, plus edited.bir for checked guards and inferred.plan for mixed entries.
 --proof overrides a sibling attachment for one target and bypasses cache reads.
 --budget bounds proof search (0 to 200000). --costs reports fuel, conversion, nodes and remaining budgets.
-Single-target prove accepts --out FILE.ocp (contract), FILE.ogp (graph) or FILE.ocv (counterexample). --dump prints linked goals.
+Single-target prove accepts --out FILE.okp (proof certificate) or FILE.ocv (counterexample). --dump prints linked goals.
 Add --emit-bir to --out to write the linked .bir and, for a Blood reference, .ref.bir.
 For prove or replay of one @oath or pinned function, add --require-translation TARGET PIN_DIR BUNDLE_DIR.
 TARGET is x86_64 or wasm32. Repeat once for both. Uses bloath-e2ev by default.
@@ -149,7 +149,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         else if flag == "--counterexample" && opt.counter is .None && !(opt.refute && args[0] == "prove") {
             opt.counter = .Some(value.clone())
         }
-        else if flag == "--callee-proof" && opt.callee_proof is .None && (value.ends_with(".proof") || value.ends_with(".ocp")) {
+        else if flag == "--callee-proof" && opt.callee_proof is .None && (value.ends_with(".proof") || value.ends_with(".okp")) {
             opt.callee_proof = .Some(value.clone())
         }
         else if flag == "--out" && opt.output is .None { opt.output = .Some(value.clone()) }
@@ -177,7 +177,7 @@ fn options(args: Vec<str>) -> Option<Options> {
     // Keep an ordinary certificate output separate from both executable
     // outputs, even if the proof succeeds and the edit is later refused.
     if opt.optimization.explain && opt.output is .Some(path) &&
-       !path.ends_with(".ocp") && !path.ends_with(".ogp") && !path.ends_with(".ocv") { return .None }
+       !path.ends_with(".okp") && !path.ends_with(".ocv") { return .None }
     if opt.reference is .Some && opt.frozen is .Some { return .None }
     if opt.reference is .None && (opt.witness is .Some || opt.reference_fn is .Some) { return .None }
     // A lock supplies its own reference. The caller can select an input
@@ -193,7 +193,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         let out = opt.output ?? return .None
         if opt.counter is .Some || opt.refute {
             if !out.ends_with(".ocv") { return .None }
-        } else if !out.ends_with(".ogp") && (!out.ends_with(".ocp") || opt.frozen is .Some || opt.reference is .Some) { return .None }
+        } else if !out.ends_with(".okp") { return .None }
     }
     if opt.obligations && (opt.dump || opt.costs || opt.output is .Some || opt.attachment is .Some ||
                            opt.cache is .Some || has_budget) { return .None }
@@ -201,8 +201,8 @@ fn options(args: Vec<str>) -> Option<Options> {
 }
 
 fn load(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.read_regular_bounded(path, oath.core.MAX_FRAME)? }
-    catch { _ => fail Problem { why: "cannot read evidence at $path (maximum ${oath.core.MAX_FRAME} bytes)" } }
+    try { std.sys.Fs.read_regular_bounded(path, oath.proof.GRAPH_CERT_LIMIT)? }
+    catch { _ => fail Problem { why: "cannot read evidence at $path (maximum ${oath.proof.GRAPH_CERT_LIMIT} bytes)" } }
 }
 
 priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Problem } {
@@ -226,11 +226,11 @@ priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Pro
 }
 
 fn peer(path: str) -> str {
-    if path.ends_with(".ocp") { "${path[0..path.len-4]}.ocs" } else { "$path.ocs" }
+    if path.ends_with(".okp") { "${path[0..path.len-4]}.oks" } else { "$path.oks" }
 }
 
 priv fn store(source: str, path: str, e: Evidence) needs { std.sys.Fs } fails { Problem } {
-    if path.ends_with(".ocs") { fail Problem { why: "use an .ocp path for the proof, not .ocs" } }
+    if path.ends_with(".oks") { fail Problem { why: "use an .okp path for the proof, not .oks" } }
     // Validate the entire pair before replacing either directory entry.
     validate_output(source,path)?
     let spec = peer(path)
@@ -244,8 +244,8 @@ priv fn store(source: str, path: str, e: Evidence) needs { std.sys.Fs } fails { 
 priv fn check_file(p: Program, opt: Options, path: str, mut report: Report) -> Verdict needs { std.sys.Fs } fails { Problem } {
     let raw = load(path)?
     let e = Evidence { body: [b for b in raw.view_of()] }
-    // The fourth byte is the binary version (1), not the ASCII digit.
-    if e.body.len() >= 4 && std.bytes.eq(e.body.view_of()[0..4],[79u8,67u8,80u8,1u8]) {
+    // OKP1 proof-graph certificate checked by oath_kernel.
+    if e.body.len() >= 4 && std.bytes.eq(e.body.view_of()[0..4],[79u8,75u8,80u8,49u8]) {
         let spec = load(peer(path))?
         e.spec = [b for b in spec.view_of()]
     }
@@ -297,7 +297,7 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
         if attachment is .Some(file) { opt.bind_sibling(p,file)? }
     }
     if opt.attachment is .None && opt.cache is .Some(dir) {
-        for ext in ["ocp","ocv"] {
+        for ext in ["okp","ocv"] {
             if opt.refute && ext != "ocv" { continue }
             let path = "$dir/${p.key.hex()}.$ext"
             let exists = try { std.sys.Fs.exists(path)? }
@@ -324,7 +324,7 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
     if opt.cache is .Some(dir) {
         try { std.sys.Fs.make_dir_all(dir)? }
             catch { _ => fail Problem { why: "cannot create the evidence cache at $dir" } }
-        let ext = if verdict is .Proved { "ocp" } else { "ocv" }
+        let ext = if verdict is .Proved { "okp" } else { "ocv" }
         let path = "$dir/${p.key.hex()}.$ext"
         store(opt.file,path,e)?
         report.evidence = path

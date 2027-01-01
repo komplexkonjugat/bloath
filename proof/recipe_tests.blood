@@ -2,7 +2,7 @@ namespace oath.proof
 
 test "word data uses at most one application per bit, including 64 bit endpoints" {
     for n in [0u64,1,63,64,65,2816,10000000,3u64 << 60,1u64 << 63,std.u64.MAX] {
-        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0) }
+        let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() }, digits: .Some(0) }
         let start = e.k.sig.terms.nodes.len()
         let x = e.binary(0,n)?
         assert e.k.sig.terms.nodes.len()-start <= 3+(64-n.leading_zeros())
@@ -32,7 +32,7 @@ test "linked shift and narrow divisors retain Succ capacity at the u64 boundary"
 }
 
 test "binary recipes refuse overflow, out of range indices and exhausted construction budgets" {
-    let d = Recipe { at: Position {}, limit: oath.core.MAX_NODES }
+    let d = Recipe { at: Position {}, limit: oath.surface.MAX_NODES }
     let (_,sum) = d.arithmetic("addition.add",std.u64.MAX-1,1)?
     assert d.steps[sum.to_u64()] is .Use { .. }
     assert (try d.arithmetic("addition.add",std.u64.MAX,1)) is .Err
@@ -43,12 +43,12 @@ test "binary recipes refuse overflow, out of range indices and exhausted constru
     assert (try d.bound(std.u64.MAX,63)) is .Err
     let tiny = Recipe { at: Position {}, limit: 1 }
     assert (try tiny.prove("num_bound",std.u64.MAX,64)) is .Err(Diagnostic { code: "limit" })
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0) }
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() }, digits: .Some(0) }
     for step in [Instruction.Input(0),Instruction.Refl(0),Instruction.Use { name: "order.le_refl", args: [0] }] {
         let invalid = Recipe { at: Position {}, limit: 1 }
         let root = invalid.put(step.clone())?
         let rejected = try { let _ = e.emit_recipe(invalid,root)?; false } catch {
-            oath.core.Refusal.Malformed => true
+            oath.surface.Refusal.Malformed => true
             _ => ?
         }
         assert rejected

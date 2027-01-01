@@ -45,9 +45,8 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     // index. Even a fresh proof of the resulting statement must fail.
     flow.blocks[2].ops[6].y = f.slots.len()+2
     let wrong = safety_module(sha(src),conditions(flow,plan)?,v.sites)?
-    let cert = safety_certificate(wrong,v.sites.len())?
-    let .Err(reason) = try check_safety_module(wrong,cert.view_of()) else { assert false; return }
-    assert reason.why.contains("core rejected safety declaration")
+    let .Err(reason) = try safety_certificate(wrong,v.sites.len()) else { assert false; return }
+    assert reason.why.contains("oath_kernel rejected")
 
     let .LoadPlace { dst, place } = inst.op else { assert false; return }
     let .Some(.Read { loan, .. }) = inst.ownership else { assert false; return }

@@ -3,7 +3,6 @@ Workspace {
     toolchain: "0.0.28"
     members: [
         "std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"
-        "kernel", "proof", "proofcli", "prover", "oath", "integration"
-        "oath_kernel", "e2ev"
+        "kernel", "proof", "proofcli", "prover", "oath", "integration", "e2ev"
     ]
 }

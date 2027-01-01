@@ -2,7 +2,7 @@ namespace oath.proof
 
 // The first two declarations of math/addition.proof. Keep the kernel
 // controls pure so they run on the VM as well as native.
-priv fn addition_graph() -> Vec<oath.core.Segment> fails { Diagnostic } {
+priv fn addition_graph() -> Vec<oath.surface.Segment> fails { Diagnostic } {
     let text = "def add(n: Nat, m: Nat) -> Nat {
         induction n {
             Zero => m
@@ -57,5 +57,5 @@ test "Proof graph replay refuses a real declaration discharged solely by an exte
     let leaf = oath_kernel.Leaf { frame: 0, slot: 0, subject: f.subject.to_u64(), statement_ref: f.observation.to_u64() }
     assert oath_kernel.check_graph(budget,p,q) == .Accepted([leaf])
     assert oath_kernel.check_job(job,job.expected,budget,p,q,|_| false) == .Refused
-    assert (try replay_lowered_graph(p,q)) is .Err(oath.core.BadFrame { why: "proof graph refused or residual leaves present" })
+    assert (try replay_lowered_graph(p,q)) is .Err(oath.surface.BadFrame { why: "proof graph refused or residual leaves present" })
 }

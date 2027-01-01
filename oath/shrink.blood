@@ -50,7 +50,7 @@ priv fn Tree.digits(mut g: Tree, x: u64) -> u32 {
 
 priv fn check_projection(t: Trace, xs: Vec<u64>) fails { Problem } {
     let roots = Roots {}
-    let proofs: Vec<oath.core.Terms> = []
+    let proofs: Vec<oath.surface.Terms> = []
     // Include arity so a nullary entry also has a nonempty module.
     for i in 0..xs.len()+1 {
         let g = Tree {}
@@ -63,7 +63,7 @@ priv fn check_projection(t: Trace, xs: Vec<u64>) fails { Problem } {
         roots.add(g,"word","$i",eq)?
         proofs.push(g.close(refl)?)
     }
-    let _ = oath.core.check_module(roots.spec,proofs) ?? fail Problem { why: "core rejected word representation" }
+    let _ = oath.proof.verify_module(roots.spec,proofs) ?? fail Problem { why: "oath_kernel rejected word representation" }
 }
 
 fn attribution(t: Trace, xs: Vec<u64>, v: Violation, at: Site, frozen: bool) -> Observation fails { Problem } {

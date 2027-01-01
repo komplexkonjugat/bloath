@@ -1,7 +1,7 @@
 /// The complete primitive signature. Bool and List also have eliminators
 /// into U1 for defining small families by cases and structural induction.
 /// No module can extend this table or call Blood.
-namespace oath.core
+namespace oath.surface
 
 struct Signature { terms: Terms, types: Map<Primitive, u32> }
 

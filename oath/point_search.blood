@@ -4,7 +4,7 @@
 namespace oath
 
 struct PointSearch {
-    k: oath.core.Kernel = oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL }
+    k: oath.surface.Kernel = oath.surface.Kernel { sig: oath.surface.signature(), fuel: oath.surface.MODULE_FUEL }
     names: Map<str,u32> = Map.new()
     // A totality claim has no external definitions and permits only traps.
     domain: str = ""
@@ -13,7 +13,7 @@ struct PointSearch {
     literals: Seeds = Seeds { hi: std.u64.MAX }
 }
 
-fn point_search(prefix: Vec<oath.core.Segment>, move g: Tree, d: str, f: str, c: str = "")
+fn point_search(prefix: Vec<oath.surface.Segment>, move g: Tree, d: str, f: str, c: str = "")
     -> PointSearch fails { Problem }
 {
     // Load only after approval. Regroup resolves local DFS slots in each
@@ -38,7 +38,7 @@ fn point_search(prefix: Vec<oath.core.Segment>, move g: Tree, d: str, f: str, c:
                 }
             }
         }
-        search.k.globals.push(oath.core.Binding { ty, value })
+        search.k.globals.push(oath.surface.Binding { ty, value })
     }
     search
 }
@@ -73,8 +73,8 @@ priv fn PointSearch.numeral(s: PointSearch, root: u32) -> Option<u64> {
     .None
 }
 
-priv fn PointSearch.apply(mut s: PointSearch, name: str, args: Vec<u32>) -> u32 fails { oath.core.Refusal } {
-    let slot = s.names.get_cloned(name) ?? fail oath.core.Refusal.Unbound
+priv fn PointSearch.apply(mut s: PointSearch, name: str, args: Vec<u32>) -> u32 fails { oath.surface.Refusal } {
+    let slot = s.names.get_cloned(name) ?? fail oath.surface.Refusal.Unbound
     let id = s.k.emit(.Global(slot))?
     for x in args { id = s.k.emit(.App { callee: id, argument: x })? }
     id
@@ -121,10 +121,10 @@ fn PointSearch.propose(mut s: PointSearch, args: Vec<ViewArg>, actual: Outcome) 
     .None
 }
 
-fn point_artifact(prefix: Vec<oath.core.Segment>, move g: Tree, roots: Roots, expected: Option<u64>)
+fn point_artifact(prefix: Vec<oath.surface.Segment>, move g: Tree, roots: Roots, expected: Option<u64>)
     -> Artifact fails { Problem }
 {
-    let proof = oath.core.Segment { deps: [prefix.len()-1], spec: roots.spec.clone() }
+    let proof = oath.surface.Segment { deps: [prefix.len()-1], spec: roots.spec.clone() }
     let b = g.prim(.Bool)
     let yes = g.prim(.True)
     let domain = g.builtin(.Refl,[b,yes])

@@ -3,7 +3,7 @@
 /// required type. This is separate from checking a legacy module or proof.
 namespace oath.proof
 
-priv fn same_syntax(mut k: oath.core.Kernel, a: u32, b: u32, depth: u64) -> bool fails { oath.core.Refusal } {
+priv fn same_syntax(mut k: oath.surface.Kernel, a: u32, b: u32, depth: u64) -> bool fails { oath.surface.Refusal } {
     k.tick(depth)?
     if a == b || k.at(a) == k.at(b) { return true }
     match (k.at(a),k.at(b)) {
@@ -18,8 +18,8 @@ priv fn same_syntax(mut k: oath.core.Kernel, a: u32, b: u32, depth: u64) -> bool
 // Reduce each side separately, under exactly the transparent prefix. A
 // common context is admissible by congruence. A rigid mismatch stays in the
 // request as two *different* syntax trees, so no projection can close it.
-priv fn GraphTerms.demand(mut q: GraphTerms, mut k: oath.core.Kernel, actual: u32, expected: u32,
-                       depth: u64, root: bool = false) fails { oath.core.Refusal } {
+priv fn GraphTerms.demand(mut q: GraphTerms, mut k: oath.surface.Kernel, actual: u32, expected: u32,
+                       depth: u64, root: bool = false) fails { oath.surface.Refusal } {
     k.tick(depth)?
     if same_syntax(mut k,actual,expected,depth+1)? {
         if root { q.cut(k,actual,expected)? }
@@ -57,30 +57,30 @@ priv fn GraphTerms.demand(mut q: GraphTerms, mut k: oath.core.Kernel, actual: u3
     q.cut(k,a,b)?
 }
 
-priv fn GraphTerms.universe(mut q: GraphTerms, mut k: oath.core.Kernel, id: u32, depth: u64)
-    -> u32 fails { oath.core.Refusal }
+priv fn GraphTerms.universe(mut q: GraphTerms, mut k: oath.surface.Kernel, id: u32, depth: u64)
+    -> u32 fails { oath.surface.Refusal }
 {
     let mark = k.sig.terms.nodes.len()
     defer k.truncate(mark)
     let pending: Vec<u32> = []
     let ty = q.synth(mut k,id,depth+1,mut pending,false)?
     let wh = k.weak(ty,depth+1)?
-    let .Universe(level) = k.at(wh) else { fail oath.core.Refusal.ExpectedType }
+    let .Universe(level) = k.at(wh) else { fail oath.surface.Refusal.ExpectedType }
     level
 }
 
 // Only a syntactic Pi can defer its substitutions across a spine. Operand
 // inference starts a new spine; its emitted demands survive arena release.
-priv fn GraphTerms.synth(mut q: GraphTerms, mut k: oath.core.Kernel, id: u32, depth: u64,
-                      mut pending: Vec<u32>, more: bool) -> u32 fails { oath.core.Refusal } {
+priv fn GraphTerms.synth(mut q: GraphTerms, mut k: oath.surface.Kernel, id: u32, depth: u64,
+                      mut pending: Vec<u32>, more: bool) -> u32 fails { oath.surface.Refusal } {
     k.tick(depth)?
     let n = k.at(id)
     match n {
         .Universe(i) => k.emit(.Universe(i+1))?
-        .Const(p) => k.sig.types.get_cloned(p) ?? fail oath.core.Refusal.Malformed
+        .Const(p) => k.sig.types.get_cloned(p) ?? fail oath.surface.Refusal.Malformed
         .Global(i) => k.globals[i.to_u64()].ty
         .Var(i) => {
-            if i.to_u64() >= k.context.len() { fail oath.core.Refusal.Unbound }
+            if i.to_u64() >= k.context.len() { fail oath.surface.Refusal.Unbound }
             let ty = k.context[k.context.len()-1-i.to_u64()]
             k.rewrite(ty,.Lift(i+1),0,depth+1)?
         }
@@ -101,7 +101,7 @@ priv fn GraphTerms.synth(mut q: GraphTerms, mut k: oath.core.Kernel, id: u32, de
         .App { callee, argument } => {
             let f = q.synth(mut k,callee,depth+1,mut pending,true)?
             let wh = k.weak(f,depth+1)?
-            let .Pi { domain, body } = k.at(wh) else { fail oath.core.Refusal.ExpectedFunction }
+            let .Pi { domain, body } = k.at(wh) else { fail oath.surface.Refusal.ExpectedFunction }
             let mark = k.sig.terms.nodes.len()
             let want = k.instantiate(domain,pending.view_of(),depth+1)?
             let args: Vec<u32> = []
@@ -114,8 +114,8 @@ priv fn GraphTerms.synth(mut q: GraphTerms, mut k: oath.core.Kernel, id: u32, de
     }
 }
 
-fn GraphTerms.obligations(mut q: GraphTerms, mut k: oath.core.Kernel, ty: u32, body: u32)
-    fails { oath.core.Refusal }
+fn GraphTerms.obligations(mut q: GraphTerms, mut k: oath.surface.Kernel, ty: u32, body: u32)
+    fails { oath.surface.Refusal }
 {
     let _ = q.universe(mut k,ty,0)?
     let args: Vec<u32> = []

@@ -5,7 +5,7 @@ import OathKernel.BIR.VisitRefusal
 import OathKernel.GroundBridge
 
 /- From lean/: lake build OathKernel
-               lake env lean --run ../oath_kernel/tests/Parity.lean
+               lake env lean --run ../kernel/tests/Parity.lean
 
    Only the temporary native test driver has file capabilities. Run both
    checkers on the same literal streams and compare ordered residuals. -/
@@ -304,7 +304,7 @@ pub fn main() -> u8 needs { std.sys.Fs } {
    examples/{binary_search,first_diff,midpoint,recede}.blood. The Library
    images carry the original helpers and their own slot and call tables. -/
 private def fixture (name : String) : IO ByteArray := do
-  let path := s!"../oath_kernel/tests/v33/{name}.hex"
+  let path := s!"../kernel/tests/v33/{name}.hex"
   let hex := (← IO.FS.readFile path).replace "\n" ""
   unless !hex.isEmpty && hex.length % 2 == 0 &&
       hex.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
@@ -322,9 +322,9 @@ private def produce (dir : System.FilePath) : IO Unit := do
   for name in ["varint_loop","varint_mask","varint_off","binary_search","binary_search_alt",
                "missing_bounds","first_diff","midpoint_u32","recede"] do
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture name)
-  let base : System.FilePath := "../oath_kernel"
-  for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","cert","encode","emit","visits","word","tests/word_tests",
+  let base : System.FilePath := "../kernel"
+  for file in #["core/check","core/compute","core/data","core/graph","core/job",
+                "core/rules","core/substitution","codec","cert","encode","emit","visits","word","tests/word_tests",
                 "tests/graph_samples_tests","tests/visit_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do

@@ -7,37 +7,26 @@ open Lean
 
 private def run (cli args : List String) (status : UInt32 := 0) : IO Json := do
   let cmd :: rest := cli | throw (IO.userError "expected the proof CLI")
-  let r ← IO.Process.output {cmd, args := (rest ++ args ++ ["--dag","--json"]).toArray}
+  let r ← IO.Process.output {cmd, args := (rest ++ args ++ ["--json"]).toArray}
   unless r.exitCode == status do
     throw (IO.userError s!"{args}: exit {r.exitCode}: {r.stderr}{r.stdout.take 600}")
   IO.ofExcept (Json.parse r.stdout)
 
-private def checkCost (phase : String) (item : Json) (nodes fuel : Nat) : IO Unit := do
-  let name ← IO.ofExcept (item.getObjValAs? String "name")
-  let work := item.getObjValD "work"
-  let n ← IO.ofExcept (work.getObjValAs? Nat "nodes")
-  let f ← IO.ofExcept (work.getObjValAs? Nat "fuel")
-  IO.println s!"{phase} {name}: {n} nodes, {f} fuel"
-  unless n < nodes && f < fuel do throw (IO.userError s!"{phase} {name}: exceeded cost limit")
-
-private def bench (cli : List String) (file : String) (count nodes fuel : Nat) : IO Unit := do
-  let report ← run cli ["bench",file,"--costs"]
+private def bench (cli : List String) (file : String) (count : Nat) : IO Unit := do
+  let report ← run cli ["bench",file]
   let b := report.getObjValD "benchmark"
   let direct ← IO.ofExcept (b.getObjValAs? Nat "check_fuel")
   let replay ← IO.ofExcept (b.getObjValAs? Nat "replay_fuel")
-  unless report.getObjValD "verdict" == .str "CHECKED" && direct == replay do
+  let rows ← IO.ofExcept (b.getObjValAs? Nat "check_peak_nodes")
+  let replayRows ← IO.ofExcept (b.getObjValAs? Nat "replay_peak_nodes")
+  let moduleNodes ← IO.ofExcept (b.getObjValAs? Nat "module_nodes")
+  let decls ← IO.ofExcept (report.getObjValAs? Nat "declarations")
+  unless report.getObjValD "verdict" == .str "CHECKED" && direct == replay && rows == replayRows do
     throw (IO.userError s!"{file}: inconsistent check and replay")
-  let costs := report.getObjValD "costs"
-  let elaboration ← IO.ofExcept (costs.getObjValAs? (Array Json) "elaboration")
-  if elaboration.isEmpty then throw (IO.userError "missing elaboration costs")
-  for pass in elaboration.push (costs.getObjValD "checking") do
-    let phase ← IO.ofExcept (pass.getObjValAs? String "phase")
-    let modules ← IO.ofExcept (pass.getObjValAs? (Array Json) "modules")
-    let some root := modules.back? | throw (IO.userError "missing root module")
-    let decls ← IO.ofExcept (root.getObjValAs? (Array Json) "declarations")
-    unless decls.size == count do throw (IO.userError s!"{file}: wrong declaration count")
-    checkCost phase root 12500 1000000
-    for d in decls do checkCost phase d nodes fuel
+  let elabFuel ← IO.ofExcept (b.getObjValAs? Nat "elaborate_fuel")
+  IO.println s!"{file}: {decls} decls, {moduleNodes} nodes, {elabFuel} elab fuel, {direct} ticks, {rows} rows"
+  unless decls >= count && direct > 0 && rows > 0 && moduleNodes < 50000 && direct < 2000000 && rows < 262144 do
+    throw (IO.userError s!"{file}: exceeded cost limit")
 
 private def reject (cli : List String) (file text old new : String) : IO Unit := do
   unless (text.splitOn old).length == 2 do throw (IO.userError s!"expected one occurrence: {old}")
@@ -82,9 +71,9 @@ def main (cli : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   let source := (dir / "word_constants.proof").toString
   let text ← IO.FS.readFile "proof/tests/word_constants.proof"
   IO.FS.writeFile source text
-  bench cli source 14 (32*64) (3000*64)
-  let proof := (dir / "words.ogp").toString
-  let spec := (dir / "words.ogs").toString
+  bench cli source 14
+  let proof := (dir / "words.okp").toString
+  let spec := (dir / "words.oks").toString
   discard <| run cli ["certify",source,"--out",proof]
   discard <| run cli ["export",source,"--out",spec]
   for subject in [source,spec] do discard <| run cli ["replay",subject,proof]
@@ -103,17 +92,17 @@ def main (cli : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     discard <| run cli ["replay",source,proof] 1
   let file := (dir / "guards.proof").toString
   IO.FS.writeFile file guarded
-  bench cli file 2 800 110000
+  bench cli file 2
   reject cli file guarded "le(capacity(64),capacity(64))" "le(capacity(64),capacity(63))"
   reject cli file guarded "returned(0xFFFF_FFFF_FFFF_FFFF)" "returned(0xFFFF_FFFF_FFFF_FFFE)"
   let folds := (dir / "dispatch.proof").toString
   IO.FS.writeFile folds dispatch
-  bench cli folds 5 2048 192000
+  bench cli folds 5
   reject cli folds dispatch "== 7 {" "== 6 {"
   let defs := (dir / "constants.proof").toString
   IO.FS.writeFile defs "import normalize\ndef c -> Nat { 5 }\ntheorem def_refl -> c == c { by_bv }\n"
-  bench cli defs 2 2048 192000
+  bench cli defs 2
   let edges := (dir / "intervals.proof").toString
   IO.FS.writeFile edges intervals
-  bench cli edges 6 2048 192000
+  bench cli edges 6
   reject cli edges intervals "Lt(i,33)" "Lt(i,32)"

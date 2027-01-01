@@ -25,8 +25,8 @@ fn ground_problem(stage: GroundStage, why: str) -> Problem {
 fn ground_input_stage(name: str) -> GroundStage {
     if name.starts_with("source.") { return .Source }
     match name {
-        "selection" | "toolchain" | "oath.lock" | "oath.hash" | "reference.bir" | "statements.ogs" => .Subject
-        "safety.plan" | "inferred.plan" | "proof.ogp" => .Witness
+        "selection" | "toolchain" | "oath.lock" | "oath.hash" | "reference.bir" | "statements.oks" => .Subject
+        "safety.plan" | "inferred.plan" | "proof.okp" => .Witness
         "installation" => .Installation
         "digests" | "entry.so" | "entry.wasm" | "baseline.wasm" | "declined.so" | "declined.wasm" => .Digest
         "original.bir" => .Source
@@ -62,7 +62,7 @@ fn checker_rejection(profile: str, stderr: str) -> Problem {
 priv fn GroundOffer.check_digests(g: GroundOffer) fails { Problem } {
     let names: Vec<str> = ["selection","toolchain","installation"]
     for i in 7..g.header.len() { names.push("source.${i-7}") }
-    if g.mode == "reference" { names.append_move(["oath.lock","oath.hash","reference.bir","statements.ogs"]) }
+    if g.mode == "reference" { names.append_move(["oath.lock","oath.hash","reference.bir","statements.oks"]) }
     names.append_move(["original.bir","edited.bir","batch","release.bir","optimized.bir","baseline.wasm","entry.wasm"])
     if g.pin.files.any(|f| f.name == "declined.wasm") { names.push("declined.wasm") }
     let receipt = g.delivery.get("digests")?
@@ -84,7 +84,7 @@ fn GroundOffer.check_delivery(g: GroundOffer) fails { Problem } {
             fail ground_problem(ground_input_stage(f.name),"different delivered ${f.name}")
         }
     }
-    let witness = if g.mode == "reference" { "proof.ogp" } else { "safety.plan" }
+    let witness = if g.mode == "reference" { "proof.okp" } else { "safety.plan" }
     if g.delivery.get(witness)?.len() == 0 { fail ground_problem(.Witness,"empty delivered $witness") }
     if g.request.target == GROUND_WEB { g.check_digests()? }
 }

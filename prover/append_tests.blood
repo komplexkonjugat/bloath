@@ -1,8 +1,8 @@
 namespace oath.prover
 
 /// Independently state the type of append. No proof gets to pick its goal.
-priv fn length_claim(off_by_one: bool) -> oath.core.Terms {
-    let g = oath.core.Terms {}
+priv fn length_claim(off_by_one: bool) -> oath.surface.Terms {
+    let g = oath.surface.Terms {}
     let u = g.add(.Universe(0))
     let nat = g.add(.Const(.Nat))
     let vec = g.add(.Const(.Vector))
@@ -24,18 +24,19 @@ priv fn length_claim(off_by_one: bool) -> oath.core.Terms {
 
 test "append has length n + m for arbitrary lengths, never n + m + 1" {
     for wrong in [false,true] {
-        let goal = oath.core.Declaration { name: "append", statement: length_claim(wrong) }
-        let m = oath.core.Module { entries: [goal] }
-        let proof = m.certificate([append_term()])?
-        let mismatch = try { let _ = oath.core.replay_module(m, proof.view_of())?; false } catch {
-            oath.core.Rejection { slot: 0, reason: .TypeMismatch } => true
-            _ => ?
+        let goal = oath.surface.Declaration { name: "append", statement: length_claim(wrong) }
+        let m = oath.surface.Module { entries: [goal] }
+        let res = try oath.proof.module_cert(m, [append_term()])
+        if wrong {
+            assert res is .Err(_)
+        } else {
+            let proof = res?
+            let _ = oath.proof.replay_module_cert(m, proof.view_of())?
         }
-        assert mismatch == wrong
     }
 }
 
-priv fn numbers(mut g: oath.core.Terms, nat: u32, ns: Vec<u32>, items: Vec<u32>) -> u32 {
+priv fn numbers(mut g: oath.surface.Terms, nat: u32, ns: Vec<u32>, items: Vec<u32>) -> u32 {
     let nil = g.add(.Const(.Nil))
     let cons = g.add(.Const(.Cons))
     let tail = g.apply(nil, [nat])
@@ -65,6 +66,8 @@ test "append computes [1,2] ++ [3,4,5] in order" {
     let _ = claim.apply(eq, [ty, actual, expected])
     let _ = swapped.apply(eq, [ty, actual, wrong])
     let _ = g.apply(refl, [ty, expected])
-    oath.core.check(claim, g)?
-    assert (try oath.core.check(swapped, g)) is .Err(.TypeMismatch)
+    let ok_m = oath.surface.Module { entries: [oath.surface.Declaration { name: "ok", statement: claim }] }
+    let _ = oath.proof.verify_module(ok_m, [g.clone()])?
+    let bad_m = oath.surface.Module { entries: [oath.surface.Declaration { name: "bad", statement: swapped }] }
+    assert (try oath.proof.verify_module(bad_m, [g])) is .Err(_)
 }

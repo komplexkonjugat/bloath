@@ -23,7 +23,7 @@ test "fixed consumer roles ignore sibling declarations and refuse unavailable ex
         s.texts[i] = "def fixed_$i -> Nat { $i }"
     }
     let good = oath.proof.elaborate_graph(s.imports,s.texts)?
-    let _ = oath.core.check_graph(good.graph)?
+    let _ = oath.proof.verify_graph(good.graph)?
     for role in ["machine","loops","views","spec"] {
         s.texts[5] = "theorem claim -> Nat { substitute_$role }"
         assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err(oath.proof.Diagnostic { code: "name" })
@@ -50,7 +50,7 @@ test "offline imports keep project inputs separate and share the linked machine 
         s.load(path,true)?
         assert s.files.len() == 1 && s.installed.contains("$root/words.proof")
         let c = oath.proof.elaborate_graph(s.imports,s.texts)?
-        let _ = oath.core.check_graph(c.graph)?
+        let _ = oath.proof.verify_graph(c.graph)?
     }
     // An explicitly selected sibling that fails must never trigger fallback.
     std.sys.Fs.write_atomic(path,"import words\ntheorem bad -> Nat { 0 }")?
@@ -65,7 +65,7 @@ test "offline imports keep project inputs separate and share the linked machine 
     let base = Sources {}
     base.load("math/loops.proof",true)?
     let graph = oath.proof.elaborate_graph(base.imports,base.texts)?.graph
-    let total = oath.core.check_graph(graph)?.declarations
+    let total = oath.proof.verify_graph(graph)?.declarations
     let count = graph[graph.len()-1].spec.entries.len()
     let parts = oath.proof.regroup(graph,[total-count,total])?
     let linked = Sources { library: .Some(root.clone()), texts: ["",""],
@@ -77,5 +77,5 @@ test "offline imports keep project inputs separate and share the linked machine 
     linked.attach(path,"loops")?
     assert linked.files.len() == 1 && linked.installed.len() == 4
     let checked = oath.proof.elaborate_graph(linked.imports,linked.texts,false,.Some(parts[0].clone()),.Some(parts[1].clone()))?
-    let _ = oath.core.check_graph(checked.graph)?
+    let _ = oath.proof.verify_graph(checked.graph)?
 }

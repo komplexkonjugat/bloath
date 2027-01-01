@@ -228,7 +228,7 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
     assert std.sys.Fs.read(file)? == std.sys.Fs.read("$stage/checker")?
     assert std.sys.Fs.read("$root/LICENSE")? == std.sys.Fs.read("LICENSE")?
     let readme = std.sys.Fs.read_text("$root/README.md")?
-    assert readme.contains("OATH_REPLAY") && readme.contains("--dag") && readme.contains("--ocv") &&
+    assert readme.contains("OATH_REPLAY") && readme.contains("proofs/combined.okp") && readme.contains("--ocv") &&
         readme.contains("--native-ground") && readme.contains("--wasm-ground")
 }
 
@@ -290,10 +290,10 @@ test "required replay binds the source and artifact and never promotes the sourc
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     ground_example(exe,dir)?
-    let proof = report(exe,dir,["prove",".","lesser","--out","test.ocp"],0)?
+    let proof = report(exe,dir,["prove",".","lesser","--out","test.okp"],0)?
     assert proof.get("verdict")?.as_str() == .Some("PROVED") && (try proof.get("translation")) is .Err
     let req: Vec<str> = ["--require-translation","x86_64","pin","bundle"]
-    let args: Vec<str> = ["replay",".","lesser","test.ocp"]
+    let args: Vec<str> = ["replay",".","lesser","test.okp"]
     args.append_move(req.clone())
     for checker in ["$dir/no-checker","/bin/true","/bin/false"] {
         let cmd = std.sys.command(exe)
@@ -540,10 +540,10 @@ test "a validated target cannot publish ahead of a refused target" provide {
     assert targets.at(0)?.get("status")?.as_str() == .Some("VALIDATED")
     let original = std.sys.Fs.read("$dir/offer.so")?
     std.sys.Fs.write_atomic("$dir/pin/entry.so",original.view_of())?
-    let proof: Vec<str> = ["prove",".","lesser","--out","lesser.ocp"]
+    let proof: Vec<str> = ["prove",".","lesser","--out","lesser.okp"]
     proof.append_move(both.clone())
     let first = report(exe,dir,move proof,0)?
-    let replay: Vec<str> = ["replay",".","lesser","lesser.ocp"]
+    let replay: Vec<str> = ["replay",".","lesser","lesser.okp"]
     replay.append_move(move both)
     let again = report(exe,dir,replay.clone(),0)?
     assert first.get("translation")? == again.get("translation")?

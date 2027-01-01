@@ -85,18 +85,18 @@ priv struct SafetyKey {
     requests: Vec<SafetyRequest>
 }
 
-priv fn safety_definition(name: str, equations: oath.proof.Columns) -> oath.core.Declaration fails { Problem } {
+priv fn safety_definition(name: str, equations: oath.proof.Columns) -> oath.surface.Declaration fails { Problem } {
     let g = oath.proof.SharedBook.new()
     let root = equations.expression(mut g)
     let body = g.close(root) ?? fail Problem { why: "safety equation exceeds the term budget" }
-    oath.core.Declaration { name: name.clone(), statement: oath.core.Terms { nodes: [.Const(.Bool)] },
+    oath.surface.Declaration { name: name.clone(), statement: oath.surface.Terms { nodes: [.Const(.Bool)] },
                             definition: .Some(move body) }
 }
 
 // One closed theorem for the flow, then one for each selected guard
 // conjoined with that common invariant. No producer-chosen statement,
 // declaration, primitive, budget or checked prefix enters replay.
-priv fn safety_statement(name: str, index: u32) -> oath.core.Declaration fails { Problem } {
+priv fn safety_statement(name: str, index: u32) -> oath.surface.Declaration fails { Problem } {
     let g = oath.proof.SharedBook.new()
     let yes = g.node(.Const(.True))
     let no = g.node(.Const(.False))
@@ -106,7 +106,7 @@ priv fn safety_statement(name: str, index: u32) -> oath.core.Declaration fails {
     let check = if index == 0 { flow } else { g.choose(flow,guard,no) }
     let ty = g.apply(.Id,[b,yes,check])
     let statement = g.close(ty) ?? fail Problem { why: "oversized safety statement" }
-    oath.core.Declaration { name: name.clone(), statement }
+    oath.surface.Declaration { name: name.clone(), statement }
 }
 
 priv fn input_flow(image: WireImage, frame: u64, support: Vec<Signoff>) -> oath.prover.Flow fails { Problem } {
@@ -130,13 +130,13 @@ priv fn selected_requests(image: WireImage, frame: u64, plan: oath.prover.Plan) 
     out
 }
 
-fn safety_spec(src: [u8], image: WireImage, proof: SafetyProof) -> oath.core.Module fails { Problem } {
+fn safety_spec(src: [u8], image: WireImage, proof: SafetyProof) -> oath.surface.Module fails { Problem } {
     let bad = Problem { why: "safety proof does not match the selected frame or assumptions" }
     let frame = proof.frame
     let bounds = [InputBound { parameter: r.parameter, lo: r.lo, hi: r.hi } for r in proof.support]
     let world = strata(src,image,frame,bounds)?
     if !scalar_calls(image,frame) || world.support != proof.support || proof.plan.sites.len() == 0 ||
-       proof.plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 ||
+       proof.plan.sites.len() > (oath.surface.MAX_DECLARATIONS-2)/2 ||
        selected_requests(image,frame,proof.plan)? != proof.requests { fail bad }
     let flow = input_flow(image,frame,proof.support)?
     let m = image.wire.module
@@ -151,8 +151,8 @@ fn safety_spec(src: [u8], image: WireImage, proof: SafetyProof) -> oath.core.Mod
     safety_module(sha(blood.codec.pack(key).view_of()),c,[r.site for r in proof.requests])?
 }
 
-priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.Module fails { Problem } {
-    let m = oath.core.Module {}
+priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.surface.Module fails { Problem } {
+    let m = oath.surface.Module {}
     m.entries.push(safety_definition("flow_${id[0..32]}",c.flow)?)
     m.entries.push(safety_statement("closed_${id[32..64]}",0)?)
     for i in 0..c.guards.len() {
@@ -239,23 +239,25 @@ fn propose_safety(src: [u8], image: WireImage, frame: u64, bounds: Vec<InputBoun
     .Some(move p)
 }
 
-priv fn safety_certificate(spec: oath.core.Module, sites: u64) -> Vec<u8> fails { Problem } {
+priv fn safety_certificate(spec: oath.surface.Module, sites: u64) -> Vec<u8> fails { Problem } {
     if sites == 0 {
         let g = Tree {}
         let b = g.prim(.Bool)
         let yes = g.prim(.True)
         let refl = g.builtin(.Refl,[b,yes])
-        return spec.certificate([g.close(refl)?]) ?? fail Problem { why: "guard-free certificate limit" }
+        return oath.proof.module_cert(spec,[g.close(refl)?]) ?? fail Problem { why: "guard-free certificate limit" }
     }
     let proofs = oath.prover.safety_proofs(sites) ?? fail Problem { why: "proof plan limit" }
-    spec.certificate(proofs) ?? fail Problem { why: "safety certificate limit" }
+    try { oath.proof.module_cert(spec,proofs)? } catch {
+        oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected safety proof: $why" }
+    }
 }
 
 struct SafetyVerdict {
     verdict: str
     remaining: Vec<Signoff>
     sites: Vec<OptSite>
-    usage: oath.core.Usage
+    usage: oath.surface.Usage
     nodes: u64
 }
 
@@ -268,13 +270,18 @@ priv fn verify_original(image: WireImage, frame: u64) fails { Problem } {
     verified.check_unit(m.functions[frame].function) ?? fail bad
 }
 
-priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.core.Usage,u64) fails { Problem } {
-    let proofs = proof_tables(spec,certificate)?
-    let usage = try { oath.core.check_module(spec,proofs)? } catch {
-        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected safety declaration $slot: ${refusal(reason)}" }
+priv fn check_safety_module(spec: oath.surface.Module, certificate: [u8]) -> (oath.surface.Usage,u64) fails { Problem } {
+    let usage = try { oath.proof.replay_module_cert(spec,certificate)? } catch {
+        oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected safety proof: $why" }
     }
+    let raw = try { oath.proof.open_graph_certificate(certificate)? }
+        catch { oath.surface.BadFrame { why } => fail Problem { why } }
+    let x = try { oath.proof.expand_streams(raw)? }
+        catch { oath.surface.BadFrame { why } => fail Problem { why } }
+    let recovered = try { oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of(),.Some([oath.surface.Segment { spec: spec.clone() }]))? }
+        catch { oath.surface.BadFrame { why } => fail Problem { why } }
     let nodes = spec.size() ?? fail Problem { why: "invalid safety module" }
-    for body in proofs { nodes += body.nodes.len() }
+    for body in recovered[0].proofs { nodes += body.nodes.len() }
     (usage,nodes)
 }
 
@@ -317,7 +324,7 @@ priv fn closed_entry_data(image: WireImage, params: Vec<str>) -> Result<SafetyDa
 // require a closed transfer for every operation and check the complete
 // flow theorem on the original. There is no guard theorem or edit request.
 fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>, admission: Option<Source> = .None)
-    -> Result<(oath.core.Usage,u64),str> fails { Problem }
+    -> Result<(oath.surface.Usage,u64),str> fails { Problem }
 {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function

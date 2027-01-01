@@ -5,7 +5,7 @@ namespace oath.proof
 @derive(Copy)
 struct Sort { term: u32, level: u32 }
 
-fn Elab.sort(mut e: Elab, tree: Syntax, id: u64) -> Sort fails { Diagnostic, oath.core.Refusal } {
+fn Elab.sort(mut e: Elab, tree: Syntax, id: u64) -> Sort fails { Diagnostic, oath.surface.Refusal } {
     let value = e.lower(tree, id, .None)?
     let wh = e.k.weak(value.ty, 0)?
     let .Universe(level) = e.k.at(wh) else {
@@ -17,14 +17,14 @@ fn Elab.sort(mut e: Elab, tree: Syntax, id: u64) -> Sort fails { Diagnostic, oat
 /// An annotation checked against an existing domain or attached to a let
 /// may disappear entirely. Even an ignored argument of a transparent type
 /// family must be well typed before conversion can discard it.
-priv fn Elab.annotation(mut e: Elab, tree: Syntax, id: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
+priv fn Elab.annotation(mut e: Elab, tree: Syntax, id: u64) -> u32 fails { Diagnostic, oath.surface.Refusal } {
     let a = e.sort(tree, id)?
     let _ = e.k.sort(a.term, 0)?
     a.term
 }
 
 priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Parameter>, body: u64, goal: Option<u32>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let start = e.locals.len()
     defer e.pop_to(start)
@@ -65,7 +65,7 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
 // bind checks each domain (including written annotations) and checks the
 // body against the residual goal. Re-converting the entire synthesized Pi
 // here would repeat that last conversion under all the same binders.
-fn Elab.attachment_body(mut e: Elab, tree: Syntax, id: u64, goal: u32) -> u32 fails { Diagnostic, oath.core.Refusal } {
+fn Elab.attachment_body(mut e: Elab, tree: Syntax, id: u64, goal: u32) -> u32 fails { Diagnostic, oath.surface.Refusal } {
     let node = tree.nodes[id]
     if node.form is .Bind { lambda: true, parameters, body } {
         e.at = node.at
@@ -76,13 +76,13 @@ fn Elab.attachment_body(mut e: Elab, tree: Syntax, id: u64, goal: u32) -> u32 fa
     e.lower(tree,id,.Some(goal))?.term
 }
 
-fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.core.Refusal } {
+fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.surface.Refusal } {
     if e.k.sort(carrier, 0)? != 0 {
         fail e.issue(at, "universe", "identity requires a carrier in Type", .None, .Some(carrier))
     }
 }
 
-priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed fails { Diagnostic, oath.core.Refusal } {
+priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed fails { Diagnostic, oath.surface.Refusal } {
     let x = e.lower(tree, left, .None)?
     e.small(tree.nodes[left].at, x.ty)?
     let y = e.lower(tree, right, .Some(x.ty), "equality operand")?
@@ -91,7 +91,7 @@ priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed
 }
 
 priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal: Option<u32>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let at = tree.nodes[callee].at
     if tree.nodes[callee].form is .Name(name) {
@@ -136,16 +136,16 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
 }
 
 fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>, site: str = "goal") -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     try { e.expression(tree,id,goal,site)? } catch {
-        oath.core.Refusal.Limit => fail e.exhausted(tree.nodes[id].at,"elaboration resource limit exceeded","",goal)
+        oath.surface.Refusal.Limit => fail e.exhausted(tree.nodes[id].at,"elaboration resource limit exceeded","",goal)
         _ => ?
     }
 }
 
 priv fn Elab.expression(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>, site: str) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let node = tree.nodes[id]
     let at = node.at

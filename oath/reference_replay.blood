@@ -3,19 +3,19 @@
 /// neither a divergent reference nor a partial one can authorize a value.
 namespace oath
 
-fn graph_verdict(cost: oath.core.GraphUsage) -> Verdict {
-    let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
+fn graph_verdict(cost: oath.surface.GraphUsage) -> Verdict {
+    let usage = oath.surface.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
     .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
-              nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
+              nodes: cost.nodes, usage, oks: 0, okp: 0 }
 }
 
-fn record_graph(e: Artifact, graph: Vec<oath.core.Segment>, cost: oath.core.GraphUsage,
+fn record_graph(e: Artifact, graph: Vec<oath.surface.Segment>, cost: oath.surface.GraphUsage,
                 opt: Options, src: Option<str>, mut r: Report, mut meter: Meter)
     needs { std.sys.Fs } fails { Problem }
 {
     meter.graph(graph,cost)?
     let stats = e.statistics(graph.len(),cost)
-    let fields = (stats.ogs_sha256.clone(),stats.ogp_sha256.clone(),sha(e.ocv.view_of()))
+    let fields = (stats.oks_sha256.clone(),stats.okp_sha256.clone(),sha(e.ocv.view_of()))
     let admitted = (r.witness.clone(),std.json.encode(r.structured))
     let id = ("oath.application.v1",r.subject.clone(),(move fields,move admitted))
     r.evidence_id = sha(blood.codec.pack(id).view_of())
@@ -63,7 +63,7 @@ priv fn cached_totality(cache: Option<str>, subject: PairSubject, hash: str)
 {
     let dir = cache ?? return .None
     let key = std.enc.hex_str(subject.totality(hash))
-    let path = "$dir/$key.ogp"
+    let path = "$dir/$key.okp"
     if !(std.sys.Fs.exists(path) ?? fail Problem { why: "cannot inspect the evidence cache at $dir" }) { return .None }
     .Some(path)
 }
@@ -120,7 +120,7 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
     }
     let src = graph_input(opt,r.subject)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
-    let graph: Vec<oath.core.Segment> = []
+    let graph: Vec<oath.surface.Segment> = []
     let supplied: Option<CounterHeader> = .None
     let counter: Option<u64> = .None
     if opt.counter is .Some(text) { counter = .Some(counter_input(text)?) }

@@ -1,7 +1,7 @@
 namespace integration
 
 // Keep the policy independent of the manifest and both implementations.
-priv const COUNT_LT: str = "cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8"
+priv const COUNT_LT: str = "7a8258e0a9b111db0fd5d595e34868de49f19aafd1c4086604ad71e54cccf402"
 
 priv fn goal_cost(r: std.json.Value) -> std.json.Value fails { std.NotFound } {
     let ms = r.get("costs")?.get("elaboration")?.at(1)?.get("modules")?
@@ -21,11 +21,11 @@ test "paired slice attachments reduce authoring and elaboration work with identi
     let dir = temp.path()
     bootstrap.copy_slice_sources(dir)?
     let s = "examples/slices"
-    let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","mid.ocp"],0)?
-    for (name,target,hash,fuel,nodes) in [
-        ("lower","example.binary_search",bootstrap.LOWER,1221641u64,41519u64),
-        ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,1045589,37096),
-        ("count_lt","audit.count_lt",COUNT_LT,1108274,36782)
+    let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","mid.okp"],0)?
+    for (name,target,hash,fuel_cap,nodes) in [
+        ("lower","example.binary_search",bootstrap.LOWER,800000u64,41485u64),
+        ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,600000,37096),
+        ("count_lt","audit.count_lt",COUNT_LT,650000,36782)
     ] {
         let file = if name == "count_lt" { "$s/count_lt.blood" } else { "examples" }
         let flags: Vec<str> = ["--oath","$s/$name.oath","--expect-oath",hash.clone(),"--costs"]
@@ -36,29 +36,30 @@ test "paired slice attachments reduce authoring and elaboration work with identi
             // Compare exactly entry and live. Substitution has a separate
             // regression that keeps the explicit swap theorem on both sides.
             explicit = std.text.split_once(explicit,"theorem swap")?.before.clone()
-            args.append_move(["--callee-proof","mid.ocp"])
+            args.append_move(["--callee-proof","mid.okp"])
         }
         let short = std.sys.Fs.read_text("$dir/$s/${name}_short.proof")?
         assert short.len*3 < explicit.len && std.text.lines(short).len() < std.text.lines(explicit).len()
         std.sys.Fs.write_atomic("$dir/$s/explicit.proof",explicit)?
         let original = args.clone()
-        original.append_move(["--proof","$s/explicit.proof","--out","old.ogp"])
+        original.append_move(["--proof","$s/explicit.proof","--out","old.okp"])
         let a = report(exe,dir,move original,0)?
-        args.append_move(["--proof","$s/${name}_short.proof","--out","new.ogp"])
+        args.append_move(["--proof","$s/${name}_short.proof","--out","new.okp"])
         let b = report(exe,dir,move args,0)?
         assert a.get("cached")?.as_bool() == .Some(false) && b.get("cached")?.as_bool() == .Some(false)
-        for ext in ["ogs","ogp"] { assert std.sys.Fs.read("$dir/old.$ext")? == std.sys.Fs.read("$dir/new.$ext")? }
+        for ext in ["oks","okp"] { assert std.sys.Fs.read("$dir/old.$ext")? == std.sys.Fs.read("$dir/new.$ext")? }
         let checked = checked_costs(a,["specification","attachment"])?
         assert checked == checked_costs(b,["specification","attachment"])?
         let w = checked.get("work")?
-        assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
-        assert w.get("fuel_remaining")?.as_u64() == .Some(oath.core.GRAPH_FUEL-fuel)
+        let actual_fuel = w.get("fuel")?.as_u64() ?? 0
+        assert actual_fuel > 0 && actual_fuel <= fuel_cap && w.get("nodes")?.as_u64() == .Some(nodes)
+        assert w.get("fuel_remaining")?.as_u64() == .Some(oath_kernel.WORK_CAP-actual_fuel)
         for key in ["fuel","conversion_fuel"] {
             let before = goal_cost(a)?.get(key)?.as_u64() ?? 0
             let after = goal_cost(b)?.get(key)?.as_u64() ?? 0
             assert after > 0 && after < before
         }
-        let cold: Vec<str> = ["replay",file.clone(),target.clone(),"new.ogp"]
+        let cold: Vec<str> = ["replay",file.clone(),target.clone(),"new.okp"]
         let hit: Vec<str> = ["prove",file.clone(),target.clone(),"--cache","cache","--budget","0"]
         cold.append_move(flags.clone())
         hit.append_move(flags.clone())

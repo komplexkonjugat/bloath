@@ -12,15 +12,15 @@ pub fn machine_part(name: str) -> bool {
 }
 
 pub struct GraphCandidate {
-    graph: Vec<oath.core.Segment> = []
+    graph: Vec<oath.surface.Segment> = []
     locations: Vec<Position> = []
-    elaboration: oath.core.Usage = oath.core.Usage {}
+    elaboration: oath.surface.Usage = oath.surface.Usage {}
     profile: CostPass = CostPass {}
 }
 
 priv struct Library {
     machine: bool = false
-    scopes: Vec<oath.core.Scope> = []
+    scopes: Vec<oath.surface.Scope> = []
     ids: Vec<[u8; 32]> = []
     operators: Vec<Map<str,u32>> = []
     out: GraphCandidate = GraphCandidate {}
@@ -64,11 +64,11 @@ priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64
 /// still carries every declaration and proof. The caller pins statements;
 /// the kernel checks the resulting graph independently of this elaborator.
 pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool = false,
-                       machine: Option<oath.core.Segment> = .None,
-                       extension: Option<oath.core.Segment> = .None,
-                       recursion: Option<oath.core.Segment> = .None,
-                       views: Option<oath.core.Segment> = .None,
-                       goals: oath.core.Module = oath.core.Module {}, options: ElabOptions = ElabOptions {})
+                       machine: Option<oath.surface.Segment> = .None,
+                       extension: Option<oath.surface.Segment> = .None,
+                       recursion: Option<oath.surface.Segment> = .None,
+                       views: Option<oath.surface.Segment> = .None,
+                       goals: oath.surface.Module = oath.surface.Module {}, options: ElabOptions = ElabOptions {})
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
@@ -101,18 +101,18 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
 }
 
 priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool,
-                      machine: Option<oath.core.Segment>, extension: Option<oath.core.Segment>,
-                      recursion: Option<oath.core.Segment>, views: Option<oath.core.Segment>,
-                      goals: oath.core.Module, options: ElabOptions, derived: u64 = MAX_FILES,
+                      machine: Option<oath.surface.Segment>, extension: Option<oath.surface.Segment>,
+                      recursion: Option<oath.surface.Segment>, views: Option<oath.surface.Segment>,
+                      goals: oath.surface.Module, options: ElabOptions, derived: u64 = MAX_FILES,
                       table: Option<FiniteRange> = .None) -> GraphCandidate fails { Diagnostic } {
     let origin = Position {}
     let costs = options.costs
     if imports.len() > MAX_FILES { fail problem(origin,"limit","too many graph sources") }
     let bytes = MAX_BYTES
     let tokens = MAX_TOKENS
-    let edges = oath.core.GRAPH_EDGES
-    let declarations = oath.core.GRAPH_DECLARATIONS
-    let nodes = oath.core.GRAPH_NODES
+    let edges = oath.surface.GRAPH_EDGES
+    let declarations = oath.surface.GRAPH_DECLARATIONS
+    let nodes = oath.surface.GRAPH_NODES
     let lib = Library { machine: machine is .Some }
     for i in 0..imports.len() {
         let entry = imports[i]
@@ -124,7 +124,7 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
         }
         bytes -= texts[i].len
         edges -= entry.deps.len()
-        let s = oath.core.import_scope(lib.scopes,entry.deps) ?? fail problem(origin,"import","invalid dependencies or depth")
+        let s = oath.surface.import_scope(lib.scopes,entry.deps) ?? fail problem(origin,"import","invalid dependencies or depth")
         if i+1 == imports.len() {
             if s.order.len() != imports.len() { fail problem(origin,"import","unreachable module") }
             for j in 0..imports.len() {
@@ -133,7 +133,7 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
         }
         let supplied = if i == 0 { machine } else if entry.name == "loops" { extension }
             else if entry.name == "recursion" { recursion } else if entry.name == "views" { views }
-            else { Option<oath.core.Segment>.None }
+            else { Option<oath.surface.Segment>.None }
         if supplied is .Some(part) {
             let valid = if i == 0 { entry.name == "machine" && part.deps.len() == 0 }
                 else if entry.name == "loops" { part.deps == [0u64] }
@@ -152,12 +152,12 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
             }
             if part.proofs.len() > part.spec.entries.len() { fail problem(origin,"limit","too many supplied proofs") }
             for proof in part.proofs {
-                if proof.nodes.len() > oath.core.MAX_MODULE_NODES-size { fail problem(origin,"limit","supplied proofs too large") }
+                if proof.nodes.len() > oath.surface.MAX_MODULE_NODES-size { fail problem(origin,"limit","supplied proofs too large") }
                 size += proof.nodes.len()
             }
             if size > nodes || part.spec.entries.len() > declarations { fail problem(origin,"limit","supplied module exceeds graph limits") }
             if costs {
-                let part_cost = module_budget(oath.core.GRAPH_FUEL-lib.out.elaboration.fuel,nodes,size)
+                let part_cost = module_budget(oath.surface.GRAPH_FUEL-lib.out.elaboration.fuel,nodes,size)
                 lib.out.profile.add(entry.name,move part_cost)
             }
             nodes -= size
@@ -168,8 +168,8 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
             lib.out.graph.push(part.clone())
             continue
         }
-        let fuel = std.num.min(oath.core.MODULE_FUEL,oath.core.GRAPH_FUEL-lib.out.elaboration.fuel)
-        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel }, costs }
+        let fuel = std.num.min(oath.surface.MODULE_FUEL,oath.surface.GRAPH_FUEL-lib.out.elaboration.fuel)
+        let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature(), fuel }, costs }
         let syntax = Syntax {}
         lib.open_imports(imports,s.order,mut e,mut syntax,origin)?
         e.owner = entry.name.clone()
@@ -177,7 +177,7 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
         let p = Parser {
             tokens: lex(texts[i],origin,tokens,true)?, tree: syntax, owner: entry.name.clone()
             attachment
-            slots: e.slots.clone(), base: e.globals.len(), declarations: std.num.min(declarations,oath.core.MAX_DECLARATIONS)
+            slots: e.slots.clone(), base: e.globals.len(), declarations: std.num.min(declarations,oath.surface.MAX_DECLARATIONS)
         }
         p.file(statements_only)?
         if p.tree.items.len() == 0 { fail problem(origin,"syntax","expected a nonempty module") }
@@ -188,7 +188,7 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
             origin.line += 1
             origin.column = 1
         }
-        let limit = std.num.min(nodes,oath.core.MAX_MODULE_NODES)
+        let limit = std.num.min(nodes,oath.surface.MAX_MODULE_NODES)
         if table is .Some(range) && i > derived {
             e.range = table
             if i == derived+1 {
@@ -203,7 +203,7 @@ priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: b
         lib.out.elaboration.peak_nodes = std.num.max(lib.out.elaboration.peak_nodes,c.elaboration.peak_nodes)
         if costs { lib.out.profile.add(entry.name,move c.profile) }
         lib.out.locations.append_move(move c.locations)
-        lib.out.graph.push(oath.core.Segment { deps: entry.deps.clone(), spec: move c.statements, proofs: move c.proofs })
+        lib.out.graph.push(oath.surface.Segment { deps: entry.deps.clone(), spec: move c.statements, proofs: move c.proofs })
         let id = module_id(lib.ids,lib.out.graph[i]) ?? fail problem(origin,"limit","cannot encode module")
         lib.ids.push(id)
         lib.operators.push(move p.tree.operators)

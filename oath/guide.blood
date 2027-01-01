@@ -16,7 +16,7 @@ A sibling FUNCTION.proof can supply the missing proof terms.
   bloath diagnose --json  Inspect selected functions and proof blockers
 
 Add --json to any topic. For a standalone theorem, try:
-  bloath proof check FILE.proof --dag
+  bloath proof check FILE.proof
 "
 
 priv const GRAMMAR: str = "Compact .proof EBNF
@@ -62,7 +62,7 @@ in the order requested by the reconstructed goals, e.g. attach entry := ?
 "
 
 priv const TACTICS: str = "Checked .proof tactics
-Use the indicated import on its own line. Check standalone files with --dag.
+Use the indicated import on its own line. Check standalone files with bloath proof check.
 
 by_bv: recognize supported bit operations. Supply by_bv(h) for an input bound.
   import mersenne
@@ -124,7 +124,7 @@ Replace PATH and FUNCTION with your project and function name.
     Look for a counterexample. An inconclusive search returns UNKNOWN.
   bloath replay PATH FUNCTION case.ocv
     Replay the saved witness against the current sources. For a proof,
-    replay the .ocp or .ogp saved with prove --out instead.
+    replay the .okp saved with prove --out instead.
   bloath build PATH -o NEW_DIR --require-translation x86_64 PIN_DIR BUNDLE_DIR
     For a supported release cdylib export, supply the public inputs and
     delivery for independent translation validation. Also accepts wasm32.

@@ -1,7 +1,7 @@
 import OathKernel
 
 /- From lean/ after lake build OathKernel:
-     lake env lean -s65536 --run ../oath_kernel/tests/StructuredGates.lean
+     lake env lean -s65536 --run ../kernel/tests/StructuredGates.lean
    Compare all five normalized jobs with the checked-in source pairs.
    No proof attachments are read. Only the temporary native driver
    has a filesystem capability. -/
@@ -89,9 +89,9 @@ pub fn main() -> u8 needs { std.sys.Fs } { fixtures() ?? 12 }
 "#
 
 private def fixtures (dir : System.FilePath) : IO Unit := do
-  let base : System.FilePath := "../oath_kernel"
-  for file in ["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-               "kernel/rules","kernel/substitution","codec","cert","encode","boundary","synth",
+  let base : System.FilePath := "../kernel"
+  for file in ["core/check","core/compute","core/data","core/graph","core/job",
+               "core/rules","core/substitution","codec","cert","encode","boundary","synth",
                "operations","tests/boundary_tests","tests/structured_tests","tests/normalized_tests",
                "tests/distinguish_tests"] do
     let target := dir / ((file.replace "/" "_").replace "_tests" "" ++ ".blood")

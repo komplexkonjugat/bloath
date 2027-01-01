@@ -80,8 +80,7 @@ test "a wrapping BIR edit cannot erase checked arithmetic in either source predi
         let e = generate(weak,MAX_SEARCH)?
         assert weak.bir == p.bir && replay(weak,e)? is .Proved
         assert (try replay(p,relabel(p,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
-        let .Err(error) = try replay(p,rebind(p,e)?) else { assert false; return }
-        assert error.why.contains("core rejected")
+        assert (try rebind(p,e)) is .Err(_)
     }
 }
 
@@ -247,8 +246,7 @@ test "ordered contract sites alone cannot justify altered comparisons or result 
         assert text.contains(if change_return { "returned(5)" } else { "branch(le(x,5)" })
         assert (try verified(q)) is .Err(_)
         assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
-        let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
-        assert error.why.contains("core rejected")
+        assert (try rebind(q,e)) is .Err(_)
     }
     // Give the adversary an actual proof of a weaker predicate on the
     // *same* run, then even the correct subject labels and checksums.
@@ -260,8 +258,8 @@ test "ordered contract sites alone cannot justify altered comparisons or result 
     assert replay(weaker,valid)? is .Proved
     let forged = relabel(p,valid)?
     let m = parse_spec(forged.spec.view_of())?
-    let _ = oath.core.replay_module(m,forged.body.view_of())?
+    let _ = oath.proof.replay_module_cert(m,forged.body.view_of())?
     assert (try replay(p,forged)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
-    let .Err(error) = try replay(p,rebind(p,valid)?) else { assert false; return }
-    assert error.why.contains("core rejected")
+    let .Err(error) = try rebind(p,valid) else { assert false; return }
+    assert error.why.contains("oath_kernel rejected")
 }

@@ -1,16 +1,16 @@
 import Lean.Data.Json
-import Oath.GraphFrame
+import Oath.BIR.KernelWire
 import OathKernel.Codec
 import OathKernel.Dependent.Graph
 
 /- From lean/:
-   lake build OathKernel Oath.GraphFrame
-   lake env lean -s65536 --run ../oath_kernel/tests/Corpus.lean /path/to/bloath
+   lake build OathKernel Oath.BIR.KernelWire
+   lake env lean -s65536 --run ../kernel/tests/Corpus.lean /path/to/bloath
 
    Use a Blood 0.0.28 installation with its sealed store and bridge files.
    The installed frontend supplies only the linked obligation templates.
    Build the producer and consumer from this checkout in a temporary workspace.
-   OGS/OGP carries the separate elaborated syntax to Lean, never a verdict.
+   OKS1 carries the separate elaborated syntax to Lean, never a verdict.
    Check every linked example against its own target and oath hash. -/
 open OathKernel OathKernel.GraphCheck
 
@@ -18,7 +18,7 @@ private def driver := r#"
 namespace oath.math
 
 fn candidate(name: str, linked: bool) -> oath.proof.GraphCandidate needs { std.sys.Fs }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame, std.sys.IoError, std.Malformed }
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame, std.sys.IoError, std.Malformed }
 {
     let b = Sources {}
     if !linked {
@@ -45,12 +45,12 @@ fn candidate(name: str, linked: bool) -> oath.proof.GraphCandidate needs { std.s
 }
 
 fn compare(name: str, linked: bool) needs { std.sys.Fs, std.sys.Stdio }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame, std.sys.IoError, std.Malformed }
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame, std.sys.IoError, std.Malformed }
 {
     let c = candidate(name,linked)?
     let f = oath.proof.encode_graph(c.graph)?
-    std.sys.Fs.write_atomic("$name.ogs",f.statements.view_of())?
-    std.sys.Fs.write_atomic("$name.ogp",f.evidence.view_of())?
+    std.sys.Fs.write_atomic("$name.oks",f.statements.view_of())?
+    std.sys.Fs.write_atomic("$name.okp",f.evidence.view_of())?
     let d = oath.proof.lower_graph(c.graph,.D)?
     let cert = graph_certificate(d)
     let pair = open_graph_certificate(cert.view_of())?
@@ -94,7 +94,7 @@ fn compare(name: str, linked: bool) needs { std.sys.Fs, std.sys.Stdio }
 pub fn corpus() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     try { compare(args[0],args.len() == 2)? } catch {
-        oath.core.BadFrame { why } => { std.sys.Stdio.write_err_bytes(why) ?? (); return 1 }
+        oath.surface.BadFrame { why } => { std.sys.Stdio.write_err_bytes(why) ?? (); return 1 }
         oath.proof.Diagnostic { message, .. } => { std.sys.Stdio.write_err_bytes(message) ?? (); return 1 }
         _ => return 2
     }
@@ -109,11 +109,11 @@ private def invoke (cwd : System.FilePath) (cmd : String) (args : Array String)
   return r.stdout
 
 private def build (dir db : System.FilePath) : IO Unit := do
-  let _ ← invoke ".." "cp" #["-R","math","kernel","proof","proofcli","oath_kernel",dir.toString]
+  let _ ← invoke ".." "cp" #["-R","math","kernel","proof","proofcli",dir.toString]
   IO.FS.createDir (dir / "driver")
   IO.FS.createDir (dir / "bin")
   IO.FS.writeFile (dir / "workspace.blood") r#"
-Workspace { toolchain: "0.0.28", members: ["kernel","proof","proofcli","oath_kernel","driver"] }
+Workspace { toolchain: "0.0.28", members: ["kernel","proof","proofcli","driver"] }
 "#
   IO.FS.writeFile (dir / "driver/package.blood") r#"
 Package {
@@ -153,8 +153,9 @@ private def check (dir : System.FilePath) (name : String) (linked : Bool) : IO U
   let bytes := fun ext => do pure (← IO.FS.readBinFile (file ext)).data.toList
   let args := if linked then #[name,"linked"] else #[name]
   let report ← IO.ofExcept (Lean.Json.parse (← invoke dir (dir / "bin/corpus").toString args))
-  let (a,b) ← Oath.Frame.graphFiles (file "ogs") (file "ogp")
-  let g ← IO.ofExcept (Oath.Frame.decodeGraph a b)
+  let some g := Oath.BIR.KernelWire.decodeOKS1 (← bytes "oks") | throw (IO.userError s!"{name}: invalid OKS1")
+  let some rawOkp := Oath.BIR.KernelWire.openOKP1 (← bytes "okp") | throw (IO.userError s!"{name}: invalid OKP1")
+  let some _ := Oath.BIR.KernelWire.expandStreams workCap rawOkp | throw (IO.userError s!"{name}: invalid compact streams")
   let x := (← bytes "pin",← bytes "payload")
   let d := (← bytes "d.pin",← bytes "d.payload")
   let some r := Dependent.replay g workCap x.1 x.2 | throw (IO.userError s!"{name}: Lean refused")

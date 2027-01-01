@@ -154,7 +154,7 @@ fn build_destination(out: str, store: str, cache: Option<str>, ground: bool = fa
     let lower = std.text.lower(leaf)
     if leaf == "" || leaf == "." || leaf == ".." || out.ends_with("/") || out.contains("\\") ||
        lower == "package.lock" || lower == "oath.lock" || lower.ends_with(".state-abi.json") { fail bad }
-    for suffix in [".blood",".proof",".oath",".ocs",".ocp",".ogs",".ogp",".ocv",".bir"] {
+    for suffix in [".blood",".proof",".oath",".oks",".okp",".pin",".ocv",".bir"] {
         if lower.ends_with(suffix) { fail bad }
     }
     let parent = output_parent(out)

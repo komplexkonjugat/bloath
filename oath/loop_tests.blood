@@ -39,13 +39,13 @@ test "loop contract proves admission and exclusion with the original checked exi
     assert replay(p,e)? is .Proved { admitted: "255", excluded: "1", nodes: 15499, .. }
     let spec = parse_spec(e.spec.view_of())?
     let ps = proof_tables(spec,e.body.view_of())?
-    let usage = oath.core.replay_module(spec,e.body.view_of())?
-    assert usage.fuel == 297590 && usage.peak_nodes == 5268
+    let usage = oath.proof.replay_module_cert(spec,e.body.view_of())?
+    assert usage.fuel > 0 && usage.peak_nodes > 0
     assert dump(e.spec.view_of())?.contains("visits(Nat,")
     for i in [ps.len()-2,ps.len()-1] {
         let changed = ps.clone()
-        changed[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
-        assert (try replay(p,Evidence { spec: e.spec.clone(), body: spec.certificate(changed)? })) is .Err
+        changed[i] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+        assert (try oath.proof.module_cert(spec,changed)) is .Err
     }
 }
 

@@ -45,7 +45,7 @@ priv fn ground_limit(name: str) -> u64 {
     if name.ends_with(".so") { return 16777216 }
     match name {
         "selection" | "batch" => 16384, "oath.hash" => 64, "oath.lock" => 8388608,
-        "statements.ogs" | "proof.ogp" => 4194304, "digests" => 32768, _ => 524288
+        "statements.oks" | "proof.okp" => 4194304, "digests" => 32768, _ => 524288
     }
 }
 
@@ -82,7 +82,7 @@ priv fn inventory(h: [str], web: bool, declined: bool) -> Vec<str> {
     let names: Vec<str> = ["selection","toolchain","installation"]
     for i in 0..h.len-7 { names.push("source.$i") }
     if h[6] == "reference" {
-        for name in ["oath.lock","oath.hash","reference.bir","statements.ogs"] { names.push(name.clone()) }
+        for name in ["oath.lock","oath.hash","reference.bir","statements.oks"] { names.push(name.clone()) }
     }
     for name in ["original.bir","edited.bir","batch","release.bir","optimized.bir"] { names.push(name.clone()) }
     if web { names.push("baseline.wasm"); names.push("entry.wasm") }
@@ -101,7 +101,7 @@ priv fn delivery(pin: str, bundle: str, profile: str, web: bool) -> Delivery
     let declined = public.contains(if web { "declined.wasm" } else { "declined.so" })
     let names = inventory(h,web,declined)
     let shared = names.len()
-    if h[6] == "reference" { names.push("proof.ogp") }
+    if h[6] == "reference" { names.push("proof.okp") }
     else {
         names.push("safety.plan")
         if supplied.contains("inferred.plan") { names.push("inferred.plan") }
@@ -120,7 +120,7 @@ priv fn delivery(pin: str, bundle: str, profile: str, web: bool) -> Delivery
         let limit = ground_limit(name)
         if limit > left { limit = left }
         if name.starts_with("source.") && limit > source_left { limit = source_left }
-        if name == "proof.ogp" && limit > graph_left { limit = graph_left }
+        if name == "proof.okp" && limit > graph_left { limit = graph_left }
         let bytes = if i == 0 { header.clone() } else if i < shared { read_ground("$pin/$name",limit)? }
             else { read_ground("$bundle/$name",limit)? }
         if i < shared {
@@ -129,7 +129,7 @@ priv fn delivery(pin: str, bundle: str, profile: str, web: bool) -> Delivery
             if web { for b in std.crypto.sha256(bytes.view_of()) { hashes.push(b) } }
         }
         if name.starts_with("source.") { source_left -= bytes.len() }
-        if name == "statements.ogs" { graph_left -= bytes.len() }
+        if name == "statements.oks" { graph_left -= bytes.len() }
         if name == "digests" && bytes != hashes { fail ground_error("digest mismatch") }
         left -= bytes.len()
         files.insert(name.clone(),move bytes)
