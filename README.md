@@ -9,7 +9,7 @@
 </div>
 
 > [!WARNING]
-> **Pre-alpha, unaudited software** targeting [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28). End-to-end source-to-binary verification covers supported single-export builds; see [What you trust](docs/PROGRESS.md#what-you-trust) for exact scope and platform assumptions.
+> **Pre-alpha, unaudited software** targeting [Blood 0.0.29](https://github.com/anomalyco/blood/tree/v0.0.29). End-to-end source-to-binary verification covers supported single-export builds; see [What you trust](docs/PROGRESS.md#what-you-trust) for exact scope and platform assumptions.
 
 Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and **end-to-end verification** to [Blood](https://github.com/anomalyco/blood). Pin a simple reference implementation once in `oath.lock` and let a human or coding agent rewrite the algorithm beyond recognition. Bloath **formally proves** the rewrite matches **for every input the contract allows** without explicitly testing every edge case. Additionally it strips proven-redundant runtime checks, and validates the compiled WebAssembly (`.wasm`) or Linux x86-64 (`.so`) machine code directly against your Blood source so you won't even have to trust the compiler or LLVM to preserve that guarantee.
 
@@ -125,21 +125,21 @@ Check the proof against the pinned `oath.lock`:
 $ bloath prove .
 PROVED  example.pb_varint_len
   verifier    Bloath 0.9.0
-  compiler    Blood 0.0.28 (c3b7430d145ebedb7248e0b92a86780d14c8c211)
+  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
-  checker     oath.core (OGS1/OGP1)
+  checker     oath_kernel (OKC1/D)
   axioms      none
   BIR v33     79840568960219d055d1f68c7719f24c4bccbea502e2efc82458c264e71455ed
-  std-store   1ff05322b51c60400ff760e38741f140c776aabab1b9002f87b5a4eaedf37563
+  std-store   af55e8a4eb91dd96cabb8a50f095685e9548faab2680d7e3b9a80af581219a08
   oath hash   32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
   reference   oath.lock:example.pb_varint_len
-  impl        6a9dc5d85efd75a0be16726f50bd86c6be1ae008495753d1a9aa77510f7ba6b0
-  subject     9dae42718f3d6efd255b7435f2e87e6078a035a4e18d8964f37d7c9e4316b755
-  evidence id 9e6f34abb4704cdf2dd7276b738e66a47ae6816490620f95f38f785dbf4d341e
+  impl        6bed61456259f48d04ae956758f48e45010a0448dfe83c2e1dc6f27a8517dcc4
+  subject     2ced49ffb12e7ff09cd47c4959b3f729a24fa61c354d46b6ca480d4730efb598
+  evidence id 69acb2dd8cb4c54d93121bd00dc21e775661af20884a2b29cbf5280d3b25e562
   contract    example.pb_varint_len
               (no explicit clauses)
   proof       both return normally and agree on 0..18446744073709551615; admission at [0]
-  core        11 modules, 50324 nodes, 1780066 fuel, 18065 peak; 40816 OGS / 125290 OGP bytes
+  kernel      11 modules, 50324 nodes, 890001 ticks, 151877 rows; 40816 OKS1 / 633476 OKP1 bytes
 ```
 
 Bloath checks `varint_len.proof` from scratch in the Proof Kernel, proving both functions terminate safely and return identical `u64` values for every one of the `2^64` inputs (confirmed on an admission witness).
@@ -154,8 +154,8 @@ $ bloath build . -o checked \
     --require-translation wasm32 "$wasm_pin" "$wasm_bundle"
 built checked/entry.so (x86_64-unknown-linux-gnu)
 built checked/entry.wasm (wasm32-unknown-unknown)
-translation VALIDATED x86_64-unknown-linux-gnu structural blood_entry (key 6271783928d41e5a672045e15c107a64333aadd20cd0addc453b5ef50e38132b, artifact 8ab042905fd5f37346a63cd777c7812a39af00282ed0d697b1ce1f367718cc7e)
-translation VALIDATED wasm32-unknown-unknown structural pb_varint_len (key 6c7b5c3e4cbe78e6d917fef2191ef1d4c99be7067dd71ed740600160c7938239, artifact 0b04a389d3c758eace66036d56d39cc1cce92018ec2fb59bc12b53edfbd6faa7)
+translation VALIDATED x86_64-unknown-linux-gnu structural blood_entry (key ..., artifact ...)
+translation VALIDATED wasm32-unknown-unknown structural pb_varint_len (key ..., artifact ...)
 ```
 
 Bloath validates LLVM `-O3` output automatically (falling back to a structurally certified emitter if LLVM applies an unvalidated transform) and refuses to publish if either target fails.
@@ -172,21 +172,21 @@ Bloath validates LLVM `-O3` output automatically (falling back to a structurally
 $ bloath refute . example.pb_varint_len --out varint_bug.ocv
 REFUTED  example.pb_varint_len
   verifier    Bloath 0.9.0
-  compiler    Blood 0.0.28 (c3b7430d145ebedb7248e0b92a86780d14c8c211)
+  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   evaluator   blood.eval (OCV2)
-  checker     oath.core (OGS1/OGP1)
+  checker     oath_kernel (OKC1/D)
   axioms      none
   BIR v33     4fdd67cf47c78022e3f19e78bf31e3550a4d63d669fc3948ee66c2a001f2c289
-  std-store   1ff05322b51c60400ff760e38741f140c776aabab1b9002f87b5a4eaedf37563
+  std-store   af55e8a4eb91dd96cabb8a50f095685e9548faab2680d7e3b9a80af581219a08
   oath hash   32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
   reference   oath.lock:example.pb_varint_len
-  impl        df5e8b6e95c6acced7b712be5453182d2fd8ee29572ac8b4f935c1cc412cebfd
-  subject     753179d29d9ddcd3750a1e90234660bfa45969181615a5e4869b9c71ee4ba8f1
-  evidence id c655c1b073e1c0e3b75e09d3d7e8cc39a31eb9ea690ad39ffdd012bbbe6aa631
+  impl        11853a43654b50bbd6bbfd8e08447f9c1a5d27bdb53131d7046d52f1e8adffef
+  subject     d1e64e3b52c848264438d846e9cbbbeb79b67e04937df577db5c1bc91e5ea278
+  evidence id 43cd5b786df84d0f82dfebd5ca1062654e66fcebdd39df21e99c41dce85a2641
   contract    example.pb_varint_len
               (no explicit clauses)
-  core        9 modules, 36650 nodes, 1067541 fuel, 14160 peak; 32451 OGS / 83842 OGP bytes
+  kernel      9 modules, 36650 nodes, 522114 ticks, 114423 rows; 32451 OKS1 / 470141 OKP1 bytes
   input       v = 4611686018427387904
   expected    9 (checked)
   observed    5
@@ -202,7 +202,27 @@ REFUTED  example.pb_varint_len
   evidence    varint_bug.ocv
 ```
 
-**Faulty proof or tampered lock.** A wrong proof step, hole (`?`), or edited `oath.lock` returns `UNKNOWN` and blocks the build.
+**Faulty proof or tampered lock.** A wrong proof step, hole (`?`), or edited `oath.lock` returns `UNKNOWN` and blocks the build:
+
+```console
+$ bloath prove .   # after replacing the proof step in varint_len.proof with ?
+UNKNOWN  example.pb_varint_len
+  verifier    Bloath 0.9.0
+  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
+  model       oath-bir-v4 x86_64-unknown-linux-gnu
+  checker     oath_kernel (OKC1/D)
+  axioms      none
+  ...
+  reason      ./varint_len.proof:9:5 in entry [hole]: a complete term is required here
+$ bloath prove .   # after editing oath.lock
+UNKNOWN  .
+  verifier    Bloath 0.9.0
+  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
+  model       oath-bir-v4
+  checker     oath_kernel (OKC1/D)
+  axioms      none
+  reason      invalid or altered oath.lock at .../oath.lock
+```
 
 ### More real-ecosystem rewrites
 
@@ -217,7 +237,7 @@ Four additional third-party Blood functions are pinned, rewritten, proved, and a
 
 ## Get started
 
-Use the pure-Blood Linux x86-64 tarball (`bloath-0.9.0-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-0.9.0-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
+Use the pure-Blood Linux x86-64 tarball (`bloath-0.9.0-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-0.9.0-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.29](https://github.com/anomalyco/blood/tree/v0.0.29#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
 
 ```sh
 blood run integration/build.blood -- --release
