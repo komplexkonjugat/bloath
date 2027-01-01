@@ -199,4 +199,157 @@ theorem native_immutable_total {request : Selection} (h : View.Link src r p a b)
     exact ⟨n,fin⟩
   exact ⟨ok.exact,h.decoded,⟨h.name,a,h.leaf,h.helper.1⟩,all,live,all _ live⟩
 
+namespace View
+open Expressiveness
+
+def words (xs : List Nat) := Collections.encode (xs.map Collections.unary)
+
+theorem lookup (get : V31.nth xs i = some n) :
+    Collections.nth (words xs) i = some (Collections.unary n) := by
+  induction xs generalizing i with
+  | nil => contradiction
+  | cons _ _ ih =>
+    cases i with
+    | zero => cases get; exact Collections.nth_zero _ _
+    | succ i => exact ih (i := i) get
+
+-- A write outside a borrowed interval preserves both its representation
+-- and the read at every index in the interval.
+theorem slice_frame (get : V31.nth xs i = some n) (inside : lo ≤ i ∧ i < hi)
+    (update : Collections.update (words xs) j v = some ys) (outside : j < lo ∨ hi ≤ j) :
+    Collections.slice ys lo hi = Collections.slice (words xs) lo hi ∧
+    Collections.nth (Collections.slice ys lo hi) (i-lo) = some (Collections.unary n) := by
+  have same := Collections.slice_frame update outside
+  refine ⟨same,?_⟩
+  rw [same,Collections.nth_slice,Nat.add_sub_of_le inside.1,ite_eq_left inside.2,lookup get]
+
+-- Relate the exact register and slot read by the decoded instruction
+-- to the value in the sequence. A successful read must satisfy both the
+-- instruction-specific guard and the actual slice length.
+theorem read {m : Immutable.Main} {index : Loops.Word} {guard : Bounds}
+    (frame : Loops.Agrees m.layout x store f u) (live : Immutable.Borrowed m xs u)
+    (op : Immutable.effect m target f (.read d i reg extent bounds) =
+      some (dstReg,.read j index guard))
+    (ok : Immutable.Effect.eval xs call x store (.read j index guard) = some n) :
+    let k := index.eval x store
+    d = dstReg ∧ i = j ∧ guard = bounds ∧ Generic.word u reg = some k ∧ k < 2^64 ∧
+    permits k bounds = true ∧ k < (xs i).length ∧ sliceWord (xs i) k = n ∧ n < 2^32 ∧
+    Collections.nth (words (xs i)) k = some (Collections.unary n) ∧
+    Immutable.Borrowed m xs (write u d n) ∧
+    ∀ loc, loc ≠ .reg d → (write u d n).frame.get loc = u.frame.get loc := by
+  obtain ⟨rfl,rfl,slot,arg,rfl⟩ := Immutable.read_operands op
+  obtain ⟨small,operand⟩ := frame.num arg
+  rw [Immutable.Effect.eval] at ok
+  split at ok
+  · next permitted =>
+    obtain ⟨lt,eq,fit⟩ := Immutable.load_word (live _ _ slot).2.1 ok
+    exact ⟨rfl,rfl,rfl,operand,small,permitted,lt,eq,fit,lookup ok,live.write d n,
+      (write_frame u d n).2.2.2.2.2⟩
+  · contradiction
+
+theorem untouched (live : Immutable.Borrowed m xs u) (safe : Immutable.immutable m op = true)
+    (step : Loops.Stable op u v) (slot : V31.nth m.params j = some (.view extent)) :
+    v.frame.get (.slot j) = u.frame.get (.slot j) ∧
+      v.frame.get (.slot j) = some (.slice 32 (xs j)) := by
+  have after := (live.stable safe step j extent slot).1
+  exact ⟨after.trans (live j extent slot).1.symm,after⟩
+
+-- Counterexamples use an actual packet trace. A mismatch requires the
+-- exactness condition and the consumer's independently computed value.
+-- A trap anywhere in the safety domain is already a contradiction.
+def conflict (s : Spec) (xs : Inputs) : Failure → Prop
+  | .trap .. => s.safe xs = true
+  | .mismatch want got => s.exactAt xs = true ∧ want = s.reference xs ∧
+    want ≠ got ∧ want < 2^s.result.width ∧ got < 2^s.result.width
+
+theorem conflict_sound {failure : Failure} (h : conflict s xs failure) :
+    s.safe xs = true ∧ ∀ n, s.post xs n → failure.outcome ≠ .normal n := by
+  cases failure with
+  | trap => exact ⟨h,by intro n _; nofun⟩
+  | mismatch =>
+    obtain ⟨inside,value,wrong,_⟩ := h
+    obtain ⟨safe,test⟩ := Bool.and_eq_true_iff.mp inside
+    refine ⟨safe,?_⟩
+    intro n post same
+    exact wrong (value.trans ((post.2 test).symm.trans (Outcome.normal.inj same).symm))
+
+def observed (code : Code) (out : Outcome) (i : Config) :=
+  ∃ e, Execution code i e ∧ Immutable.outcome e = some out
+
+def trace (p : Immutable.Image) (xs : Inputs) (out : Outcome) (steps : Nat) : Task Config where
+  required := fun i => i = Immutable.start xs
+  depth := fun _ => steps
+  stage := fun _ k => ∀ j, Immutable.runSteps p.code k j = some out → observed p.code out j
+  result := observed p.code out
+
+theorem trace_steps (run : Immutable.runSteps p.code steps (Immutable.start xs) = some out) :
+    (trace p xs out steps).Steps := by
+  refine ⟨⟨_,rfl⟩,?_,?_,?_⟩
+  · rintro _ _ ⟨ctl,w⟩ ok
+    cases ctl with
+    | stop => exact ⟨_,.done,ok⟩
+    | run => contradiction
+  · rintro _ _ k ih ⟨ctl,w⟩ ok
+    cases ctl with
+    | stop => exact ⟨_,.done,ok⟩
+    | run u =>
+      rw [Immutable.runSteps] at ok
+      cases move : (dispatch p.code (.run u,w) : Packets.Op (.run u)) <;> rw [move] at ok
+      · obtain ⟨e,tail,eq⟩ := ih _ ok
+        exact ⟨e,.tick move tail,eq⟩
+      all_goals contradiction
+  · rintro _ rfl ih
+    exact ih _ run
+
+structure Counter (src : Image) (r : Immutable.Request) (s : Spec) (p : Immutable.Image)
+    (failure : Failure) (steps : Nat) : Prop where
+  decoded : Immutable.decode src.bytes = some p
+  target : src.name = r.name
+  name : p.main.name = r.name
+  leaves : p.leaves.map (·.2.name) = r.leaf.toList
+  params : p.main.params = s.params
+  result : p.main.result = s.result
+  typed : r.witness.map Arg.ty = s.params
+  wrong : conflict s r.witness failure
+  run : Immutable.runSteps p.code steps (Immutable.start r.witness) = some failure.outcome
+
+-- Quantify over all positive attempts on these bytes, including another
+-- admission witness, another depth and another recovered closure.
+def Rejected (s : Spec) (src : Image) :=
+  ∀ r p a b depth actual, ¬ (Proof src r p a b s depth ∧
+    Replay .views (subject .views s.selection src) actual)
+
+theorem reject (dec : Immutable.decode src.bytes = some p) (inside : s.required xs)
+    (fin : Execution p.code (Immutable.start xs) e)
+    (bad : ∀ n, s.post xs n → e ≠ .returned (.word n)) : Rejected s src := by
+  rintro _ _ _ _ _ _ ⟨h,ok⟩
+  obtain ⟨_,read,adequate⟩ := native_immutable h ok
+  cases Option.some.inj (dec.symm.trans read)
+  obtain ⟨n,done,post⟩ := adequate.point xs inside.1 inside.2
+  exact bad n post (Execution.deterministic done fin)
+
+end View
+
+theorem native_immutable_counter {failure : Failure} (h : View.Counter src r s p failure steps)
+    (ok : Replay .views (subject .views s.selection src) actual) :
+    actual = subject .views s.selection src ∧
+    (∃ e, Immutable.decode src.bytes = some p ∧ s.safe r.witness = true ∧
+      Execution p.code (Immutable.start r.witness) e ∧ Immutable.outcome e = some failure.outcome ∧
+      ∀ n, s.post r.witness n → failure.outcome ≠ .normal n) ∧ View.Rejected s src := by
+  obtain ⟨safe,wrong⟩ := View.conflict_sound h.wrong
+  obtain ⟨e,fin,value⟩ := Task.sound (View.trace_steps h.run) ok _ rfl
+  refine ⟨ok.exact,⟨e,h.decoded,safe,fin,value,wrong⟩,
+    View.reject h.decoded ⟨h.typed,safe⟩ fin ?_⟩
+  rintro n post rfl
+  exact wrong n post (Option.some.inj value.symm)
+
+theorem native_immutable_refuse_trap {fault : Immutable.AttributedTrap}
+    (dec : Immutable.decode src.bytes = some p) (inside : s.required xs)
+    (hit : Immutable.runTrap p.code fault steps (Immutable.start xs) = true) :
+    (∃ z w, Reachable p.code (Immutable.start xs) (.stop z fault.exit,w) ∧
+      fault.atStop p.code z = true) ∧ View.Rejected s src := by
+  obtain ⟨fin,stop⟩ := Immutable.runTrap_sound hit .start
+  refine ⟨stop,View.reject dec inside fin ?_⟩
+  cases fault <;> intro _ _ <;> nofun
+
 end OathKernel.LoopsAdequacy
