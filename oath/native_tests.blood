@@ -215,14 +215,42 @@ test "native linked ilog proves the population count for positive u64" provide {
     linked_receipt(g,wrong,"ilog",ILOG_ATTACHMENT,"reference",true)?
 }
 
+priv const MIDPOINT_ATTACHMENT: str = "attach entry { finish by midpoint; }"
+
+priv fn midpoint_example() -> str needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "missing midpoint example" }
+    let text = std.sys.Fs.read_text("examples/midpoint.blood") ?? fail bad
+    let sample = std.text.split_once(text,"fn naive(") ?? fail bad
+    sample.before.clone()
+}
+
+test "native linked midpoint refuses a body branch without requires" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = midpoint_example()?.replace("requires lo < hi","")
+    let body = source.replace("lo + (hi - lo) / 2","if lo < hi { lo + (hi - lo) / 2 } else { 0u8 }")
+    let g = NativeGoal.Midpoint(compile(body,"example.midpoint")?)
+    assert (try g.check(MIDPOINT_ATTACHMENT,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
+}
+
+test "native linked midpoint refuses a disjunctive requires with a second admissible path" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = midpoint_example()?.replace("requires lo < hi","requires lo < hi || hi == 0u8")
+    let g = NativeGoal.Midpoint(compile(source,"example.midpoint")?)
+    assert (try g.check(MIDPOINT_ATTACHMENT,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
+}
+
 test "native linked midpoint checks overflow, range and widened arithmetic" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    let source = std.sys.Fs.read_text("examples/midpoint.blood")?
-    let p = compile(source,"example.midpoint")?
-    let q = compile(source.replace("lo + (hi - lo) / 2","hi - (hi - lo) / 2"),"example.midpoint")?
-    let proof = "attach entry { finish by midpoint; }"
-    linked_receipt(.Midpoint(move p),.Midpoint(move q),"midpoint",proof,"contract",false)?
+    let sample = midpoint_example()?
+    let wider = sample.replace("u16","u32").replace("u8","u16")
+    for (name,source) in [("midpoint",move sample),("midpoint_u16",move wider)] {
+        let p = compile(source,"example.midpoint")?
+        let q = compile(source.replace("lo + (hi - lo) / 2","hi - (hi - lo) / 2"),"example.midpoint")?
+        linked_receipt(.Midpoint(move p),.Midpoint(move q),name,MIDPOINT_ATTACHMENT,"contract",false)?
+    }
 }
 
 test "native linked midpoint_u32 uses the same derivation for the search helper" provide {
@@ -233,8 +261,7 @@ test "native linked midpoint_u32 uses the same derivation for the search helper"
     let q = compile_view(text.replace("lo + (hi - lo) / 2","hi - (hi - lo) / 2"),"example.binary_search")?
     let helper = p.leaf(p.leaves[0].id)?
     let wrong = q.leaf(q.leaves[0].id)?
-    linked_receipt(.Midpoint(move helper),.Midpoint(move wrong),"midpoint_u32",
-                   "attach entry { finish by midpoint; }","contract",false)?
+    linked_receipt(.Midpoint(move helper),.Midpoint(move wrong),"midpoint_u32",MIDPOINT_ATTACHMENT,"contract",false)?
 }
 
 test "native linked first checks the false prefix and all bounded exits" provide {

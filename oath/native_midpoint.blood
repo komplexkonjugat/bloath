@@ -20,8 +20,12 @@ fn native_midpoint(p: Program) -> oath.declarative.Linked fails { Problem } {
     let path = t.certificate.path
     if t.inputs != 2 || !(w is 8 | 16 | 32) || t.values[0].width != w || t.values[1].width != w ||
        path.len() < 5 || !t.scalar_path() { fail bad }
-    let .Branch { condition: pre, .. } = path[0].event else { fail bad }
-    if !(t.values[pre].expr is .Binary { op: .Lt, x: 0, y: 1 }) { fail bad }
+    // Restrict the proof to lo < hi only when the entry itself denies
+    // every other input. A body branch or another test can admit it.
+    let .Branch { condition: pre, other } = path[0].event else { fail bad }
+    if !(t.values[pre].expr is .Binary { op: .Lt, x: 0, y: 1 }) ||
+       !(t.certificate.event(other) is .Some(.Trap { kind: .RequiresViolation,
+            site: Site { function: 0 }, caller: .None })) { fail bad }
     let end = for i in 1..path.len() { if path[i].event is .Return { break i } } else { fail bad }
     let .Return(out) = path[end].event else { fail bad }
     let .Branch { condition, .. } = path[end-1].event else { fail bad }
