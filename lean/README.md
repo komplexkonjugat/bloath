@@ -98,7 +98,7 @@ Two other modes use the same `--opt` and `--release` syntax:
   "$p/export-search.bir" --entry example:example.binary_search \
   --platform "$host" --leaf example:example.midpoint_u32 --opt 0.3.6
 
-lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
+lower=e2f97561d8973c6952f9a20692ecd5ca0c33c71eb5010f6ee27210aa027b186a
 "$check" --bir "$p/lower.oks" "$p/lower.okp" "$p/lower.bir" \
   ../examples/slices/lower.oath --expect-oath "$lower" \
   --entry example:example.binary_search --platform "$host" \

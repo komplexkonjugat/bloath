@@ -67,7 +67,7 @@ private def putView (b : ByteArray) : Ty → Option ByteArray
 def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
   let ids ← identities m (viewRoles c)
   let header := ["oath.claim.slices.v2","oath-bir-v4",
-    "707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a",
+    "097dcae9873f02129bb1c5cafb9a5e10ff2cd70d8d24c4bb01fdd38b39a12579",
     "unsigned words; immutable represented lists with u64 length and exact static dimensions",
     "safety and upper bound on domain; equality under condition; admission of both"]
   let inputs ← c.params.foldlM putView (uint (header.foldl put ByteArray.empty) c.params.length)
