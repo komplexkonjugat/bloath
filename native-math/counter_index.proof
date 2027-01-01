@@ -1,0 +1,34 @@
+import index
+import slice
+import midpoint
+import search
+import sequences
+import logic
+
+// Decrementing the exclusive upper gap loses the last matching payload.
+fn omit_last(slot,inner,i,target) = slice.slice(slot,left(i),search.lower_bound(slot,inner,left(i),target),
+    midpoint.predecessor(search.upper_bound(slot,inner,left(i),target)));
+fn fixed(x) = nil;
+let first = fork(fixed(fork(nil,nil)),fork(nil,nil));
+let last = fork(fixed(fork(nil,fork(nil,nil))),fork(nil,fork(nil,nil)));
+let rows = fork(first,sequences.single(last));
+fn truncated(slot,inner,outer,work) = omit_last(slot,inner,index.build_index(slot,inner,outer,work,rows),nil);
+pred all_matches(slot,inner,outer,work) = truncated(slot,inner,outer,work) == sequences.bucket(slot,nil,rows);
+
+lemma actual_all_matches(slot,inner,outer,work,loop)
+ensures truncated(slot,inner,outer,work) == sequences.single(first); { finish by compute; }
+
+lemma refute_all_matches(slot,inner,outer,work,loop) requires h: all_matches(slot,inner,outer,work);
+ensures logic.Void; {
+    calc conflict {
+        from nil;
+        == sequences.is_empty(right(sequences.bucket(slot,nil,rows))) by compute;
+        == sequences.is_empty(right(truncated(slot,inner,outer,work))) by congr using [h];
+        == sequences.is_empty(right(sequences.single(first))) by {
+            rewrite actual_all_matches forward at lhs;
+            finish by refl;
+        };
+        == fork(nil,nil) by compute;
+    }
+    finish by conflict;
+}
