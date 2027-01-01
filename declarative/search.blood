@@ -1,0 +1,213 @@
+namespace oath.declarative
+
+/// Search emits ordinary kernel facts. Its cache is local to one arena;
+/// it stores fact references, never verdicts. The kernel bill is separate.
+struct Search {
+    proof: Derivation = Derivation {}
+    normal: Map<(u32,u32),(u32,u16)> = Map.new()
+    ticks: u64 = 0
+    depth: u64 = 0
+}
+
+fn Search.enter(mut s: Search) -> bool {
+    if s.depth >= 384 || s.ticks >= oath_kernel.WORK_CAP || s.proof.facts.len() >= oath_kernel.CAP-1 {
+        return false
+    }
+    s.depth += 1
+    s.ticks += 1
+    true
+}
+
+fn Search.fact(mut s: Search, a: u32, b: u32, rule: Rule) -> u16 { s.proof.add(a,b,rule) }
+fn Search.eq(mut s: Search, mut d: Dag, ctx: u32, x: u32, y: u32, rule: Rule) -> u16 {
+    let b = d.add(.Equal(x,y))
+    s.fact(ctx,b,rule)
+}
+
+// Evaluate the head only once the controlling tree is a constructor.
+// The fold case supplies the exact tuple required by split_fold.
+priv fn reduce_head(mut d: Dag, n: Node) -> Option<(u32,Rule)> {
+    let arg = d.nodes[n.a.to_u64()]
+    if arg.op == 0 {
+        return .Some((if n.op is 3 | 4 { n.a } else { n.b },.Compute))
+    }
+    if arg.op != 2 { return .None }
+    match n.op {
+        3 => .Some((arg.a,.Compute))
+        4 => .Some((arg.b,.Compute))
+        5 => .Some((n.c,.Compute))
+        6 => {
+            let left = d.add(.Fold(arg.a,n.b,n.c,n.index))
+            let right = d.add(.Fold(arg.b,n.b,n.c,n.index))
+            let results = d.add(.Fork(left,right))
+            let tuple = d.add(.Fork(n.a,results))
+            let var = d.add(.Var(n.index))
+            let rhs = d.replace(n.c,var,tuple) ?? return .None
+            .Some((rhs,.Unfold(tuple)))
+        }
+        _ => .None
+    }
+}
+
+fn Search.normalize(mut s: Search, mut d: Dag, ctx: u32, id: u32) -> Option<(u32,u16)> {
+    if s.normal.get_cloned((ctx,id)) is .Some(done) { return .Some(done) }
+    if !s.enter() { return .None }
+    defer { s.depth -= 1 }
+    let n = d.nodes[id.to_u64()]
+    let result = id
+    let fact = 65535u16
+    if n.op == 2 {
+        let (a,p) = s.normalize(mut d,ctx,n.a) ?? return .None
+        let (b,q) = s.normalize(mut d,ctx,n.b) ?? return .None
+        result = d.add(.Fork(a,b))
+        if result != id { fact = s.eq(mut d,ctx,id,result,.Pair(p,q)) }
+    } else if n.op is 3 | 4 | 5 | 6 {
+        let current = id
+        if !(d.nodes[n.a.to_u64()].op is 0 | 2) {
+            let (a,p) = s.normalize(mut d,ctx,n.a) ?? return .None
+            if a != n.a {
+                let context = n
+                context.a = d.add(.Var(63))
+                let pattern = d.intern(context)
+                n.a = a
+                current = d.intern(n)
+                fact = s.eq(mut d,ctx,id,current,.Congruence(p,pattern,63))
+                result = current
+            }
+        }
+        if reduce_head(mut d,n) is .Some((rhs,rule)) {
+            let step = s.eq(mut d,ctx,current,rhs,rule)
+            if current == id { fact = step } else { fact = s.eq(mut d,ctx,id,rhs,.Transitive(fact,step)) }
+            let (v,q) = s.normalize(mut d,ctx,rhs) ?? return .None
+            if v != rhs { fact = s.eq(mut d,ctx,id,v,.Transitive(fact,q)) }
+            result = v
+        }
+    } else if n.op > 6 { return .None }
+    if result == id { fact = s.eq(mut d,ctx,id,id,.Refl) }
+    if fact == 65535 { return .None }
+    s.normal.insert((ctx,id),(result,fact))
+    .Some((result,fact))
+}
+
+fn Search.project(mut s: Search, d: Dag, ctx: u32, goal: u32) -> Option<u16> {
+    if !s.enter() { return .None }
+    defer { s.depth -= 1 }
+    if ctx == goal { return .Some(s.fact(ctx,goal,.Identity)) }
+    let n = d.nodes[ctx.to_u64()]
+    if n.op != 10 { return .None }
+    if n.a == goal || n.b == goal { return .Some(s.fact(ctx,goal,.Project)) }
+    for sub in [n.a,n.b] {
+        if s.project(d,sub,goal) is .Some(q) {
+            let p = s.fact(ctx,sub,.Project)
+            return .Some(s.fact(ctx,goal,.Cut(p,q)))
+        }
+    }
+    .None
+}
+
+// Transport the first differing constructor of an impossible equation
+// to nil = fork(...), then use the primitive disjointness rule.
+priv fn Search.clash(mut s: Search, mut d: Dag, ctx: u32, equation: u32, fact: u16) -> Option<u16> {
+    let n = d.nodes[equation.to_u64()]
+    let (a,p) = s.normalize(mut d,ctx,n.a) ?? return .None
+    let (b,q) = s.normalize(mut d,ctx,n.b) ?? return .None
+    if a == b { return .None }
+    let sym = s.eq(mut d,ctx,a,n.a,.Symmetry(p))
+    let mid = s.eq(mut d,ctx,a,n.b,.Transitive(sym,fact))
+    let eq = s.eq(mut d,ctx,a,b,.Transitive(mid,q))
+    let var = d.add(.Var(63))
+    let no = d.add(.Bottom)
+    while a != b {
+        let x = d.nodes[a.to_u64()]
+        let y = d.nodes[b.to_u64()]
+        if x.op == 2 && y.op == 2 {
+            let left = x.a != y.a
+            let pattern = d.add(if left { .Left(var) } else { .Right(var) })
+            let l = d.add(if left { .Left(a) } else { .Right(a) })
+            let r = d.add(if left { .Left(b) } else { .Right(b) })
+            let project = s.eq(mut d,ctx,l,r,.Congruence(eq,pattern,63))
+            a = if left { x.a } else { x.b }
+            b = if left { y.a } else { y.b }
+            let pa = s.eq(mut d,ctx,l,a,.Compute)
+            let pb = s.eq(mut d,ctx,r,b,.Compute)
+            let rev = s.eq(mut d,ctx,a,l,.Symmetry(pa))
+            let link = s.eq(mut d,ctx,a,r,.Transitive(rev,project))
+            eq = s.eq(mut d,ctx,a,b,.Transitive(link,pb))
+            if eq == 65535 { return .None }
+            continue
+        }
+        if x.op == 2 && y.op == 0 { eq = s.eq(mut d,ctx,b,a,.Symmetry(eq)) }
+        else if x.op != 0 || y.op != 2 { return .None }
+        if eq == 65535 { return .None }
+        let end = s.fact(s.proof.facts[eq.to_u64()].claim,no,.Disjoint)
+        return .Some(s.fact(ctx,no,.Cut(eq,end)))
+    }
+    .None
+}
+
+priv fn Search.refute(mut s: Search, mut d: Dag, ctx: u32, hyp: u32) -> Option<u16> {
+    let n = d.nodes[hyp.to_u64()]
+    let no = d.add(.Bottom)
+    let fact = s.project(d,ctx,hyp) ?? return .None
+    if hyp == no { return .Some(fact) }
+    if n.op == 9 { return s.clash(mut d,ctx,hyp,fact) }
+    if n.op == 12 && n.b == no {
+        let p = s.solve(mut d,ctx,n.a) ?? return .None
+        return .Some(s.fact(ctx,no,.Apply(fact,p)))
+    }
+    .None
+}
+
+fn Search.solve(mut s: Search, mut d: Dag, ctx: u32, goal: u32) -> Option<u16> {
+    if goal == INVALID || !s.enter() { return .None }
+    defer { s.depth -= 1 }
+    if s.project(d,ctx,goal) is .Some(p) { return .Some(p) }
+    let g = d.nodes[goal.to_u64()]
+    if g.op == 7 { return .Some(s.fact(ctx,goal,.Truth)) }
+    if g.op == 9 && g.a == g.b { return .Some(s.fact(ctx,goal,.Refl)) }
+    let pre = d.nodes[ctx.to_u64()]
+    if pre.op == 8 { return .Some(s.fact(ctx,goal,.Absurd)) }
+    if pre.op == 10 && (g.op == 8 || d.nodes[pre.b.to_u64()].op == 8 ||
+        (d.nodes[pre.b.to_u64()].op == 12 && d.nodes[pre.b.to_u64()].a != goal)) {
+        if s.refute(mut d,ctx,pre.b) is .Some(p) {
+            if g.op == 8 { return .Some(p) }
+            let no = d.add(.Bottom)
+            let q = s.fact(no,goal,.Absurd)
+            return .Some(s.fact(ctx,goal,.Cut(p,q)))
+        }
+    }
+    match g.op {
+        9 => {
+            let (a,x) = s.normalize(mut d,ctx,g.a) ?? return .None
+            let (b,y) = s.normalize(mut d,ctx,g.b) ?? return .None
+            if a != b { return .None }
+            if g.b == b { return .Some(x) }
+            let rev = s.eq(mut d,ctx,b,g.b,.Symmetry(y))
+            .Some(s.fact(ctx,goal,.Transitive(x,rev)))
+        }
+        10 => {
+            let p = s.solve(mut d,ctx,g.a) ?? return .None
+            let q = s.solve(mut d,ctx,g.b) ?? return .None
+            .Some(s.fact(ctx,goal,.Join(p,q)))
+        }
+        11 => {
+            for arm in [g.a,g.b] {
+                if s.solve(mut d,ctx,arm) is .Some(p) {
+                    let q = s.fact(arm,goal,.Inject)
+                    return .Some(s.fact(ctx,goal,.Cut(p,q)))
+                }
+            }
+            .None
+        }
+        12 => {
+            let inner = d.add(.Both(ctx,g.a))
+            let p = s.solve(mut d,inner,g.b) ?? return .None
+            .Some(s.fact(ctx,goal,.Discharge(p)))
+        }
+        13 => {
+            let p = s.solve(mut d,ctx,g.a) ?? return .None
+            .Some(s.fact(ctx,goal,.Generalize(p)))
+        }
+        _ => .None
+    }
+}

@@ -1,0 +1,102 @@
+namespace oath.declarative
+
+// Keep the proof of exactly one fact. In particular a sibling's attempted
+// proof (including a failed search) cannot add private rows to this job.
+priv struct Relocation { ids: Vec<u16>, needed: Vec<bool> }
+
+priv fn Relocation.mark(mut r: Relocation, i: u16) -> u16 {
+    if i.to_u64() >= r.ids.len() { return 65535 }
+    r.needed[i.to_u64()] = true
+    r.ids[i.to_u64()]
+}
+
+priv fn Relocation.rename(mut r: Relocation, rule: Rule) -> Rule {
+    match rule {
+        .Generalize(i) => .Generalize(r.mark(i))
+        .Instantiate(i,t) => .Instantiate(r.mark(i),t)
+        .Witness(i,t) => .Witness(r.mark(i),t)
+        .Eliminate(i) => .Eliminate(r.mark(i))
+        .Discharge(i) => .Discharge(r.mark(i))
+        .Symmetry(i) => .Symmetry(r.mark(i))
+        .Specialize(i,v,t) => .Specialize(r.mark(i),v,t)
+        .Congruence(i,t,v) => .Congruence(r.mark(i),t,v)
+        .WitnessRelation(i) => .WitnessRelation(r.mark(i))
+        .EliminateRelation(i) => .EliminateRelation(r.mark(i))
+        .Cut(i,j) => .Cut(r.mark(i),r.mark(j))
+        .Join(i,j) => .Join(r.mark(i),r.mark(j))
+        .Cases(i,j) => .Cases(r.mark(i),r.mark(j))
+        .Apply(i,j) => .Apply(r.mark(i),r.mark(j))
+        .Transitive(i,j) => .Transitive(r.mark(i),r.mark(j))
+        .Transport(i,j,t,v) => .Transport(r.mark(i),r.mark(j),t,v)
+        .Induct(i,j,z,p) => .Induct(r.mark(i),r.mark(j),z,p)
+        .Pair(i,j) => .Pair(r.mark(i),r.mark(j))
+        _ => rule
+    }
+}
+
+fn Derivation.slice(p: Derivation, last: u16) -> Option<Derivation> {
+    let n = last.to_u64()+1
+    if n > p.facts.len() { return .None }
+    let r = Relocation { ids: [65535u16 for _ in 0..n], needed: [false for _ in 0..n] }
+    r.needed[n-1] = true
+    for j in 0..n {
+        let i = n-1-j
+        if r.needed[i] { let _ = r.rename(p.facts[i].rule) }
+    }
+    let out = Derivation {}
+    for i in 0..n {
+        if !r.needed[i] { continue }
+        let f = p.facts[i]
+        r.ids[i] = out.add(f.domain,f.claim,r.rename(f.rule))
+    }
+    .Some(move out)
+}
+
+fn Derivation.include(mut p: Derivation, other: Derivation) -> Option<u16> {
+    let n = other.facts.len()
+    if n == 0 || p.facts.len()+n >= oath_kernel.CAP { return .None }
+    let r = Relocation { ids: [65535u16 for _ in 0..n], needed: [false for _ in 0..n] }
+    for i in 0..n {
+        let f = other.facts[i]
+        r.ids[i] = p.add(f.domain,f.claim,r.rename(f.rule))
+    }
+    .Some(r.ids[n-1])
+}
+
+/// Propose a syntax replacement. Substitution and transport rules still
+/// require checked plugs, including capture and shadowing checks.
+fn Dag.replace(mut d: Dag, root: u32, from: u32, to: u32) -> Option<u32> {
+    if root.to_u64() >= d.nodes.len() || from.to_u64() >= d.nodes.len() ||
+       to.to_u64() >= d.nodes.len() { return .None }
+    let needle = d.nodes[from.to_u64()]
+    let ids: Map<u32,u32> = Map.new()
+    let stack: Vec<(u32,bool)> = [(root,false)]
+    while stack.len() > 0 {
+        let (id,done) = stack.pop() ?? return .None
+        if ids.contains(id) { continue }
+        if id == from { ids.insert(id,to); continue }
+        let n = d.nodes[id.to_u64()]
+        let k = arity(n.op)
+        if k == 0 || (needle.op == 1 && (d.vars[id.to_u64()] & (1u64 << needle.index.to_u64())) == 0) {
+            ids.insert(id,id)
+            continue
+        }
+        if n.op == 6 && needle.op == 1 && n.index == needle.index { k = 2 }
+        if !done {
+            if stack.len() >= 3*oath_kernel.CAP { return .None }
+            stack.push((id,true))
+            if k >= 3 { stack.push((n.c,false)) }
+            if k >= 2 { stack.push((n.b,false)) }
+            stack.push((n.a,false))
+            continue
+        }
+        n.a = ids.get_cloned(n.a) ?? return .None
+        if k >= 2 { n.b = ids.get_cloned(n.b) ?? return .None }
+        if k >= 3 { n.c = ids.get_cloned(n.c) ?? return .None }
+        if d.nodes.len() >= oath_kernel.ROW_CAP { return .None }
+        let value = d.intern(n)
+        if value == INVALID { return .None }
+        ids.insert(id,value)
+    }
+    ids.get_cloned(root)
+}

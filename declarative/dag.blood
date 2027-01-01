@@ -79,7 +79,10 @@ pub fn Dag.new() -> Dag { Dag {} }
 pub const INVALID: u32 = 0xffffffff
 
 pub fn Dag.add(mut d: Dag, expr: Expr) -> u32 {
-    let n = expr.node()
+    d.intern(expr.node())
+}
+
+fn Dag.intern(mut d: Dag, n: Node) -> u32 {
     if d.ids.get_cloned(n) is .Some(i) { return i }
     let size = d.nodes.len()
     let k = arity(n.op)

@@ -34,3 +34,21 @@ test "utilization scaled quotient preserves signedness, checked multiplication a
         assert d.observe(x).defined == .Some(false)
     }
 }
+
+test "utilization normalization emits checked selector computations independently of local evaluation" {
+    let subject = oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str("utilization"),
+        original: std.bytes.of_str("busy * 100 / elapsed"), linked: [], edits: [], candidate: [50],
+        released: [50], domain: [2,4], observation: std.bytes.of_str("percent"), external_policy: [] }
+    let d = Dag.new()
+    let ctx = d.add(.Top)
+    for text in ["2u8 * 100 / 4 == 50","2u8 <= 4","!(4u8 == 2)"] {
+        let value = d.expression([],text)?
+        let claim = d.holds(value)
+        let s = Search {}
+        let last = s.solve(mut d,ctx,claim) ?? fail std.Malformed { at: 1 }
+        let proof = s.proof.slice(last) ?? fail std.Malformed { at: 2 }
+        assert proof.facts.any(|f| f.rule is .Compute)
+        let step = LocalStep { claim, derivation: .Some(move proof) }
+        assert d.check_step(subject,subject,oath_kernel.WORK_CAP,step) == .Proved
+    }
+}
