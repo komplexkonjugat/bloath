@@ -1,5 +1,14 @@
 import Oath.BIR.Generic.CallDomain
+import Oath.BIR.Generic.CallQuotation
 import Oath.BIR.Generic.Sharing
+
+namespace Oath.BIR.Reference
+
+open Term in
+def Interval.code (d : Interval) (a : Term) :=
+  glob 16 ⋆ lessEq (compact d.lo) a ⋆ lessEq a (compact d.hi)
+
+end Oath.BIR.Reference
 
 /- A direct comparison has no public specification slots. Instantiate
    EqualRuns on the consumer's interval and obtain both normal executions
@@ -14,13 +23,6 @@ def libraries (g : Graph) (calls := true) :=
   (V31.nth g 1).any (fun b => b.deps == [0] && b.spec.length == 17) &&
   (!calls || (V31.nth g 2).any (fun b => b.deps == [1] && b.spec.length == 21)) &&
   g.getLast?.any (fun b => b.spec.length == 1 && b.deps.head? == some (if calls then 2 else 1))
-
-def shape (l r : Layout) :=
-  8 ≤ c.input.width ∧ (8 ≤ c.result.width ∨ c.result = .bool) ∧
-    l.params.map Prod.snd = [c.input] ∧ r.params.map Prod.snd = [c.input] ∧
-    l.result = c.result ∧ r.result = c.result ∧ c.interval.hi < 2^c.input.bits
-
-instance (l r : Layout) : Decidable (shape c l r) := by unfold shape; infer_instance
 
 def family (a : Side) := a.quotePath 202 (.fits c.input (.input 0))
 
@@ -57,17 +59,6 @@ theorem wrong_runs (root : rootAt m (m.length-1) = some
 def validate (first second : List Nat) (budget : Nat) (g : Graph) (m : Module) :=
   (Side.recover first c.reference budget).any fun a =>
     (Side.recover second c.implementation budget).any fun b => accepts c a b g m
-
-def Agree (p q : V31.Module) (l r : Layout) (x : Nat) :=
-  ∃ v, Execution p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) (.returned (.word v)) ∧
-    Execution q.image.code (Scalar.start r (Scalar.Bounded.inputs x) .frozen) (.returned (.word v))
-
-structure Adequate (c : Request) (p q : V31.Module) (l r : Layout) : Prop where
-  signature : shape c l r
-  point : ∀ x, c.interval.inside x = true → x < 2^c.input.bits ∧ Agree p q l r x
-  outside : ∀ x, x < 2^c.input.bits → c.interval.inside x = false →
-    Execution p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .contract) .denied
-  admitted : c.interval.inside c.witness = true ∧ Agree p q l r c.witness
 
 private theorem specialize {a b : Family} (h : Checked m D) (lib : Signed D)
     (proof : Has D f (equality c a b)) (yes : c.interval.inside x = true) :

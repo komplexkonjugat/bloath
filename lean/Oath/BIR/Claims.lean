@@ -1,44 +1,5 @@
 import Oath.BIR.CheckedRoots
 
-/- A failed observation is independent of the reconstruction budget.
-   The choice of signature depends only on the linked image and name.
-   Share that choice between a point observation and a proposed proof. -/
-namespace Oath.BIR.Generic.Recursion.Side
-open Scalar
-set_option backward.match.sparseCases false
-
-def signatureAt (p : V31.Module) (name : List Nat) : Option Layout :=
-  if p.frames.any (fun f => selfEdge f.fn) then (layout p name).map (·.signature)
-  else if let some plan := Loops.layout p name then some plan.signature
-  else Scalar.layout p name
-
-theorem selected_signature (sel : select p name budget = some a) :
-    signatureAt p name = some a.signature := by
-  unfold select at sel
-  unfold signatureAt
-  split at sel
-  · rename_i h
-    obtain ⟨_,sig,sel⟩ := Option.bind_eq_some_iff.mp sel
-    obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp sel
-    cases eq
-    simp only [h,ite_true,sig,Option.map_some,signature]
-  · rename_i h
-    simp only [h, Bool.false_eq_true, ↓reduceIte]
-    cases sig : Loops.layout p name with
-    | some plan =>
-      rw [sig] at sel
-      obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp sel
-      cases eq
-      rfl
-    | none =>
-      rw [sig] at sel
-      obtain ⟨_,hit,sel⟩ := Option.bind_eq_some_iff.mp sel
-      obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp sel
-      cases eq
-      exact hit
-
-end Oath.BIR.Generic.Recursion.Side
-
 namespace Oath.BIR.Generic.Scalar.Bounded
 open Recursion
 variable (c : Bounded) {value : Nat → Nat}

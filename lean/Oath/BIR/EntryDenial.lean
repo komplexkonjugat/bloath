@@ -1,6 +1,4 @@
-import Oath.BIR.Claims
-import Oath.BIR.Generic.CallEdits
-import Oath.BIR.Generic.ImmutableEdits
+import Oath.BIR.Generic.CallDomain
 
 /- An excluded argument follows just the entry tests. Prove this on
    the original packets: a recognized denial cannot cross a guard,
