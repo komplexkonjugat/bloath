@@ -1,11 +1,27 @@
 /// From a fresh checkout: blood run integration/verify.blood
 /// The first build installs the pinned Blood sources for the rest of the run.
 /// After bootstrap: blood run integration/verify.blood -- --fast
+/// After a shared --dist build, CI runs --unit, --integration and --bench in parallel.
 namespace verify
+
+@derive(Copy)
+enum Phase { Full, Fast, Unit, Integration, Bench }
+
+fn parse_phase(options: Vec<str>) -> Option<Phase> {
+    if options.len() == 0 { return .Some(.Full) }
+    if options.len() != 1 { return .None }
+    match options[0] {
+        "--fast" => .Some(.Fast)
+        "--unit" => .Some(.Unit)
+        "--integration" => .Some(.Integration)
+        "--bench" => .Some(.Bench)
+        _ => .None
+    }
+}
 
 /// A successful command can still have lint advice, skipped tests or a
 /// cached verdict. Require the complete suites to run in the stated engine.
-fn summary(action: str, json: str, fast: bool = false) -> Option<str> {
+fn summary(action: str, json: str, phase: Phase = .Full, pure: bool = false) -> Option<str> {
     let r = std.json.Value.parse(json) ?? return .None
     if action == "lint" {
         let findings = r.get("findings") ?? return .None
@@ -18,9 +34,16 @@ fn summary(action: str, json: str, fast: bool = false) -> Option<str> {
     }
     let requested = r.get("requested_engine") ?? return .None
     let engine = requested.as_str() ?? return .None
-    if engine != action { return .None }
-    let minimum = if fast && engine == "native" { 25u64 }
-        else if engine == "vm" { 111u64 } else if engine == "native" { 483u64 } else { return .None }
+    if engine != action || (engine != "vm" && engine != "native") { return .None }
+    let minimum = if pure { 9u64 } else if engine == "vm" { 111u64 } else {
+        match phase {
+            .Full => 483u64
+            .Fast => 25u64
+            .Unit => 595u64
+            .Integration => 140u64
+            .Bench => return .None
+        }
+    }
     let field = r.get("executed") ?? return .None
     let n = field.as_u64() ?? return .None
     if n < minimum { return .None }
@@ -28,47 +51,48 @@ fn summary(action: str, json: str, fast: bool = false) -> Option<str> {
         let value = r.get(key) ?? return .None
         if value.as_u64() != .Some(if key == "picked" || key == "passed" { n } else { 0u64 }) { return .None }
     }
-    .Some("$engine: $n/$n passed, no skips, refusals or cached verdicts")
+    let label = if pure { "$engine (e2ev pure)" } else { engine }
+    .Some("$label: $n/$n passed, no skips, refusals or cached verdicts")
 }
 
-fn pure_summary(action: str, json: str) -> Option<str> {
-    let r = std.json.Value.parse(json) ?? return .None
-    let engine = (r.get("requested_engine") ?? return .None).as_str() ?? return .None
-    if engine != action { return .None }
-    let n = (r.get("executed") ?? return .None).as_u64() ?? return .None
-    if n < 9u64 { return .None }
-    for key in ["picked","passed","failed","cached","skipped","refused","omitted"] {
-        let value = r.get(key) ?? return .None
-        if value.as_u64() != .Some(if key == "picked" || key == "passed" { n } else { 0u64 }) { return .None }
+fn commands(phase: Phase) -> Vec<Vec<str>> {
+    let steps: Vec<Vec<str>> = [["--version"]]
+    if phase is .Full { steps.push(["run","integration/build.blood","--","--dist"]) }
+    if phase is .Full || phase is .Fast || phase is .Unit {
+        steps.push(["lint","kernel","proof","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
     }
-    .Some("$engine (e2ev pure): $n/$n passed, no skips, refusals or cached verdicts")
+    if phase is .Fast {
+        steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","proof/parser_tests.blood",
+                    "oath/build_tests.blood","integration/verify_tests.blood","--engine","native","--timeout","60","--all-errors","--json"])
+    }
+    if phase is .Full || phase is .Unit {
+        steps.push(["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"])
+        steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
+        let native: Vec<str> = ["test","kernel","proof","proofcli","prover","oath"]
+        if phase is .Full { native.push("integration") }
+        native.append_move(["--engine","native","--timeout","240","--all-errors","--json"])
+        steps.push(move native)
+        steps.push(["test","e2ev","--tag","pure","--engine","native","--timeout","120","--all-errors","--json"])
+    }
+    if phase is .Integration {
+        steps.push(["test","integration","--engine","native","--timeout","240","--all-errors","--json"])
+    }
+    if phase is .Full || phase is .Bench {
+        steps.push(["run","integration/bench.blood"])
+        steps.push(["run","integration/replay.blood"])
+    }
+    steps
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
-    let options = std.os.args()
-    let fast = options.len() == 1 && options[0] == "--fast"
-    if options.len() != 0 && !fast {
-        std.sys.Stdio.write_err_bytes("usage: blood run integration/verify.blood [-- --fast]\n") ?? ()
+    let phase = parse_phase(std.os.args()) ?? {
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/verify.blood [-- --fast|--unit|--integration|--bench]\n") ?? ()
         return 2
     }
     let env = ["$key=$value" for (key,value) in std.sys.Env.vars()
         if key != "BLOOD_NO_VERDICT_CACHE" && !key.starts_with("BLOOD_PROFILE_")]
     env.push("BLOOD_NO_VERDICT_CACHE=1")
-    let steps: Vec<Vec<str>> = [["--version"]]
-    if !fast { steps.push(["run","integration/build.blood","--","--dist"]) }
-    steps.push(["lint","kernel","proof","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
-    if fast {
-        steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","proof/parser_tests.blood",
-                    "oath/build_tests.blood","integration/verify_tests.blood","--engine","native","--timeout","60","--all-errors","--json"])
-    } else {
-        steps.push(["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"])
-        steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
-        steps.push(["test","kernel","proof","proofcli","prover","oath","integration","--engine","native","--timeout","240","--all-errors","--json"])
-        steps.push(["test","e2ev","--tag","pure","--engine","native","--timeout","120","--all-errors","--json"])
-        steps.push(["run","integration/bench.blood"])
-        steps.push(["run","integration/replay.blood"])
-    }
-    for args in steps {
+    for args in commands(phase) {
         let cmd = std.sys.command("blood")
         cmd.env = .Some(env.clone())
         cmd.args = args.clone()
@@ -86,8 +110,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
         }
         if args.contains("--json") {
             let check = if args[0] == "lint" { "lint" } else if args.contains("vm") { "vm" } else { "native" }
-            let line = (if args.contains("--tag") { pure_summary(check,out.stdout) }
-                        else { summary(check,out.stdout,fast) }) ?? {
+            let line = summary(check,out.stdout,phase,args.contains("--tag")) ?? {
                 std.sys.Stdio.write_err_bytes("incomplete or unclean result: ${out.stdout}\n") ?? ()
                 return 1
             }
