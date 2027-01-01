@@ -1,5 +1,4 @@
-import Oath.BIR.Generic.LoopValues
-import Oath.BIR.Generic.Refuse
+import Oath.BIR.Generic.LoopState
 
 /- Only the live part of the frame is specified. The machine may still
    contain old registers, dead slots and the previous bytes. No read can

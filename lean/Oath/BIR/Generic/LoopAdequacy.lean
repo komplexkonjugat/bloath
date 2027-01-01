@@ -7,16 +7,6 @@ namespace Oath.BIR.Generic.Loops
 open Scalar Term Model
 set_option backward.match.sparseCases false
 
-def guarded (k : Site) (d : Scalar.Pred) (t : Path) : Path :=
-  match d with
-  | .lit true => t
-  | _ => .guard k (.clause d) t
-
-theorem guarded_eval (k : Site) (d : Scalar.Pred) (t : Path) :
-    run mode x (guarded k d t) fuel = if d.eval x then run mode x t fuel else .fault := by
-  unfold guarded
-  split <;> rfl
-
 def quotePath (mode : Mode) (base : Nat) (enc : Encoding) (t : Path) : Family :=
   ⟨fun ρ => family mode base enc ρ t,fun x => run mode x t,fun _ _ => sub_family t⟩
 

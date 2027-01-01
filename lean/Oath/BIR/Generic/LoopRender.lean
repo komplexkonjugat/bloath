@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.LoopWalk
+import Oath.BIR.Generic.LoopValues
 
 /- Quote the simultaneous snapshot in the old environment. Entering
    the body binds the new product and its predecessor continuation.

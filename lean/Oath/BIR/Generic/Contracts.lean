@@ -1,58 +1,10 @@
 import Oath.BIR.Generic.FirstHit
 
-/- A consumer specifies typed clauses, never a path. Quantify all inputs
-   before their bounds, in the order of the v33 parameters. A precondition
-   that fails to evaluate is a fault, even on an excluded input. -/
+/- Quantify all inputs before their bounds, in the order of the v33
+   parameters, and interpret the postcondition at the returned word. -/
 namespace Oath.BIR.Generic.Scalar
 open Term Model
 set_option backward.match.sparseCases false
-
-def Num.scoped (arity : Nat) (wide : Bool) : Num → Bool
-  | .input i => i < arity
-  | .lit n => n ≤ 64 || wide && decide (n < 2^64)
-  | .add a b | .sub a b | .mul a b | .div a b | .rem a b | .shr a b =>
-    a.scoped arity wide && b.scoped arity wide
-  | .shl w a b | .zip _ w a b => w ≤ 64 && a.scoped arity wide && b.scoped arity wide
-  | .narrow w a => w ≤ 64 && a.scoped arity wide
-  | .half a => a.scoped arity wide
-
-def Pred.scoped (arity : Nat) (wide : Bool) : Pred → Bool
-  | .lit _ => true
-  | .eq a b | .le a b | .lt a b => a.scoped arity wide && b.scoped arity wide
-  | .fits _ a => a.scoped arity wide
-  | .neg a => a.scoped arity wide
-  | .both a b => a.scoped arity wide && b.scoped arity wide
-  | .choose a b c => a.scoped arity wide && b.scoped arity wide && c.scoped arity wide
-
-def Clause.scoped (arity : Nat) (wide : Bool) (c : Clause) :=
-  c.value.scoped arity wide && c.defined.scoped arity wide
-
-def Clause.guard (c : Clause) (k : Site) (t : Path) : Path :=
-  match c.defined with
-  | .lit true => t
-  | d => .guard k d t
-
-theorem Clause.guard_eval (c : Clause) (k : Site) (t : Path) (x : Inputs) :
-    observe .contract x (c.guard k t) =
-      if c.defined.eval x then observe .contract x t else .fault := by
-  unfold guard
-  split <;> simp_all only [observe,Pred.eval,ite_true]
-
-inductive Promise where
-  | any
-  | predicate (c : Clause)
-  | mean
-  | firstHit (size : Nat) (written : Option Clause)
-
-def Promise.scoped (arity : Nat) (wide : Bool) : Promise → Bool
-  | .any => true
-  | .predicate c => c.scoped (arity+1) wide
-  | .mean => arity == 2
-  | .firstHit n c => n == arity && 0 < n && n ≤ 8 && c.all (Clause.scoped (arity+1) wide)
-
-def Promise.interface (params : List Ty) (result : Ty) : Promise → Bool
-  | .firstHit n _ => decide (result = .u64 ∧ params = List.replicate n .bool)
-  | _ => (result::params).all (fun t => t matches .u8 | .u16 | .u32 | .u64)
 
 def Promise.pins (m : Module) (loops : Bool) : Promise → Bool
   | .firstHit .. => loops && Loops.FirstHit.pinned m
@@ -67,14 +19,6 @@ def Promise.code (enc : Encoding) (ρ : Vars) : Promise → Term
   | .firstHit n none => Loops.FirstHit.code enc ρ n
   | .firstHit n (some c) => lam N (andT (shift 1 (Loops.FirstHit.code enc ρ n) ⋆ ♯0)
       (holdsT ((c.defined.conj c.value).code enc (withResult ρ))))
-
-def Promise.holds (x : Inputs) (n : Nat) : Promise → Prop
-  | .any => True
-  | .predicate c => c.eval (fun | 0 => n | i+1 => x i) = some true
-  | .mean => Mean (x 0) (x 1) n
-  | .firstHit size none => Loops.FirstHit size x n
-  | .firstHit size (some c) =>
-    Loops.FirstHit size x n ∧ c.eval (fun | 0 => n | i+1 => x i) = some true
 
 theorem Promise.sub_code (p : Promise) :
     sub σ (p.code enc ρ) = p.code enc (fun i => sub σ (ρ i)) := by
@@ -128,40 +72,6 @@ theorem Promise.sound {enc : Encoding} (h : Checked m D) (L : Library D) (e : Su
       rw [inst_shift] at pair
       obtain ⟨_,_,hit,promise⟩ := h.split L pair
       exact ⟨Loops.FirstHit.sound L e args h ok hit,written h L e args c promise⟩
-
-def values (xs : List Nat) : Inputs := fun i => (V31.nth xs i).getD 0
-
-def Represents (ts : List Ty) (x : Inputs) :=
-  InBounds ts x ∧ ∀ i, ts.length ≤ i → x i = 0
-
--- Check the actual number of witness components and each individual
--- width. No padding or truncation can change the admission witness.
-def witnessOk : List Ty → List Nat → Bool
-  | [],[] => true
-  | t::ts,n::ns => decide (n < 2^t.bits) && witnessOk ts ns
-  | _,_ => false
-
-theorem witness_represents (ok : witnessOk ts ns = true) : Represents ts (values ns) := by
-  induction ts generalizing ns with
-  | nil =>
-    cases ns with
-    | nil => exact ⟨fun _ _ h => (nomatch h),fun _ _ => rfl⟩
-    | cons => contradiction
-  | cons t ts ih =>
-    cases ns with
-    | nil => contradiction
-    | cons n ns =>
-      obtain ⟨small,rest⟩ := Bool.and_eq_true_iff.mp ok
-      obtain ⟨bound,pad⟩ := ih rest
-      constructor
-      · intro i u get
-        cases i with
-        | zero => cases get; exact of_decide_eq_true small
-        | succ i => exact bound i u get
-      · intro i outside
-        cases i with
-        | zero => exact False.elim (Nat.not_succ_le_zero _ outside)
-        | succ i => exact pad i (Nat.le_of_succ_le_succ outside)
 
 def bounds (goal : Vars → Term) : List Ty → Nat → Vars → Term
   | [],_,ρ => goal ρ

@@ -44,6 +44,54 @@ def effect (p : Main) (target : Option Nat) (f : Store) : Access → Option (Nat
     if target = some id then return (d,.call id (← Loops.num f .u32 i) (← Loops.num f .u32 j))
     else none
 
+/- Two reads can produce equal words at the admission witness, or even
+   discard both words. Neither fact permits changing the borrowed slot
+   or its index. -/
+theorem Borrowed.swapped (live : Borrowed p xs u) (slot : V31.nth p.params i = some (.view e))
+    (different : xs i ≠ xs j) : u.frame.get (.slot i) ≠ some (.slice 32 (xs j)) := by
+  rw [(live i e slot).1]
+  exact fun eq => different (Datum.slice.inj (Option.some.inj eq)).2
+
+theorem wrong_extent (slot : V31.nth p.params i = some (.view expected)) (bad : extent ≠ expected) :
+    effect p target f (.read d i r extent b) = none := by
+  rw [effect,slot,ite_eq_right]
+  exact fun eq => bad (Ty.view.inj (Option.some.inj eq.symm))
+
+theorem wrong_width {f : Loops.Store} (reg : f.get (.reg r) = some (.num ty a)) (bad : ty ≠ .u64) :
+    effect p target f (.read d i r extent b) = none := by
+  have missing : Loops.num f .u64 r = none := by
+    unfold Loops.num
+    rw [reg]
+    change (if ty = .u64 then some a else none) = none
+    exact ite_eq_right bad
+  simp [effect,missing]
+
+theorem wrong_callee (other : target ≠ some callee) :
+    effect p target f (.call d callee x y bytes) = none := by rw [effect,ite_eq_right other]
+
+theorem read_operands
+    (ok : effect p target f (.read d i r e b) = some (d',.read j a b')) :
+    d = d' ∧ i = j ∧ V31.nth p.params i = some (.view e) ∧
+      Loops.num f .u64 r = some a ∧ b = b' := by
+  rw [effect] at ok
+  split at ok
+  · next slot =>
+    obtain ⟨_,idx,h⟩ := Option.bind_eq_some_iff.mp ok
+    cases h
+    exact ⟨rfl,rfl,slot,idx,rfl⟩
+  · contradiction
+
+theorem stale_read
+    (bad : i ≠ j ∨ Loops.num f .u64 r ≠ some a ∨ b ≠ b') :
+    effect p target f (.read d i r e b) ≠ some (d',.read j a b') := by
+  intro ok
+  obtain ⟨_,slot,_,index,bounds⟩ := read_operands ok
+  exact bad.elim (· slot) (fun h => h.elim (· index) (· bounds))
+
+theorem above_maximum (bad : limit < a.eval x s) :
+    Effect.eval xs call x s (.read j a (.indexMax limit)) = none := by
+  simp [Effect.eval,permits,Nat.not_le.mpr bad]
+
 abbrev Path := Certificate Cond Word (Effect ⊕ Loops.Transfer)
 
 def observe (xs : Views) (call : Oracle) (x : Scalar.Inputs) (s : BIR.Values)

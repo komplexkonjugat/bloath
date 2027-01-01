@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.LoopValues
+import Oath.BIR.Generic.ScalarContract
 
 /- The result predicate is independent of every branch, guard and exit
    in the linked program. Interpret the two mathematical definitions at
@@ -6,9 +7,6 @@ import Oath.BIR.Generic.LoopValues
 namespace Oath.BIR.Generic.Loops
 open Scalar Term Model
 set_option backward.match.sparseCases false
-
-def FirstHit (n : Nat) (x : Inputs) (i : Nat) :=
-  i ≤ n ∧ (∀ j, j < i → x j = 0) ∧ (i < n → 0 < x i)
 
 namespace FirstHit
 

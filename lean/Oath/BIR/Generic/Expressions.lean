@@ -122,6 +122,18 @@ inductive Answer where
   | fault
   deriving DecidableEq
 
+def Answer.normal : Answer → Bool
+  | .returned _ => true
+  | _ => false
+
+def Answer.excluded : Answer → Bool
+  | .denied => true
+  | _ => false
+
+def Answer.value : Answer → Nat
+  | .returned n => n
+  | _ => 0
+
 def observe (mode : Mode) (x : Inputs) : Path → Answer
   | .returned _ v => .returned (Output.eval x v)
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then .denied else .fault

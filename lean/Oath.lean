@@ -20,12 +20,14 @@ import Oath.BIR.Generic.SafetyAuthorization
 import Oath.BIR.Generic.Project
 import Oath.BIR.Claims
 import Oath.BIR.Observations
-import Oath.BIR.Preservation
+import Oath.BIR.CheckedEdits
 import Oath.BIR.Pin
 import Oath.BIR.Counter
 import Oath.Ground
 import Oath.Wasm
 import Oath.X64
+import Oath.Wasm.Replay.Validate
+import Oath.X64.Replay.Validate
 import Oath.Source
 
 namespace Oath

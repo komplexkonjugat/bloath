@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.LoopRoots
+import Oath.BIR.Generic.Bounded
 
 /- A loop visit bound and a recursion depth have the same public
    interface. The witness comes from a checked existential at each

@@ -1,44 +1,5 @@
 import Oath.BIR.CheckedRoots
 
-/- A failed observation is independent of the reconstruction budget.
-   The choice of signature depends only on the linked image and name.
-   Share that choice between a point observation and a proposed proof. -/
-namespace Oath.BIR.Generic.Recursion.Side
-open Scalar
-set_option backward.match.sparseCases false
-
-def signatureAt (p : V31.Module) (name : List Nat) : Option Layout :=
-  if p.frames.any (fun f => selfEdge f.fn) then (layout p name).map (·.signature)
-  else if let some plan := Loops.layout p name then some plan.signature
-  else Scalar.layout p name
-
-theorem selected_signature (sel : select p name budget = some a) :
-    signatureAt p name = some a.signature := by
-  unfold select at sel
-  unfold signatureAt
-  split at sel
-  · rename_i h
-    obtain ⟨_,sig,sel⟩ := Option.bind_eq_some_iff.mp sel
-    obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp sel
-    cases eq
-    simp only [h,ite_true,sig,Option.map_some,signature]
-  · rename_i h
-    simp only [h, Bool.false_eq_true, ↓reduceIte]
-    cases sig : Loops.layout p name with
-    | some plan =>
-      rw [sig] at sel
-      obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp sel
-      cases eq
-      rfl
-    | none =>
-      rw [sig] at sel
-      obtain ⟨_,hit,sel⟩ := Option.bind_eq_some_iff.mp sel
-      obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp sel
-      cases eq
-      exact hit
-
-end Oath.BIR.Generic.Recursion.Side
-
 namespace Oath.BIR.Generic.Scalar.Bounded
 open Recursion
 variable (c : Bounded) {value : Nat → Nat}
@@ -89,26 +50,6 @@ theorem interval_truth (l : Signed D) (d : Reference.Interval) (x : Nat) :
     Truth D (d.code (numeral x)) (d.inside x) := by
   have lit := compact_denotes l.base l.bit0 l.bit1
   exact l.base.both (l.base.le (lit _) (.refl _)) (l.base.le (.refl _) (lit _))
-
-theorem mismatch (left : Counter.Observed p l (Scalar.Bounded.inputs x) .frozen a)
-    (right : Counter.Observed q r (Scalar.Bounded.inputs x) .frozen b) (diff : a ≠ b) :
-    ¬ Agree p q l r x := by
-  obtain ⟨_,one,oa⟩ := left
-  obtain ⟨_,two,ob⟩ := right
-  rintro ⟨_,u,v⟩
-  rw [← one.deterministic u] at oa
-  rw [← two.deterministic v] at ob
-  exact diff (Option.some.inj (oa.symm.trans ob))
-
-theorem fault (left : Counter.Observed p l (Scalar.Bounded.inputs x) .frozen a)
-    (bad : ∀ n, a ≠ .normal n) : ¬ Agree p q l r x := by
-  rintro ⟨n,u,_⟩
-  exact Counter.disagrees left (bad n) u
-
-theorem diverges (run : Infinite p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) path)
-    : ¬ Agree p q l r x := by
-  rintro ⟨_,u,_⟩
-  exact u.terminates _ run
 
 theorem refuse {c : Reference.Request} (h : Checked m D)
     (dp : V31.decodeModule src = some p) (dq : V31.decodeModule dst = some q)

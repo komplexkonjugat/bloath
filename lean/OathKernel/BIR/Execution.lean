@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.CallReference
+import Oath.BIR.Generic.Reference
 import Oath.BIR.Generic.SafetyWire
 
 /- A closed scalar path can represent an interval. Keep the input symbolic

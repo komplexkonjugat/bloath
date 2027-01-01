@@ -1,4 +1,5 @@
 import Oath.Wasm.Float.Vector
+import Oath.BIR.Generic.Constants
 
 /- Trace only fetched instructions, using the original definition, block
    and PC. A source transfer that changes only the descriptor map may

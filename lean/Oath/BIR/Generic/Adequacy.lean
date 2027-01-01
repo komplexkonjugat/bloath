@@ -1,5 +1,4 @@
 import Oath.BIR.Generic.Contracts
-import Oath.BIR.Generic.Helpers
 
 /- The consumer recovers the signature, initial frame and path from
    the same decoded image. Only the two resulting statements and the
@@ -8,83 +7,10 @@ namespace Oath.BIR.Generic.Scalar
 open Term Model
 set_option backward.match.sparseCases false
 
-structure Link where
-  image : V31.Module
-  signature : Layout
-  path : Path
-
-def recover (bytes name : List Nat) (fuel : Nat) : Option Link := do
-  let image ← V31.decodeModule bytes
-  let signature ← layout image name
-  return ⟨image,signature,← reconstruct image signature fuel⟩
-
-theorem linked (ok : (recover bytes name fuel).any test = true) :
-    ∃ p l t, V31.decodeModule bytes = some p ∧ layout p name = some l ∧
-      reconstruct p l fuel = some t ∧ test ⟨p,l,t⟩ = true := by
-  unfold recover at ok
-  cases a : V31.decodeModule bytes with
-  | none => rw [a] at ok; contradiction
-  | some p =>
-    simp only [a,Option.bind_eq_bind,Option.bind_some] at ok
-    cases b : layout p name with
-    | none => rw [b] at ok; contradiction
-    | some l =>
-      simp only [b,Option.bind_some] at ok
-      cases r : reconstruct p l fuel with
-      | none => rw [r] at ok; contradiction
-      | some t => rw [r] at ok; exact ⟨p,l,t,rfl,b,r,ok⟩
-
-def NormalOrDenied : Exit → Prop
-  | .returned (.word _) | .denied => True
-  | _ => False
-
-def Total (p : Code) (entry : Config) := ∃ e, Execution p entry e ∧ NormalOrDenied e
-
-theorem Answer.returns {r : Answer} (h : r.normal = true) :
-    Answers r (.returned (.word r.value)) := by cases r <;> first | rfl | contradiction
-
-theorem Answer.denies {r : Answer} (h : r.excluded = true) :
-    Answers r .denied := by cases r <;> first | rfl | contradiction
-
-theorem Total.refuse (h : Total p i) (bad : ¬ NormalOrDenied e)
-    (stop : Reachable p i (.stop s e,w)) : False := by
-  obtain ⟨_,fin,ok⟩ := h
-  exact bad ((fin.unique stop).symm ▸ ok)
-
-theorem Total.closed (h : Total p i) (visit : Reachable p i (.run s,w)) :
-    ∃ c m, dispatch p (.run s,w) = Packets.Op.tick c m := by
-  obtain ⟨_,fin,_⟩ := h
-  exact fin.closed visit
-
-structure Contract where
-  name : List Nat
-  params : List Ty
-  result : Ty
-  pre : Clause
-  post : Promise
-  witness : List Nat
-  wide : Bool := false
-
 namespace Contract
 variable (c : Contract)
 
-def sharedWidth := match c.params with
-  | [a,b] => if a = b then a.width else 0
-  | _ => 0
-
 def enc := if c.wide then Encoding.compact c.sharedWidth else Encoding.unsigned c.sharedWidth
-
-def shape (l : Layout) :=
-  l.params.map Prod.snd = c.params ∧ l.result = c.result ∧
-  c.post.interface c.params c.result = true ∧
-  l.regs.all (· != .i64) = true
-
-instance (l : Layout) : Decidable (c.shape l) := by unfold shape; infer_instance
-
-def inScope := c.pre.scoped c.params.length c.wide && c.post.scoped c.params.length c.wide &&
-  witnessOk c.params c.witness && (c.wide || c.witness.all (· ≤ 64))
-
-def path (a : Link) := c.pre.guard (position a.signature (initial a.signature)) a.path
 
 def goal (t : Path) (ρ : Vars) :=
   glob 105 ⋆ c.pre.value.code c.enc ρ ⋆ c.post.code c.enc ρ ⋆ render .contract c.enc ρ t
@@ -102,28 +28,6 @@ def accepts (a : Link) (m : Module) :=
 
 def validate (bytes : List Nat) (fuel : Nat) (m : Module) :=
   (recover bytes c.name fuel).any fun a => c.accepts a m
-
-def Returns (p : V31.Module) (l : Layout) (x : Inputs) :=
-  ∃ n, Execution p.image.code (start l x .contract) (.returned (.word n)) ∧ c.post.holds x n
-
-structure Point (c : Contract) (p : V31.Module) (l : Layout) (x : Inputs) : Prop where
-  defined : c.pre.defined.eval x = true
-  returns : c.pre.eval x = some true → c.Returns p l x
-  denied : c.pre.eval x = some false ↔ Execution p.image.code (start l x .contract) .denied
-
-structure Adequate (c : Contract) (p : V31.Module) (l : Layout) : Prop where
-  signature : c.shape l
-  point : ∀ x, Represents c.params x → c.Point p l x
-  admitted : Represents c.params (values c.witness) ∧ c.pre.eval (values c.witness) = some true ∧
-    c.Returns p l (values c.witness)
-
-theorem Point.total {c : Contract} (h : c.Point p l x) :
-    Total p.image.code (start l x .contract) := by
-  cases v : c.pre.value.eval x with
-  | false => exact ⟨_,h.denied.mp (by rw [Clause.eval,ite_eq_left h.defined,v]),trivial⟩
-  | true =>
-    obtain ⟨_,fin,_⟩ := h.returns (by rw [Clause.eval,ite_eq_left h.defined,v])
-    exact ⟨_,fin,trivial⟩
 
 theorem goal_sub (t : Path) (σ ρ : Vars) :
     sub σ (c.goal t ρ) = c.goal t (fun j => sub σ (ρ j)) := by

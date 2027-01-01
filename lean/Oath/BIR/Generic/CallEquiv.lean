@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.CallSide
+import Oath.BIR.Generic.CallQuotation
 
 /- The two independently reconstructed families share the relocated
    specification. EqualRuns quantifies two depths, so a different number

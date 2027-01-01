@@ -3369,10 +3369,8 @@ run_cmd
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||
-      (origin == `Oath.BIR.Preservation && ((`Oath.BIR.Generic).isPrefixOf name ||
-        (`Oath.BIR.Opt.Release).isPrefixOf name ||
-        [``Oath.BIR.Validate.covers,``Oath.BIR.Validate.requested].contains name)) ||
-      [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
+      origin == `Oath.BIR.Preservation || origin == `Oath.BIR.CheckedEdits ||
+      origin == `Oath.BIR.Validate ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       origin == `Checks.Simd || origin == `Checks.Certificates || origin == `Checks.LoopCertificates ||
       origin == `Checks.CallCertificates || origin == `Checks.SafetyPlans ||
