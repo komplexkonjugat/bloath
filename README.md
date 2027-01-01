@@ -207,10 +207,13 @@ REFUTED  example.pb_varint_len
 ### More real-ecosystem rewrites
 
 Four additional third-party Blood functions are pinned, rewritten, proved, and analyzed (including an honest Clang 23 `-O3` comparison showing where LLVM already beats a bit-hack) in [`release-examples/ecosystem/`](release-examples/ecosystem/):
-- **[`nicosuave/iceblood`](release-examples/ecosystem/slots_of/) (`slots_of`):** SQL `DISTINCT` 56-iteration doubling loop -> `n + (n - 1) / 3` + bit-smear (`0..3*2^60`, **2.89x** vs. `-O3`).
-- **[`gustavominions/libopus-blood`](release-examples/ecosystem/frame_samples/) (`frame_samples`):** Opus TOC nested branches + divisions -> 2-stage 64-bit bit-packed LUT (all `256` byte values, **1.38x** vs. `-O3`).
-- **[`mattmartinez/Murmur`](release-examples/ecosystem/value_size/) (`value_size`):** OpenType GPOS 8-iteration bitmask loop -> 1-line Mersenne mod-31 hex expression (`2^64` inputs).
-- **[`Coobyk/bzapfast`](release-examples/ecosystem/ilog/) (`ilog`):** RFC 6716 `EC_ILOG` 64-iteration bit-length loop -> 12-line branchless bit-smear + SWAR popcount (`2^64` inputs).
+
+| Source | Function | Rewrite | Domain | vs. Clang 23 `-O3` |
+|---|---|---|---|---:|
+| [`nicosuave/iceblood`](release-examples/ecosystem/slots_of/) | `slots_of` | SQL `DISTINCT` 56-iteration doubling loop -> `n + (n - 1) / 3` + bit-smear | `0..3*2^60` | **2.89x** |
+| [`gustavominions/libopus-blood`](release-examples/ecosystem/frame_samples/) | `frame_samples` | Opus TOC nested branches + divisions -> 2-stage 64-bit bit-packed LUT | `256` bytes | **1.38x** |
+| [`mattmartinez/Murmur`](release-examples/ecosystem/value_size/) | `value_size` | OpenType GPOS 8-iteration bitmask loop -> 1-line Mersenne mod-31 expression | `2^64` inputs | 1.06x |
+| [`Coobyk/bzapfast`](release-examples/ecosystem/ilog/) | `ilog` | RFC 6716 `EC_ILOG` 64-iteration bit-length loop -> branchless bit-smear + SWAR popcount | `2^64` inputs | 0.92x (LLVM `lzcnt` wins) |
 
 ## Get started
 
