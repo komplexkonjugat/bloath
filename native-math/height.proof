@@ -1,0 +1,334 @@
+import foundations
+import addition
+import order
+import capacity
+
+// Keep the level if one more record fits. The capacity fold and its
+// addition each have a separate binder inside the height fold.
+fn grow(slot,n,h) = select(order.lt(n,capacity.capacity(slot,h)),h,fork(nil,h));
+fn height(slot,inner,n) = fold(n,nil,t,grow(slot,right(left(t)),right(right(t))));
+
+lemma step(slot,inner,outer,x,n)
+ensures height(slot,inner,fork(x,n)) == grow(slot,n,height(slot,inner,n)); {
+    have size: right(left(fork(fork(x,n),fork(height(slot,inner,x),height(slot,inner,n))))) == n
+        by compute;
+    have prev: right(right(fork(fork(x,n),fork(height(slot,inner,x),height(slot,inner,n))))) ==
+        height(slot,inner,n) by compute;
+    calc unfold {
+        from height(slot,inner,fork(x,n));
+        == grow(slot,right(left(fork(fork(x,n),fork(height(slot,inner,x),height(slot,inner,n))))),
+            right(right(fork(fork(x,n),fork(height(slot,inner,x),height(slot,inner,n)))))) by compute;
+        == grow(slot,n,height(slot,inner,n)) by congr using [size,prev];
+    }
+    finish by unfold;
+}
+
+lemma choose_level(slot,inner,r,a,b,m)
+ensures order.le(m,capacity.capacity(slot,select(r,a,b))) ==
+    select(r,order.le(m,capacity.capacity(slot,a)),order.le(m,capacity.capacity(slot,b))); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma choose_bound(slot,r,a,b,m)
+ensures order.le(m,select(r,a,b)) == select(r,order.le(m,a),order.le(m,b)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma choose_size(slot,r,a,b,k)
+ensures order.le(select(r,a,b),k) == select(r,order.le(a,k),order.le(b,k)); {
+    induction r {
+        nil => {
+            have yes: select(r,a,b) == a by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
+        fork(head,j) => {
+            have no: select(r,a,b) == b by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma clear(slot,r) ensures select(r,r,nil) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma grow_fits(slot,inner,n,h) requires prev: order.Le(n,capacity.capacity(slot,h));
+ensures order.Lt(n,capacity.capacity(slot,grow(slot,n,h))); {
+    have room: order.Lt(n,capacity.capacity(slot,fork(nil,h))) by {
+        rewrite capacity.capacity_step {x:nil} forward at lhs;
+        rewrite order.drop_heads {a:n,b:addition.add(capacity.capacity(slot,h),capacity.capacity(slot,h)),
+            x:nil,y:nil} forward at lhs;
+        finish by order.le_trans {a:n,b:capacity.capacity(slot,h),
+            c:addition.add(capacity.capacity(slot,h),capacity.capacity(slot,h))}
+            where { bc by order.le_add {a:capacity.capacity(slot,h),b:capacity.capacity(slot,h)}; };
+    };
+    rewrite choose_level {r:order.lt(n,capacity.capacity(slot,h)),a:h,b:fork(nil,h),m:fork(nil,n)}
+        forward at lhs;
+    rewrite room forward at lhs;
+    finish by clear {r:order.lt(n,capacity.capacity(slot,h))};
+}
+
+lemma change_head(slot,x,y,n) ensures order.Le(fork(x,n),fork(y,n)); {
+    rewrite order.drop_heads {a:n,b:n} forward at lhs;
+    finish by order.le_refl {a:n};
+}
+
+lemma height_fits(slot,inner,outer,n)
+ensures order.Le(n,capacity.capacity(slot,height(slot,inner,n))); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,j) => {
+            rewrite step {n:j} forward at lhs;
+            finish by order.le_trans {a:n,b:fork(nil,j),c:capacity.capacity(slot,grow(slot,j,height(slot,inner,j)))}
+                where {
+                    ab by change_head {y:nil,n:j};
+                    bc by grow_fits {n:j,h:height(slot,inner,j)};
+                };
+        }
+    }
+}
+
+lemma test_choice(slot,r,x)
+ensures select(select(r,x,r),fork(nil,nil),nil) == select(r,select(x,fork(nil,nil),nil),nil); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+// If h is already strictly below k, cap the comparison at h.
+// Otherwise the unchanged k is at most h.
+lemma clamp(slot,h,k)
+ensures order.Le(select(order.lt(h,k),h,k),h); {
+    have same: select(order.lt(h,h),fork(nil,nil),nil) == nil
+        by order.fail_lt {a:h,b:h,x:fork(nil,nil),y:nil} where { h by order.le_refl {a:h}; };
+    have miss: select(order.lt(h,select(order.lt(h,k),h,k)),fork(nil,nil),nil) == nil by {
+        rewrite choose_bound {r:order.lt(h,k),a:h,b:k,m:fork(nil,h)} forward at lhs;
+        rewrite test_choice {r:order.lt(h,k),x:order.lt(h,h)} forward at lhs;
+        rewrite same forward at lhs;
+        finish by order.constant_select {x:order.lt(h,k),y:nil};
+    };
+    finish by order.not_lt {a:h,b:select(order.lt(h,k),h,k)}
+        where { miss by order.positive {r:order.lt(h,select(order.lt(h,k),h,k))}; };
+}
+
+lemma zero_le(slot,b) ensures order.Le(nil,b); {
+    rewrite addition.zero_add {n:b} backward at lhs;
+    finish by order.le_add {a:nil};
+}
+
+lemma clamp_bound(slot,inner,r,n,h,k)
+ensures order.le(select(r,nil,fork(nil,n)),capacity.capacity(slot,select(r,h,k))) ==
+    select(r,order.le(nil,capacity.capacity(slot,h)),order.lt(n,capacity.capacity(slot,k))); {
+    induction r {
+        nil => {
+            have yes: select(r,nil,fork(nil,n)) == nil by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
+        fork(head,j) => {
+            have no: select(r,nil,fork(nil,n)) == fork(nil,n) by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma interchange(slot,r,t)
+ensures select(t,nil,r) == select(select(r,nil,t),nil,r); {
+    induction r {
+        nil => {
+            rewrite order.constant_select {x:t,y:nil} forward at lhs;
+            finish by compute;
+        }
+        fork(head,j) => { finish by compute; }
+    }
+}
+
+// For h < k either arm fits. Otherwise clamp gives k <= h and hence
+// the comparison in grow must already succeed at h.
+lemma grow_least(slot,inner,n,h,k)
+requires fits: order.Lt(n,capacity.capacity(slot,k));
+requires prev: order.Le(h,k);
+ensures order.Le(grow(slot,n,h),k); {
+    have small: order.Le(select(order.lt(h,k),nil,fork(nil,n)),
+        capacity.capacity(slot,select(order.lt(h,k),h,k))) by {
+        rewrite clamp_bound {r:order.lt(h,k)} forward at lhs;
+        rewrite zero_le {b:capacity.capacity(slot,h)} forward at lhs;
+        rewrite fits forward at lhs;
+        finish by order.constant_select {x:order.lt(h,k),y:nil};
+    };
+    have bound: order.Le(select(order.lt(h,k),nil,fork(nil,n)),capacity.capacity(slot,h))
+        by order.le_trans {a:select(order.lt(h,k),nil,fork(nil,n)),
+            b:capacity.capacity(slot,select(order.lt(h,k),h,k)),c:capacity.capacity(slot,h)}
+            where {
+                bc by capacity.capacity_mono {i:select(order.lt(h,k),h,k),j:h}
+                    where { ij by clamp; };
+            };
+    have choose: select(order.lt(h,k),nil,order.lt(n,capacity.capacity(slot,h))) == nil by {
+        have zero: order.Le(nil,capacity.capacity(slot,h)) by zero_le {b:capacity.capacity(slot,h)};
+        calc choice {
+            from select(order.lt(h,k),nil,order.lt(n,capacity.capacity(slot,h)));
+            == select(order.lt(h,k),order.le(nil,capacity.capacity(slot,h)),order.lt(n,capacity.capacity(slot,h)))
+                by congr using [zero];
+            == order.le(select(order.lt(h,k),nil,fork(nil,n)),capacity.capacity(slot,h)) by {
+                rewrite choose_size {r:order.lt(h,k),a:nil,b:fork(nil,n),k:capacity.capacity(slot,h)} forward at rhs;
+                finish by refl;
+            };
+            == nil by bound;
+        }
+        finish by choice;
+    };
+    rewrite choose_size {r:order.lt(n,capacity.capacity(slot,h)),a:h,b:fork(nil,h)} forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite interchange {r:order.lt(h,k),t:order.lt(n,capacity.capacity(slot,h))} forward at lhs;
+    rewrite choose forward at lhs;
+    finish by compute;
+}
+
+lemma retain(slot,r,x)
+ensures select(r,select(right(r),x,nil),nil) == select(r,x,nil); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma grow_above(slot,n,h) ensures order.Le(h,grow(slot,n,h)); {
+    rewrite choose_bound {r:order.lt(n,capacity.capacity(slot,h)),a:h,b:fork(nil,h),m:h} forward at lhs;
+    rewrite order.le_next {a:h} forward at lhs;
+    rewrite order.le_refl {a:h} forward at lhs;
+    finish by order.constant_select {x:order.lt(n,capacity.capacity(slot,h)),y:nil};
+}
+
+// Carry the implication as a guarded residual through induction. When
+// the candidate cannot hold the next record, use grow itself as a bound.
+lemma guarded_step(slot,inner,x,n,h,k)
+requires prev: select(order.le(n,capacity.capacity(slot,k)),order.le(h,k),nil) == nil;
+requires ok: order.Le(n,capacity.capacity(slot,h));
+ensures select(order.le(fork(x,n),capacity.capacity(slot,k)),order.le(grow(slot,n,h),k),nil) == nil; {
+    have tag: order.le(fork(x,n),capacity.capacity(slot,grow(slot,n,h))) == nil by
+        order.le_trans {a:fork(x,n),b:fork(nil,n),c:capacity.capacity(slot,grow(slot,n,h))}
+        where { ab by change_head {y:nil}; bc by grow_fits; };
+    have room: order.Le(fork(x,n),capacity.capacity(slot,
+        select(order.le(fork(x,n),capacity.capacity(slot,k)),k,grow(slot,n,h)))) by {
+        rewrite choose_level {r:order.le(fork(x,n),capacity.capacity(slot,k)),a:k,b:grow(slot,n,h),m:fork(x,n)}
+            forward at lhs;
+        rewrite tag forward at lhs;
+        finish by clear {r:order.le(fork(x,n),capacity.capacity(slot,k))};
+    };
+    have lower: order.Le(h,select(order.le(fork(x,n),capacity.capacity(slot,k)),k,grow(slot,n,h))) by {
+        have drop: right(order.le(fork(x,n),capacity.capacity(slot,k))) == order.le(n,capacity.capacity(slot,k)) by {
+            have tail: right(fork(x,n)) == n by compute;
+            rewrite order.drop_tail {a:fork(x,n),b:capacity.capacity(slot,k)} backward at lhs;
+            rewrite tail forward at lhs;
+            finish by refl;
+        };
+        rewrite choose_bound {r:order.le(fork(x,n),capacity.capacity(slot,k)),a:k,b:grow(slot,n,h),m:h}
+            forward at lhs;
+        rewrite grow_above forward at lhs;
+        rewrite retain {r:order.le(fork(x,n),capacity.capacity(slot,k)),x:order.le(h,k)} backward at lhs;
+        rewrite drop forward at lhs;
+        rewrite prev forward at lhs;
+        finish by order.constant_select {x:order.le(fork(x,n),capacity.capacity(slot,k)),y:nil};
+    };
+    have least: order.Le(grow(slot,n,h),select(order.le(fork(x,n),capacity.capacity(slot,k)),k,grow(slot,n,h)))
+        by grow_least {k:select(order.le(fork(x,n),capacity.capacity(slot,k)),k,grow(slot,n,h))}
+            where {
+                fits by order.le_trans {a:fork(nil,n),b:fork(x,n),
+                    c:capacity.capacity(slot,select(order.le(fork(x,n),capacity.capacity(slot,k)),k,grow(slot,n,h)))}
+                    where { ab by change_head {x:nil,y:x}; };
+            };
+    calc result {
+        from select(order.le(fork(x,n),capacity.capacity(slot,k)),order.le(grow(slot,n,h),k),nil);
+        == select(order.le(fork(x,n),capacity.capacity(slot,k)),order.le(grow(slot,n,h),k),
+            order.le(grow(slot,n,h),grow(slot,n,h))) by {
+                rewrite order.le_refl {a:grow(slot,n,h)} forward at rhs;
+                finish by refl;
+            };
+        == order.le(grow(slot,n,h),select(order.le(fork(x,n),capacity.capacity(slot,k)),k,grow(slot,n,h))) by {
+            rewrite choose_bound {r:order.le(fork(x,n),capacity.capacity(slot,k)),a:k,b:grow(slot,n,h),m:grow(slot,n,h)}
+                forward at rhs;
+            finish by refl;
+        };
+        == nil by least;
+    }
+    finish by result;
+}
+
+lemma minimal(slot,inner,outer,n,k)
+ensures select(order.le(n,capacity.capacity(slot,k)),order.le(height(slot,inner,n),k),nil) == nil; {
+    induction n {
+        nil => {
+            have zero: height(slot,inner,nil) == nil by compute;
+            rewrite zero forward at lhs;
+            rewrite zero_le {b:k} forward at lhs;
+            finish by order.constant_select {x:order.le(nil,capacity.capacity(slot,k)),y:nil};
+        }
+        fork(x,j) => {
+            rewrite step {n:j} forward at lhs;
+            finish by guarded_step {n:j,h:height(slot,inner,j)} where { ok by height_fits {n:j}; };
+        }
+    }
+}
+
+lemma height_least(slot,inner,outer,n,k) requires fits: order.Le(n,capacity.capacity(slot,k));
+ensures order.Le(height(slot,inner,n),k); {
+    calc bound {
+        from order.le(height(slot,inner,n),k);
+        == select(nil,order.le(height(slot,inner,n),k),nil) by compute;
+        == select(order.le(n,capacity.capacity(slot,k)),order.le(height(slot,inner,n),k),nil) by congr using [fits];
+        == nil by minimal;
+    }
+    finish by bound;
+}
+
+// State the least-exponent property at an arbitrary competing exponent
+// k. The theorem quantifies over k along with n; no search bound on k.
+pred CeilingLog2(slot,m,h,k) = order.Le(m,capacity.pow2(slot,h)) &&
+    select(order.le(m,capacity.pow2(slot,k)),order.le(h,k),nil) == nil;
+
+lemma height_log(slot,inner,outer,n,k)
+ensures CeilingLog2(slot,fork(nil,n),height(slot,inner,n),k); {
+    rewrite capacity.capacity_power {h:height(slot,inner,n)} forward at goal;
+    rewrite capacity.capacity_power {h:k} forward at goal;
+    rewrite order.drop_heads {a:n,b:capacity.capacity(slot,height(slot,inner,n)),x:nil,y:nil} forward at goal;
+    rewrite order.drop_heads {a:n,b:capacity.capacity(slot,k),x:nil,y:nil} forward at goal;
+    have fits: order.Le(n,capacity.capacity(slot,height(slot,inner,n))) by height_fits;
+    have least: select(order.le(n,capacity.capacity(slot,k)),order.le(height(slot,inner,n),k),nil) == nil
+        by minimal;
+    finish by congr using [fits,least];
+}
+
+lemma ceiling_le(slot,inner,m,h,k) requires least: CeilingLog2(slot,m,h,k);
+requires fits: order.Le(m,capacity.pow2(slot,k));
+ensures order.Le(h,k); {
+    calc bound {
+        from order.le(h,k);
+        == select(nil,order.le(h,k),nil) by compute;
+        == select(order.le(m,capacity.pow2(slot,k)),order.le(h,k),nil) by congr using [fits];
+        == nil by logic;
+    }
+    finish by bound;
+}
+
+lemma ceiling_unique(slot,inner,m,h,k)
+requires a: CeilingLog2(slot,m,h,k);
+requires b: CeilingLog2(slot,m,k,h);
+ensures addition.add(h,nil) == addition.add(k,nil); {
+    finish by order.le_antisym {a:h,b:k} where {
+        ab by ceiling_le;
+        ba by ceiling_le {h:k,k:h};
+    };
+}
