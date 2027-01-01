@@ -4,11 +4,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      full_artifacts:
-        description: Include concrete kernel replays and their nanoda exports
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -16,7 +11,7 @@ permissions:
 jobs:
   certify:
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ inputs.full_artifacts && 120 || 60 }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -63,13 +58,7 @@ jobs:
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "2"
-          FULL_ARTIFACTS: ${{ inputs.full_artifacts }}
-        run: |
-          options=()
-          if [[ "$FULL_ARTIFACTS" == true ]]; then
-            options+=(--full-artifacts)
-          fi
-          lean --run Verify.lean --external "${options[@]}" ../build/bloath/proofs ../build/bin/bloath
+        run: lean --run Verify.lean --external ../build/bloath/proofs ../build/bin/bloath
       - name: Check the tile border against a definition and a Blood reference
         run: |
           src=release-examples/border
