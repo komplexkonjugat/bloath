@@ -8,16 +8,25 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  BLOOD_VERSION: "0.0.29"
+  BLOOD_NO_VERDICT_CACHE: "1"
+  BLOOD_CC: /usr/lib/llvm-21/bin/clang
+  BLOOD_WASM_LD: /usr/lib/llvm-21/bin/wasm-ld
+
 jobs:
-  verify:
+  build-dist:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
-    env:
-      BLOOD_NO_VERDICT_CACHE: "1"
-      BLOOD_CC: /usr/lib/llvm-21/bin/clang
-      BLOOD_WASM_LD: /usr/lib/llvm-21/bin/wasm-ld
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - name: Read the release version
@@ -25,34 +34,87 @@ jobs:
           VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          echo "OATH_ARCHIVE=bloath-$VERSION-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_ENV"
-      - name: Install Blood 0.0.29 and native tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
-          cd "$RUNNER_TEMP"
-          curl --proto '=https' -fsSL --retry 3 --max-time 600 \
-            -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
-          echo '9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  blood.tar.gz' | sha256sum -c -
-          mkdir blood-toolchain
-          tar -xzf blood.tar.gz -C blood-toolchain
-          echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
-          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
-          echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
-      - name: Build, replay, lint, test packages including oath_kernel and pure e2ev, and benchmark
-        run: blood run integration/verify.blood
+          echo "OATH_ARCHIVE=bloath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-blood
+        with:
+          profile: dist
+      - name: Build the release distribution and replay the proof corpus
+        run: blood run integration/build.blood -- --dist
       - name: Verify the pure-Blood archive and all three proof manifests
         run: |
           cd build
           sha256sum -c "$OATH_ARCHIVE.sha256"
-          tar -tzf "$OATH_ARCHIVE" | grep -Fx 'bloath/bin/bloath-e2ev'
-          ! tar -tzf "$OATH_ARCHIVE" | grep -Fx 'bloath/bin/oath-replay'
-          tar -xzf "$OATH_ARCHIVE" bloath/proofs
+          tar -xzf "$OATH_ARCHIVE" bloath/bin bloath/proofs
           cd bloath
+          test -x bin/bloath-e2ev
+          test ! -e bin/oath-replay
+          test ! -L bin/oath-replay
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
           sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
+      # Tar preserves executable bits and the sealed store. Integration unpacks
+      # the release archive itself; Lean and replay use different proof paths.
+      - name: Pack the verified installation and patched workspace packages
+        id: pack
+        run: |
+          tar -I 'zstd -T0 -1' -cf "$RUNNER_TEMP/dist.tar.zst" \
+            build/bin build/bloath/proofs "build/$OATH_ARCHIVE" "build/$OATH_ARCHIVE.sha256" \
+            std compiler pkg/core pkg/binfmt pkg/diff pkg/verify
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/dist.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: build-dist
+          path: ${{ runner.temp }}/dist.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  verify-unit:
+    needs: build-dist
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-dist
+          path: ${{ runner.temp }}
+      - &unpack
+        name: Verify and restore the shared build
+        env:
+          DIST_SHA256: ${{ needs.build-dist.outputs.sha256 }}
+        run: |
+          echo "$DIST_SHA256  $RUNNER_TEMP/dist.tar.zst" | sha256sum -c -
+          tar --zstd -xpf "$RUNNER_TEMP/dist.tar.zst"
+      - name: Lint and run VM and native unit suites
+        run: blood run integration/verify.blood -- --unit
+
+  verify-integration:
+    needs: build-dist
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *download
+      - *unpack
+      - name: Run the native integration suite
+        run: blood run integration/verify.blood -- --integration
+
+  verify-bench:
+    needs: build-dist
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *download
+      - *unpack
+      - name: Run proof and replay benchmarks
+        run: blood run integration/verify.blood -- --bench
       - name: Summarize proof and replay costs
         run: |
           cat build/bench.md >> "$GITHUB_STEP_SUMMARY"
@@ -69,3 +131,43 @@ jobs:
             build/replay.jsonl
             build/goals/
           if-no-files-found: error
+
+  lean-certify:
+    needs: build-dist
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - uses: ./.github/actions/setup-lean
+      - *download
+      - *unpack
+      - name: Build incrementally and rerun the audit, kernel smoke suite, standalone tests and nanoda
+        working-directory: lean
+        run: lean --run Verify.lean --keep-lake --external ../build/bloath/proofs ../build/bin/bloath
+      - name: Check the tile border against a definition and a Blood reference
+        run: |
+          src=release-examples/border
+          app=build/bin/bloath
+          entry=oath_input:tiles.frame
+          platform=x86_64-unknown-linux-gnu
+          math=fa6050a48aa86791354f0aede82d360c835f16c840887bfa0ad8eb3406968c61
+          ref=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
+          "$app" prove "$src/edges.blood" --budget 0
+          "$app" prove "$src/frame.blood" tiles.frame --oath "$src/frame.oath" --expect-oath "$math" \
+            --proof "$src/frame.proof" --budget 0 --out build/frame.okp --emit-bir \
+            --explain-opt --opt 0.0.10 --opt-out build/edit
+          "$app" prove "$src/frame.blood" tiles.frame --reference "$src/edges.blood" --expect-oath "$ref" \
+            --witness 5 --budget 0 --out build/border.okp --emit-bir \
+            --explain-opt --opt 0.0.10 --opt-out build/direct-edit
+          cmp build/edit/candidate.bir build/direct-edit/candidate.bir
+          env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+            --bir build/frame.oks build/frame.okp build/frame.bir "$src/frame.oath" \
+            --expect-oath "$math" --entry "$entry" --platform "$platform" --spec-module 1 \
+            --opt 0.0.10 build/edit/candidate.bir
+          env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+            --direct build/border.oks build/border.okp build/border.ref.bir build/border.bir \
+            --expect-oath "$ref" --reference-entry oath_input:tiles.edges --entry "$entry" \
+            --platform "$platform" --domain 0:1000000 --witness 5 --opt 0.0.10 build/direct-edit/candidate.bir
