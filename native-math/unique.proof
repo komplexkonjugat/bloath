@@ -161,13 +161,6 @@ ensures logic.Void; {
 fn above(slot,q,xs) = sequences.filter(slot,fork(fork(nil,nil),q),xs);
 fn keep(r,x,xs) = select(r,fork(x,xs),xs);
 
-lemma empty_tail(slot,r) ensures select(r,right(r),nil) == nil; {
-    induction r {
-        nil => { finish by compute; }
-        fork(a,b) => { finish by compute; }
-    }
-}
-
 lemma weaken_guard(slot,q,k)
 ensures select(order.lt(q,k),order.le(q,k),nil) == nil; {
     have same: right(fork(nil,q)) == q by compute;
@@ -176,7 +169,7 @@ ensures select(order.lt(q,k),order.le(q,k),nil) == nil; {
         finish by congr using [same];
     };
     rewrite weak forward at lhs;
-    finish by empty_tail {r:order.lt(q,k)};
+    finish by merge.no_tail {r:order.lt(q,k)};
 }
 
 lemma split_cell(slot,r,s,x,b,u)
@@ -393,19 +386,6 @@ ensures select(d,sequences.join(u,a),v) == select(d,sequences.join(u,select(d,a,
     }
 }
 
-lemma zero_chain(slot,inner,xs)
-ensures sequences.Chain(slot,nil,xs) == sequences.Sorted(slot,xs); {
-    induction xs {
-        nil => { finish by compute; }
-        fork(x,k) => {
-            rewrite sequences.chain_step {t:nil,xs:k} forward at lhs;
-            rewrite sequences.zero_le {b:left(x)} forward at lhs;
-            rewrite sequences.sorted_step {xs:k} forward at rhs;
-            finish by compute;
-        }
-    }
-}
-
 lemma change_test(slot,h,n,a,x,y)
 ensures select(order.le(fork(h,n),a),x,y) == select(order.lt(n,a),x,y); {
     induction a {
@@ -437,7 +417,7 @@ ensures select(sequences.Sorted(slot,xs),sequences.join(bins(slot,inner,n,xs),ab
         nil => {
             have empty: sequences.join(bins(slot,inner,nil,xs),above(slot,nil,xs)) == above(slot,nil,xs) by compute;
             rewrite empty forward at lhs;
-            rewrite zero_chain backward at lhs;
+            rewrite merge.from_zero backward at lhs;
             finish by sequences.above_guard {t:nil};
         }
         fork(h,k) => {

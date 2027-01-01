@@ -16,30 +16,6 @@ fn collect(slot,inner,n,s) = fold(n,nil,t,
     sequences.join(right(right(t)),sequences.single(head(walk(slot,right(left(t)),s)))));
 fn merge(slot,inner,xs,ys) = collect(slot,inner,size(xs,ys),fork(xs,ys));
 
-lemma take_no(slot,r,x,y) requires h: select(r,fork(nil,nil),nil) == nil;
-ensures select(r,x,y) == y; {
-    rewrite order.reverse_test forward at lhs;
-    rewrite order.bit {x:r} forward at lhs;
-    rewrite h forward at lhs;
-    finish by compute;
-}
-
-lemma unpack(slot,r) requires h: select(r,fork(nil,nil),nil) == nil;
-ensures r == fork(left(r),right(r)); {
-    have shape: select(r,r,fork(left(r),right(r))) == r by {
-        induction r {
-            nil => { finish by compute; }
-            fork(a,b) => { finish by compute; }
-        }
-    };
-    calc pair {
-        from r;
-        == select(r,r,fork(left(r),right(r))) by symm using [shape];
-        == fork(left(r),right(r)) by take_no {x:r,y:fork(left(r),right(r))};
-    }
-    finish by pair;
-}
-
 lemma next_pair(slot,xs,ys)
 ensures next(fork(xs,ys)) == advance(xs,ys); {
     have a: left(fork(xs,ys)) == xs by compute;
