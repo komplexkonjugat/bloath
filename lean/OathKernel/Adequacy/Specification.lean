@@ -1,4 +1,4 @@
-import OathKernel.Adequacy.Contract
+import OathKernel.Adequacy.Bounded
 import Oath.BIR.Generic.Reference
 import Oath.BIR.EntryDenial
 
@@ -149,12 +149,59 @@ theorem checked_specification_on {c : Reference.Request} {p q : Program} {a b : 
     have wrong := fin.deterministic stopped
     contradiction
 
-theorem native_checked_specification {c : Reference.Request} {p q : Program} {r : Replay}
+theorem native_checked_reference {c : Reference.Request} {p q : Program} {r : Replay}
     (ok : Comparison.check c p q r = true) : ∃ a b, Result c p q r a b := by
   obtain ⟨a,left,ok⟩ := (Option.any_eq_true ..).mp ok
   obtain ⟨b,right,ok⟩ := (Option.any_eq_true ..).mp ok
   obtain ⟨head,replay⟩ := Bool.and_eq_true_iff.mp ok
   exact ⟨a,b,checked_specification_on left right (Bool.and_eq_true_iff.mp head).1
     (Query.exhaustive _ fun _ h => .tail _ (inside c h).1) replay⟩
+
+/- The consumer selects the operation, typed arguments, admission witness
+   and any reference image before reading a certificate. An expected
+   descriptor digest is an additional check. Literal equality of subjects
+   follows from the replay itself, independently of digest equality. -/
+abbrev Specification := Sum (Contract × Option Bytes) (Sum BoundedClaim (Reference.Request × Program))
+
+namespace Specification
+
+def contract (c : Contract) (source : Option Bytes) : Specification := .inl (c,source)
+def mathematical (c : BoundedClaim) : Specification := .inr (.inl c)
+def reference (c : Reference.Request) (p : Program) : Specification := .inr (.inr (c,p))
+
+def subject (s : Specification) (p : Program) : Subject :=
+  match s with
+  | .inl (c,src) => Contracts.subject c p src
+  | .inr (.inl c) => c.subject p
+  | .inr (.inr (c,ref)) => Comparison.subject c ref p
+
+def check (s : Specification) (p : Program) (expected : Bytes) (r : Replay) : Bool :=
+  decide (expected = Cert.digest (Cert.descriptor r.actual [])) &&
+    match s with
+    | .inl (c,src) => checkContract c p src r
+    | .inr (.inl c) => c.check p r
+    | .inr (.inr (c,ref)) => Comparison.check c ref p r
+
+def Adequate (s : Specification) (p : Program) (r : Replay) : Prop :=
+  match s with
+  | .inl (c,src) => ∃ a, ContractResult c p src r a
+  | .inr (.inl c) => ∃ a, c.Adequate p r a
+  | .inr (.inr (c,ref)) => ∃ a b, Result c ref p r a b
+
+end Specification
+
+theorem native_checked_specification {s : Specification} {p : Program} {r : Replay}
+    (ok : s.check p expected r = true) :
+    expected = Cert.digest (Cert.descriptor r.actual []) ∧ r.actual = s.subject p ∧
+      s.Adequate p r := by
+  obtain ⟨digest,ok⟩ := Bool.and_eq_true_iff.mp ok
+  refine ⟨of_decide_eq_true digest,?_⟩
+  rcases s with ⟨c,src⟩ | c | ⟨c,ref⟩
+  · obtain ⟨a,h⟩ := native_checked_contract (c := c) (source := src) (p := p) (r := r) ok
+    exact ⟨h.subject,a,h⟩
+  · obtain ⟨a,h⟩ := native_checked_bounded (c := c) (p := p) (r := r) ok
+    exact ⟨h.subject,a,h⟩
+  · obtain ⟨a,b,h⟩ := native_checked_reference (c := c) (p := ref) (q := p) (r := r) ok
+    exact ⟨h.subject,a,b,h⟩
 
 end OathKernel.Adequacy
