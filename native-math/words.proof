@@ -1,0 +1,1639 @@
+import addition
+import order
+import bits
+import capacity
+import unsigned
+import product
+import digits
+import euclidean
+import run
+import parity
+
+// Naturals are right spines. Canonicalize the final summand as well as
+// all quotients, so arithmetic equalities ignore arbitrary payloads.
+fn nat(x) = addition.add(x,nil);
+fn inc(x) = fork(nil,x);
+fn plus(x,y) = addition.add(x,nat(y));
+let one = inc(nil);
+let two = inc(one);
+
+lemma clean(slot,inner,n)
+ensures nat(nat(n)) == nat(n); { finish by addition.add_zero {b:nil}; }
+
+lemma clean_mul(slot,inner,x,y)
+ensures nat(product.mul(slot,x,y)) == product.mul(slot,x,y); { finish by product.unary_product {q:x,d:y}; }
+
+lemma nil_sum(slot,inner,x)
+ensures plus(nil,x) == nat(x); { finish by compute; }
+
+lemma sum_nil(slot,inner,x)
+ensures plus(x,nil) == nat(x); {
+    rewrite addition.zero_add {n:nil} forward at lhs;
+    finish by refl;
+}
+
+lemma clean_sum(slot,inner,x,y)
+ensures nat(plus(x,y)) == plus(x,y); {
+    rewrite addition.add_assoc {a:x,b:nat(y),c:nil} forward at lhs;
+    rewrite clean {n:y} forward at lhs;
+    finish by refl;
+}
+
+lemma sum_clean(slot,inner,x,y)
+ensures plus(x,nat(y)) == plus(x,y); {
+    rewrite clean {n:y} forward at lhs;
+    finish by refl;
+}
+
+lemma clean_left(slot,inner,x,y)
+ensures plus(nat(x),y) == plus(x,y); { finish by addition.add_zero {n:x,b:nat(y)}; }
+
+lemma comm(slot,inner,x,y)
+ensures plus(x,y) == plus(y,x); { finish by addition.add_comm {a:x,b:y,c:nil}; }
+
+lemma assoc(slot,inner,x,y,z)
+ensures plus(plus(x,y),z) == plus(x,plus(y,z)); {
+    rewrite addition.add_assoc {a:x,b:nat(y),c:nat(z)} forward at lhs;
+    rewrite clean_left {x:y,y:z} forward at lhs;
+    rewrite clean_sum {x:y,y:z} forward at rhs;
+    finish by refl;
+}
+
+lemma distrib(slot,inner,x,y,z)
+ensures product.mul(slot,x,plus(y,z)) == plus(product.mul(slot,x,y),product.mul(slot,x,z)); {
+    rewrite product.mul_add {a:x,b:y,c:nat(z)} forward at lhs;
+    rewrite product.mul_add {a:x,b:z,c:nil} forward at lhs;
+    rewrite product.mul_zero {a:x} forward at lhs;
+    finish by refl;
+}
+
+lemma pow_step(slot,inner,x,j)
+ensures capacity.pow2(slot,fork(x,j)) == addition.add(capacity.pow2(slot,j),capacity.pow2(slot,j)); {
+    have p: right(right(fork(fork(x,j),fork(capacity.pow2(slot,x),capacity.pow2(slot,j))))) == capacity.pow2(slot,
+        j) by compute;
+    rewrite p backward at rhs;
+    finish by compute;
+}
+
+lemma power_clean(slot,inner,k)
+ensures capacity.pow2(slot,nat(k)) == capacity.pow2(slot,k); {
+    rewrite capacity.capacity_power {h:nat(k)} forward at lhs;
+    rewrite capacity.capacity_power {h:k} forward at rhs;
+    rewrite capacity.capacity_spine {h:k} forward at lhs;
+    finish by refl;
+}
+
+lemma clean_p(slot,inner,k)
+ensures nat(capacity.pow2(slot,k)) == capacity.pow2(slot,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite pow_step {x:tag} forward at goal;
+            rewrite addition.add_assoc {a:capacity.pow2(slot,j),b:capacity.pow2(slot,j),c:nil} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma power_step(slot,inner,x,j)
+ensures capacity.pow2(slot,fork(x,j)) == plus(capacity.pow2(slot,j),capacity.pow2(slot,j)); {
+    rewrite clean_p {k:j} forward at rhs;
+    finish by pow_step;
+}
+
+lemma fork_sum(slot,inner,tag,x,y)
+ensures plus(fork(tag,x),y) == inc(plus(x,y)); { finish by compute; }
+
+lemma sum_fork(slot,inner,tag,x,y)
+ensures plus(x,fork(tag,y)) == inc(plus(x,y)); {
+    rewrite comm {y:fork(tag,y)} forward at lhs;
+    rewrite fork_sum {x:y,y:x} forward at lhs;
+    rewrite comm {x:y,y:x} forward at lhs;
+    finish by refl;
+}
+
+lemma zero_le(slot,inner,x)
+ensures order.Le(nil,x); {
+    rewrite addition.zero_add {n:x} backward at lhs;
+    finish by order.le_add {a:nil,b:x};
+}
+
+lemma drop(slot,inner,x,y)
+ensures order.le(inc(x),inc(y)) == order.le(x,y); { finish by order.drop_heads {a:x,b:y,x:nil,y:nil}; }
+
+lemma smaller(slot,inner,x,y,z)
+requires a: order.Le(x,y);
+requires b: order.Lt(y,z);
+ensures order.Lt(x,z); {
+    have p: order.Le(inc(x),inc(y)) by {
+        rewrite drop forward at lhs;
+        finish by a;
+    };
+    finish by order.le_trans {a:inc(x),b:inc(y),c:z};
+}
+
+lemma inject(slot,inner,x,y)
+requires h: inc(x) == inc(y);
+ensures x == y; {
+    have lft: right(inc(x)) == x by compute;
+    have rgt: right(inc(y)) == y by compute;
+    rewrite lft backward at lhs;
+    rewrite rgt backward at rhs;
+    finish by congr using [h];
+}
+
+lemma clean_cap(slot,inner,k)
+ensures nat(capacity.capacity(slot,k)) == capacity.capacity(slot,k); {
+    have e: nat(inc(capacity.capacity(slot,k))) == inc(capacity.capacity(slot,k)) by {
+        rewrite capacity.capacity_power {h:k} backward at goal;
+        finish by clean_p;
+    };
+    have a: nat(inc(capacity.capacity(slot,k))) == inc(nat(capacity.capacity(slot,k))) by compute;
+    have q: inc(nat(capacity.capacity(slot,k))) == inc(capacity.capacity(slot,k)) by {
+        rewrite a backward at lhs;
+        finish by e;
+    };
+    finish by inject {x:nat(capacity.capacity(slot,k)),y:capacity.capacity(slot,k)};
+}
+
+lemma mul_clean(slot,inner,a,b)
+ensures product.mul(slot,a,nat(b)) == product.mul(slot,a,b); {
+    rewrite product.mul_add {c:nil} forward at lhs;
+    rewrite product.mul_zero forward at lhs;
+    finish by clean_mul {x:a,y:b};
+}
+
+lemma mul_left(slot,inner,a,b)
+ensures product.mul(slot,nat(a),b) == product.mul(slot,a,b); {
+    rewrite product.mul_comm {a:nat(a)} forward at lhs;
+    rewrite mul_clean {a:b,b:a} forward at lhs;
+    finish by product.mul_comm {a:b,b:a};
+}
+
+lemma left_le(slot,inner,a,b)
+ensures order.le(nat(a),b) == nat(order.le(a,b)); { finish by euclidean.canonical_gap; }
+
+lemma right_le(slot,inner,a,b)
+ensures order.le(a,nat(b)) == order.le(a,b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have u: nat(b) == inc(nat(j)) by compute;
+            rewrite u forward at lhs;
+            have r: order.le(a,inc(nat(j))) == right(order.le(a,nat(j))) by compute;
+            rewrite r forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma clean_le(slot,inner,a,b)
+requires ok: order.Le(a,b);
+ensures order.Le(nat(a),b); {
+    rewrite left_le forward at lhs;
+    rewrite ok forward at lhs;
+    finish by compute;
+}
+
+lemma clean_lt(slot,inner,a,b)
+requires ok: order.Lt(a,b);
+ensures order.Lt(nat(a),b); {
+    have h: nat(inc(a)) == inc(nat(a)) by compute;
+    rewrite h backward at lhs;
+    finish by clean_le {a:inc(a)};
+}
+
+lemma add_to(slot,inner,a,b,c)
+requires h: order.Le(b,c);
+ensures order.Le(plus(a,b),plus(a,c)); {
+    rewrite order.drop_prefix {b:nat(b),c:nat(c)} forward at lhs;
+    rewrite right_le {a:nat(b),b:c} forward at lhs;
+    finish by clean_le {a:b,b:c};
+}
+
+lemma twice(slot,inner,x)
+ensures product.mul(slot,two,x) == bits.bit0(x); { finish by parity.two_times {n:x}; }
+
+lemma double_power(slot,inner,k)
+ensures product.mul(slot,two,capacity.pow2(slot,k)) == capacity.pow2(slot,inc(k)); {
+    rewrite twice {x:capacity.pow2(slot,k)} forward at lhs;
+    rewrite digits.pow2_succ_bit0 forward at rhs;
+    finish by refl;
+}
+
+lemma middle(slot,inner,a,b,c,d)
+ensures plus(plus(a,b),plus(c,d)) == plus(plus(a,c),plus(b,d)); {
+    rewrite clean_sum {x:c,y:d} forward at lhs;
+    rewrite clean_sum {x:b,y:d} forward at rhs;
+    rewrite product.add_four {b:nat(b),d:nat(d)} forward at lhs;
+    rewrite addition.add_zero {n:b,b:nat(d)} forward at lhs;
+    rewrite addition.add_assoc {b:nat(c),c:addition.add(b,nat(d))} forward at rhs;
+    rewrite addition.add_zero {n:c,b:addition.add(b,nat(d))} forward at rhs;
+    rewrite addition.add_assoc {b:c,c:addition.add(b,nat(d))} backward at rhs;
+    finish by refl;
+}
+
+lemma scale(slot,inner,a,b,c)
+ensures product.mul(slot,plus(a,b),c) == plus(product.mul(slot,a,c),product.mul(slot,b,c)); {
+    rewrite product.mul_comm {a:plus(a,b),b:c} forward at lhs;
+    rewrite distrib {x:c,y:a,z:b} forward at lhs;
+    rewrite product.mul_comm {a:c,b:a} forward at lhs;
+    rewrite product.mul_comm {a:c} forward at lhs;
+    finish by refl;
+}
+
+lemma mul_next(slot,inner,tag,a,b)
+ensures product.mul(slot,fork(tag,a),b) == plus(b,product.mul(slot,a,b)); {
+    rewrite product.mul_succ_left {x:tag} forward at lhs;
+    rewrite clean_mul {x:a,y:b} forward at rhs;
+    finish by refl;
+}
+
+lemma mul_right(slot,inner,tag,a,b)
+ensures product.mul(slot,a,fork(tag,b)) == plus(a,product.mul(slot,a,b)); {
+    rewrite product.mul_succ {y:tag} forward at lhs;
+    rewrite clean_mul {x:a,y:b} forward at rhs;
+    finish by refl;
+}
+
+lemma sum_le(slot,inner,x,y)
+ensures order.Le(x,plus(x,y)); { finish by order.le_add {a:x,b:nat(y)}; }
+
+lemma le_sum(slot,inner,x,y)
+ensures order.Le(y,plus(x,y)); {
+    rewrite comm forward at lhs;
+    finish by sum_le {x:y,y:x};
+}
+
+lemma plus_mono(slot,inner,a,b,c,d)
+requires ac: order.Le(a,c);
+requires bd: order.Le(b,d);
+ensures order.Le(plus(a,b),plus(c,d)); {
+    have p: order.Le(nat(b),nat(d)) by capacity.normalize_le {a:b,b:d};
+    finish by capacity.plus_mono {b:nat(b),d:nat(d)};
+}
+
+lemma lt_le(slot,inner,a,b,c)
+requires h: order.Lt(a,b);
+requires v: order.Le(b,c);
+ensures order.Lt(a,c); { finish by order.le_trans {a:inc(a)}; }
+
+lemma plus_strict(slot,inner,a,b,c)
+requires h: order.Lt(b,c);
+ensures order.Lt(plus(a,b),plus(a,c)); {
+    rewrite sum_fork {tag:nil,x:a,y:b} backward at lhs;
+    finish by add_to {b:inc(b)};
+}
+
+lemma positive(slot,inner,d,r)
+requires h: order.Lt(r,d);
+ensures order.Lt(nil,d); {
+    have u: order.Le(nil,r) by zero_le {x:r};
+    finish by smaller {x:nil,y:r,z:d};
+}
+
+lemma unique(slot,inner,n,d,q,r)
+requires nz: order.Lt(nil,d);
+requires eq: plus(product.mul(slot,d,q),r) == nat(n);
+requires low: order.Lt(r,d);
+ensures product.quotient(slot,n,d) == nat(q) && product.remainder(slot,n,d) == nat(r); {
+    have h: product.divmod(slot,n,d) == fork(nat(q),nat(r)) by euclidean.divmod_unique;
+    rewrite h forward at goal;
+    finish by compute;
+}
+
+lemma quot(slot,inner,n,d,q,r)
+requires nz: order.Lt(nil,d);
+requires eq: plus(product.mul(slot,d,q),r) == nat(n);
+requires low: order.Lt(r,d);
+ensures product.quotient(slot,n,d) == nat(q); {
+    rewrite euclidean.divmod_unique forward at lhs;
+    finish by compute;
+}
+
+lemma rem(slot,inner,n,d,q,r)
+requires nz: order.Lt(nil,d);
+requires eq: plus(product.mul(slot,d,q),r) == nat(n);
+requires low: order.Lt(r,d);
+ensures product.remainder(slot,n,d) == nat(r); {
+    rewrite euclidean.divmod_unique forward at lhs;
+    finish by compute;
+}
+
+lemma rebuild(slot,inner,n,d)
+requires nz: order.Lt(nil,d);
+ensures plus(product.mul(slot,d,product.quotient(slot,n,d)),product.remainder(slot,n,d)) == nat(n); { finish
+    by euclidean.divmod_eq; }
+
+lemma clean_quot(slot,inner,n,d)
+requires nz: order.Lt(nil,d);
+ensures nat(product.quotient(slot,n,d)) == product.quotient(slot,n,d); {
+    have eq: plus(product.mul(slot,d,product.quotient(slot,n,d)),product.remainder(slot,n,d)) == nat(n) by rebuild;
+    have low: order.Lt(product.remainder(slot,n,d),d) by euclidean.small;
+    have h: product.quotient(slot,n,d) == nat(product.quotient(slot,n,d)) by quot {q:product.quotient(slot,n,d),
+        r:product.remainder(slot,n,d)};
+    finish by symm;
+}
+
+lemma clean_rem(slot,inner,n,d)
+requires nz: order.Lt(nil,d);
+ensures nat(product.remainder(slot,n,d)) == product.remainder(slot,n,d); {
+    have eq: plus(product.mul(slot,d,product.quotient(slot,n,d)),product.remainder(slot,n,d)) == nat(n) by rebuild;
+    have low: order.Lt(product.remainder(slot,n,d),d) by euclidean.small;
+    have h: product.remainder(slot,n,d) == nat(product.remainder(slot,n,d)) by rem {q:product.quotient(slot,n,d),
+        r:product.remainder(slot,n,d)};
+    finish by symm;
+}
+
+lemma small_pair(slot,inner,d,x)
+requires h: order.Lt(x,d);
+ensures product.divmod(slot,x,d) == fork(nil,nat(x)); {
+    have nz: order.Lt(nil,d) by positive {r:x};
+    have eq: plus(product.mul(slot,d,nil),x) == nat(x) by {
+        rewrite product.mul_zero {a:d} forward at lhs;
+        finish by compute;
+    };
+    rewrite euclidean.divmod_unique {n:x,q:nil,r:x} forward at lhs;
+    finish by compute;
+}
+
+lemma small_q(slot,inner,d,x)
+requires h: order.Lt(x,d);
+ensures product.quotient(slot,x,d) == nil; {
+    rewrite small_pair forward at lhs;
+    finish by compute;
+}
+
+lemma small_r(slot,inner,d,x)
+requires h: order.Lt(x,d);
+ensures product.remainder(slot,x,d) == nat(x); {
+    rewrite small_pair forward at lhs;
+    finish by compute;
+}
+
+lemma one_div(slot,inner,x)
+ensures product.divmod(slot,x,one) == fork(nat(x),nil); {
+    rewrite euclidean.divmod_spine {n:x,d:one} backward at lhs;
+    finish by euclidean.exact_block {n:nat(x),d:one,q:x} where { eq by product.one_mul {a:x}; };
+}
+
+lemma q_one(slot,inner,x)
+ensures product.quotient(slot,x,one) == nat(x); {
+    rewrite one_div forward at lhs;
+    finish by compute;
+}
+
+lemma r_one(slot,inner,x)
+ensures product.remainder(slot,x,one) == nil; {
+    rewrite one_div forward at lhs;
+    finish by compute;
+}
+
+lemma field(slot,inner,a,b,x,y)
+requires hx: order.Lt(x,a);
+requires hy: order.Lt(y,b);
+ensures order.Lt(plus(product.mul(slot,a,y),x),product.mul(slot,a,b)); {
+    have mid: order.Lt(plus(product.mul(slot,a,y),x),product.mul(slot,a,inc(y))) by {
+        rewrite mul_right {tag:nil,b:y} forward at lhs;
+        rewrite comm {x:a,y:product.mul(slot,a,y)} forward at lhs;
+        finish by plus_strict {a:product.mul(slot,a,y),b:x,c:a};
+    };
+    have last: order.Le(product.mul(slot,a,inc(y)),product.mul(slot,a,b)) by product.times_mono {b:inc(y),c:b};
+    finish by lt_le {a:plus(product.mul(slot,a,y),x),b:product.mul(slot,a,inc(y)),c:product.mul(slot,a,b)};
+}
+
+lemma pos_mul(slot,inner,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures order.Lt(nil,product.mul(slot,a,b)); {
+    have h: order.Le(product.mul(slot,one,one),product.mul(slot,a,b)) by product.mul_mono {a:one,b:one,c:a,d:b};
+    have p: product.mul(slot,one,one) == one by compute;
+    rewrite p backward at lhs;
+    finish by h;
+}
+
+// Successive Euclidean splits reconstruct the original dividend. The
+// field bound rules out a carry out of the combined remainder.
+lemma compose(slot,inner,a,b,q,s,r)
+ensures plus(product.mul(slot,product.mul(slot,a,b),q),plus(product.mul(slot,a,s),r)) == plus(product.mul(slot,a,
+    plus(product.mul(slot,b,q),s)),r); {
+    rewrite product.mul_assoc {c:q} forward at lhs;
+    rewrite distrib {x:a,y:product.mul(slot,b,q),z:s} forward at rhs;
+    rewrite assoc {x:product.mul(slot,a,product.mul(slot,b,q)),y:product.mul(slot,a,s),z:r} forward at rhs;
+    finish by refl;
+}
+
+lemma parts(slot,inner,n,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures product.divmod(slot,n,product.mul(slot,a,b)) == fork(product.quotient(slot,product.quotient(slot,n,a),b),
+    plus(product.mul(slot,a,product.remainder(slot,product.quotient(slot,n,a),b)),product.remainder(slot,n,a))); {
+    have nz: order.Lt(nil,product.mul(slot,a,b)) by pos_mul;
+    have eq: plus(product.mul(slot,product.mul(slot,a,b),product.quotient(slot,product.quotient(slot,n,a),b)),
+        plus(product.mul(slot,a,product.remainder(slot,product.quotient(slot,n,a),b)),product.remainder(slot,n,
+        a))) == nat(n) by {
+        rewrite compose {q:product.quotient(slot,product.quotient(slot,n,a),b),s:product.remainder(slot,
+            product.quotient(slot,n,a),b),r:product.remainder(slot,n,a)} forward at lhs;
+        rewrite rebuild {n:product.quotient(slot,n,a),d:b} forward at lhs;
+        rewrite mul_clean {b:product.quotient(slot,n,a)} forward at lhs;
+        finish by rebuild {d:a};
+    };
+    have lo: order.Lt(product.remainder(slot,n,a),a) by euclidean.small {d:a};
+    have hi: order.Lt(product.remainder(slot,product.quotient(slot,n,a),b),b)
+        by euclidean.small {n:product.quotient(slot,n,a),d:b};
+    have bound: order.Lt(plus(product.mul(slot,a,product.remainder(slot,product.quotient(slot,n,a),b)),
+        product.remainder(slot,n,a)),product.mul(slot,a,b)) by field {x:product.remainder(slot,n,a),
+        y:product.remainder(slot,product.quotient(slot,n,a),b)};
+    rewrite euclidean.divmod_unique {d:product.mul(slot,a,b),q:product.quotient(slot,product.quotient(slot,n,a),b),
+        r:plus(product.mul(slot,a,product.remainder(slot,product.quotient(slot,n,a),b)),product.remainder(slot,n,
+        a))} forward at lhs;
+    rewrite clean_quot {n:product.quotient(slot,n,a),d:b} forward at lhs;
+    rewrite clean_sum {x:product.mul(slot,a,product.remainder(slot,product.quotient(slot,n,a),b)),
+        y:product.remainder(slot,n,a)} forward at lhs;
+    finish by refl;
+}
+
+lemma q_parts(slot,inner,n,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures product.quotient(slot,n,product.mul(slot,a,b)) == product.quotient(slot,product.quotient(slot,n,a),b); {
+    rewrite parts forward at lhs;
+    finish by compute;
+}
+
+lemma r_parts(slot,inner,n,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures product.remainder(slot,n,product.mul(slot,a,b)) == plus(product.mul(slot,a,product.remainder(slot,
+    product.quotient(slot,n,a),b)),product.remainder(slot,n,a)); {
+    rewrite parts forward at lhs;
+    finish by compute;
+}
+
+lemma power_sum(slot,inner,i,j)
+ensures capacity.pow2(slot,plus(i,j)) == product.mul(slot,capacity.pow2(slot,i),capacity.pow2(slot,j)); {
+    induction i {
+        nil => {
+            rewrite nil_sum {x:j} forward at lhs;
+            rewrite power_clean {k:j} forward at lhs;
+            have u: capacity.pow2(slot,nil) == one by compute;
+            rewrite u forward at rhs;
+            rewrite product.one_mul {a:capacity.pow2(slot,j)} forward at rhs;
+            rewrite clean_p {k:j} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,k) => {
+            rewrite fork_sum {x:k,y:j} forward at lhs;
+            rewrite power_step {x:nil,j:plus(k,j)} forward at lhs;
+            rewrite power_step {x:tag,j:k} forward at rhs;
+            rewrite scale {a:capacity.pow2(slot,k),b:capacity.pow2(slot,k),c:capacity.pow2(slot,j)} forward at rhs;
+            rewrite k_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+fn narrow(slot,w,x) = product.remainder(slot,x,capacity.pow2(slot,w));
+fn shl(slot,w,x,k) = narrow(slot,w,product.mul(slot,x,capacity.pow2(slot,k)));
+fn shr(slot,x,k) = product.quotient(slot,x,capacity.pow2(slot,k));
+fn low(slot,x) = product.remainder(slot,x,two);
+fn digit(b,x) = select(b,bits.bit0(x),bits.bit1(x));
+fn bit_at(slot,i,x) = low(slot,shr(slot,x,i));
+
+lemma narrow_small(slot,inner,w,x)
+requires h: order.Lt(x,capacity.pow2(slot,w));
+ensures narrow(slot,w,x) == nat(x); { finish by small_r {d:capacity.pow2(slot,w)}; }
+
+lemma narrow_lt(slot,inner,w,x)
+ensures order.Lt(narrow(slot,w,x),capacity.pow2(slot,w)); {
+    finish by euclidean.small {n:x,d:capacity.pow2(slot,w)} where { nz by digits.pow2_pos {k:w}; };
+}
+
+lemma narrow_fits(slot,inner,w,x)
+ensures unsigned.Fits(slot,w,narrow(slot,w,x)); {
+    finish by digits.bound_fits {k:w,a:narrow(slot,w,x)} where { h by narrow_lt; };
+}
+
+lemma power_fits(slot,inner,k,w)
+requires h: order.Lt(k,w);
+ensures order.Lt(capacity.pow2(slot,k),capacity.pow2(slot,w)); {
+    have v: order.Le(capacity.pow2(slot,k),capacity.capacity(slot,inc(k))) by {
+        rewrite capacity.capacity_power {h:k} forward at lhs;
+        rewrite capacity.capacity_step {x:nil,h:k} forward at lhs;
+        rewrite drop {x:capacity.capacity(slot,k),y:addition.add(capacity.capacity(slot,k),capacity.capacity(slot,
+            k))} forward at lhs;
+        finish by order.le_add {a:capacity.capacity(slot,k),b:capacity.capacity(slot,k)};
+    };
+    have p: order.Le(capacity.capacity(slot,inc(k)),capacity.capacity(slot,w)) by capacity.capacity_mono {i:inc(k),j:w};
+    rewrite capacity.capacity_power {h:w} forward at goal;
+    rewrite drop {x:capacity.pow2(slot,k),y:capacity.capacity(slot,w)} forward at lhs;
+    finish by order.le_trans {a:capacity.pow2(slot,k),b:capacity.capacity(slot,inc(k)),c:capacity.capacity(slot,w)};
+}
+
+lemma one_hot(slot,inner,w,k)
+requires h: order.Lt(k,w);
+ensures shl(slot,w,one,k) == capacity.pow2(slot,k); {
+    rewrite product.one_mul {a:capacity.pow2(slot,k)} forward at lhs;
+    rewrite clean_p forward at lhs;
+    rewrite narrow_small {x:capacity.pow2(slot,k)} forward at lhs where { h by power_fits; };
+    finish by clean_p;
+}
+
+lemma shift_sum(slot,inner,x,i,j)
+ensures shr(slot,x,plus(i,j)) == shr(slot,shr(slot,x,i),j); {
+    rewrite power_sum forward at lhs;
+    finish by q_parts {n:x,a:capacity.pow2(slot,i),b:capacity.pow2(slot,j)} where { ha
+        by digits.pow2_pos {k:i}; hb by digits.pow2_pos {k:j}; };
+}
+
+lemma one_power(slot,inner)
+ensures capacity.pow2(slot,one) == two; { finish by compute; }
+
+lemma shift_one(slot,inner,x)
+ensures shr(slot,x,one) == product.quotient(slot,x,two); {
+    rewrite one_power forward at lhs;
+    finish by refl;
+}
+
+lemma shift_zero(slot,inner,x)
+ensures shr(slot,x,nil) == nat(x); {
+    have p: capacity.pow2(slot,nil) == one by compute;
+    rewrite p forward at lhs;
+    finish by q_one;
+}
+
+lemma bit_zero(slot,inner,x)
+ensures bit_at(slot,nil,x) == low(slot,x); {
+    rewrite shift_zero forward at lhs;
+    rewrite euclidean.divmod_spine {n:x,d:two} forward at lhs;
+    finish by refl;
+}
+
+lemma shift_inc(slot,inner,tag,x,k)
+ensures shr(slot,x,fork(tag,k)) == shr(slot,product.quotient(slot,x,two),k); {
+    have h: capacity.pow2(slot,fork(tag,k)) == product.mul(slot,two,capacity.pow2(slot,k)) by {
+        rewrite power_step {x:tag,j:k} forward at lhs;
+        rewrite twice {x:capacity.pow2(slot,k)} forward at rhs;
+        finish by refl;
+    };
+    rewrite h forward at lhs;
+    finish by q_parts {n:x,a:two,b:capacity.pow2(slot,k)} where { hb by digits.pow2_pos; };
+}
+
+lemma shr_one(slot,inner,i,x)
+ensures bit_at(slot,i,shr(slot,x,one)) == bit_at(slot,inc(i),x); {
+    rewrite shift_inc {tag:nil,k:i} forward at rhs;
+    rewrite shift_one forward at lhs;
+    finish by refl;
+}
+
+lemma shr_decreases(slot,inner,x)
+requires h: order.Lt(nil,x);
+ensures order.Lt(shr(slot,x,one),x); {
+    rewrite shift_one forward at lhs;
+    finish by parity.half_smaller {n:x};
+}
+
+lemma even_pair(slot,inner,x)
+ensures product.divmod(slot,bits.bit0(x),two) == fork(nat(x),nil); {
+    have eq: plus(product.mul(slot,two,x),nil) == nat(bits.bit0(x)) by {
+        rewrite sum_nil {x:product.mul(slot,two,x)} forward at lhs;
+        rewrite twice forward at lhs;
+        finish by refl;
+    };
+    rewrite euclidean.divmod_unique {n:bits.bit0(x),d:two,q:x,r:nil} forward at lhs;
+    finish by compute;
+}
+
+lemma odd_pair(slot,inner,x)
+ensures product.divmod(slot,bits.bit1(x),two) == fork(nat(x),one); {
+    have eq: plus(product.mul(slot,two,x),one) == nat(bits.bit1(x)) by {
+        rewrite sum_fork {tag:nil,x:product.mul(slot,two,x),y:nil} forward at lhs;
+        rewrite sum_nil {x:product.mul(slot,two,x)} forward at lhs;
+        rewrite twice forward at lhs;
+        finish by compute;
+    };
+    rewrite euclidean.divmod_unique {n:bits.bit1(x),d:two,q:x,r:one} forward at lhs;
+    finish by compute;
+}
+
+lemma even_digit(slot,inner,x)
+ensures product.quotient(slot,bits.bit0(x),two) == nat(x) && low(slot,bits.bit0(x)) == nil; {
+    rewrite even_pair forward at goal;
+    finish by compute;
+}
+
+lemma odd_digit(slot,inner,x)
+ensures product.quotient(slot,bits.bit1(x),two) == nat(x) && low(slot,bits.bit1(x)) == one; {
+    rewrite odd_pair forward at goal;
+    finish by compute;
+}
+
+lemma digit_pair(slot,inner,b,x)
+ensures product.divmod(slot,digit(b,x),two) == fork(nat(x),run.bit(b)); {
+    induction b {
+        nil => {
+            have p: digit(b,x) == bits.bit0(x) by compute;
+            rewrite p forward at lhs;
+            rewrite even_pair forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have p: digit(b,x) == bits.bit1(x) by compute;
+            rewrite p forward at lhs;
+            rewrite odd_pair forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma split_digit(slot,inner,b,x)
+ensures product.quotient(slot,digit(b,x),two) == nat(x) && low(slot,digit(b,x)) == run.bit(b); {
+    rewrite digit_pair forward at goal;
+    finish by compute;
+}
+
+lemma digit_tail(slot,inner,b,x)
+ensures product.quotient(slot,digit(b,x),two) == nat(x); {
+    rewrite digit_pair forward at lhs;
+    finish by compute;
+}
+
+lemma digit_head(slot,inner,b,x)
+ensures low(slot,digit(b,x)) == run.bit(b); {
+    rewrite digit_pair forward at lhs;
+    finish by compute;
+}
+
+lemma digit_le(slot,inner,b,x)
+ensures order.Le(digit(b,x),bits.bit1(x)); {
+    induction b {
+        nil => {
+            have u: digit(b,x) == bits.bit0(x) by compute;
+            rewrite u forward at lhs;
+            finish by order.le_next {a:bits.bit0(x)};
+        }
+        fork(tag,j) => {
+            have u: digit(b,x) == bits.bit1(x) by compute;
+            rewrite u forward at lhs;
+            finish by order.le_refl {a:bits.bit1(x)};
+        }
+    }
+}
+
+lemma digit_bound_word(slot,inner,w,b,x)
+requires h: order.Lt(x,capacity.pow2(slot,w));
+ensures order.Lt(digit(b,x),capacity.pow2(slot,inc(w))); {
+    finish by smaller {x:digit(b,x),y:bits.bit1(x),z:capacity.pow2(slot,inc(w))} where { a by digit_le; b
+        by digits.bound1 {k:w,a:x}; };
+}
+
+lemma bit_le(slot,inner,b)
+ensures order.Le(run.bit(b),one); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma bit_clean(slot,inner,b)
+ensures nat(run.bit(b)) == run.bit(b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma bit_again(slot,inner,b)
+ensures run.bit(run.bit(b)) == run.bit(b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma low_small(slot,inner,x)
+ensures order.Le(low(slot,x),one); {
+    rewrite drop {x:low(slot,x),y:one} backward at lhs;
+    finish by euclidean.small {n:x,d:two};
+}
+
+lemma low_shape(slot,inner,x)
+ensures nat(x) == select(x,nil,inc(nat(right(x)))); {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma low_flag(slot,inner,x)
+ensures run.bit(low(slot,x)) == low(slot,x); {
+    have c: nat(low(slot,x)) == low(slot,x) by clean_rem {n:x,d:two};
+    have h: order.Le(low(slot,x),one) by low_small;
+    have r: right(low(slot,x)) == nil by {
+        rewrite h backward at rhs;
+        finish by compute;
+    };
+    have a: nat(low(slot,x)) == run.bit(low(slot,x)) by {
+        rewrite low_shape {x:low(slot,x)} forward at lhs;
+        rewrite r forward at lhs;
+        rewrite addition.zero_add {n:nil} forward at lhs;
+        finish by refl;
+    };
+    rewrite a backward at lhs;
+    finish by c;
+}
+
+lemma bit_flag(slot,inner,i,x)
+ensures run.bit(bit_at(slot,i,x)) == bit_at(slot,i,x); { finish by low_flag {x:shr(slot,x,i)}; }
+
+lemma digit_eq(slot,inner,b,x)
+ensures digit(b,x) == plus(bits.bit0(x),run.bit(b)); {
+    induction b {
+        nil => {
+            have u: run.bit(b) == nil by compute;
+            rewrite u forward at rhs;
+            rewrite sum_nil {x:bits.bit0(x)} forward at rhs;
+            rewrite twice backward at rhs;
+            rewrite clean_mul {x:two,y:x} forward at rhs;
+            rewrite twice forward at rhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have u: run.bit(b) == one by compute;
+            rewrite u forward at rhs;
+            rewrite sum_fork {tag:nil,x:bits.bit0(x),y:nil} forward at rhs;
+            rewrite sum_nil {x:bits.bit0(x)} forward at rhs;
+            rewrite twice backward at rhs;
+            rewrite clean_mul {x:two,y:x} forward at rhs;
+            rewrite twice forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma digit_value(slot,inner,x,y)
+ensures digit(low(slot,x),y) == plus(product.mul(slot,two,y),product.remainder(slot,x,two)); {
+    rewrite digit_eq {b:low(slot,x),x:y} forward at lhs;
+    rewrite low_flag forward at lhs;
+    rewrite twice {x:y} forward at rhs;
+    finish by refl;
+}
+
+lemma recombine(slot,inner,x)
+ensures digit(low(slot,x),product.quotient(slot,x,two)) == nat(x); {
+    rewrite digit_value {y:product.quotient(slot,x,two)} forward at lhs;
+    finish by rebuild {n:x,d:two};
+}
+
+// A binary Boolean function is its four-entry truth table. A selected
+// entry is normalized to a bit; all sixteen tables are available.
+fn row(r,b) = select(b,left(r),right(r));
+fn apply(f,a,b) = run.bit(row(select(a,left(f),right(f)),b));
+let both = fork(fork(nil,nil),fork(nil,one));
+let either = fork(fork(nil,one),fork(one,one));
+fn either_bit(a,b) = select(b,run.bit(a),one);
+
+lemma both_table(slot,inner,a,b)
+ensures apply(both,a,b) == run.both(a,b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma or_table(slot,inner,a,b)
+ensures apply(either,a,b) == either_bit(a,b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma and_low(slot,inner,b)
+ensures run.both(b,one) == run.bit(b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma and_off(slot,inner,b)
+ensures run.both(b,nil) == nil; { finish by run.both_false_right {a:b,b:nil}; }
+
+lemma double_choice(slot,inner,c,n)
+ensures bits.bit0(select(c,nil,n)) == select(c,nil,bits.bit0(n)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have p: select(c,nil,n) == n by compute;
+            rewrite p forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma select_copy(slot,inner,b,x,y)
+ensures select(run.bit(b),x,y) == select(b,x,y); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma weight_product(slot,inner,b,x)
+ensures product.mul(slot,x,run.bit(b)) == select(b,nil,nat(x)); {
+    induction b {
+        nil => {
+            have u: run.bit(b) == nil by compute;
+            rewrite u forward at lhs;
+            rewrite product.mul_zero {a:x} forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have u: run.bit(b) == one by compute;
+            rewrite u forward at lhs;
+            rewrite product.mul_one {a:x} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma bit_range(slot,inner,i,x)
+ensures order.Lt(bit_at(slot,i,x),two); {
+    rewrite bit_flag backward at lhs;
+    rewrite drop {x:run.bit(bit_at(slot,i,x)),y:one} forward at lhs;
+    finish by bit_le {b:bit_at(slot,i,x)};
+}
+
+lemma zero_bit(slot,inner,i)
+ensures bit_at(slot,i,nil) == nil; { finish by compute; }
+
+lemma bit_clean_input(slot,inner,i,x)
+ensures bit_at(slot,i,nat(x)) == bit_at(slot,i,x); {
+    rewrite euclidean.divmod_spine {n:x,d:capacity.pow2(slot,i)} forward at lhs;
+    finish by refl;
+}
+
+lemma bit_clean_index(slot,inner,i,x)
+ensures bit_at(slot,nat(i),x) == bit_at(slot,i,x); {
+    rewrite power_clean {k:i} forward at lhs;
+    finish by refl;
+}
+
+lemma bit_shift(slot,inner,i,x,k)
+ensures bit_at(slot,i,shr(slot,x,k)) == bit_at(slot,plus(k,i),x); {
+    rewrite shift_sum {i:k,j:i} forward at rhs;
+    finish by refl;
+}
+
+lemma bit_succ(slot,inner,tag,i,x)
+ensures bit_at(slot,fork(tag,i),x) == bit_at(slot,i,product.quotient(slot,x,two)); {
+    rewrite shift_inc {k:i} forward at lhs;
+    finish by refl;
+}
+
+lemma add_three(slot,inner,a,b,c)
+ensures plus(a,plus(b,c)) == plus(b,plus(a,c)); {
+    rewrite assoc {x:a,y:b,z:c} backward at lhs;
+    rewrite comm {x:a,y:b} forward at lhs;
+    finish by assoc {x:b,y:a,z:c};
+}
+
+lemma pow_zero(slot,inner)
+ensures capacity.pow2(slot,nil) == one; { finish by compute; }
+
+lemma pos(slot,inner,k)
+ensures order.Lt(nil,capacity.pow2(slot,k)); { finish by digits.pow2_pos; }
+
+lemma empty(slot,inner,w,x,k)
+requires fit: unsigned.Fits(slot,w,x);
+requires wide: order.Le(w,k);
+ensures shr(slot,x,k) == nil; {
+    have p: order.Lt(x,capacity.pow2(slot,k)) by {
+        rewrite capacity.capacity_power {h:k} forward at lhs;
+        rewrite drop {y:capacity.capacity(slot,k)} forward at lhs;
+        finish by unsigned.wider {v:k};
+    };
+    finish by small_q {d:capacity.pow2(slot,k)};
+}
+
+lemma shr_just(slot,inner,k,x)
+requires fit: order.Lt(x,capacity.pow2(slot,k));
+ensures shr(slot,x,k) == nil; { finish by small_q {d:capacity.pow2(slot,k)}; }
+
+lemma shrink(slot,inner,k,x)
+ensures order.Le(shr(slot,x,k),x); { finish by unsigned.quotient_le {n:x,d:capacity.pow2(slot,k)}; }
+
+lemma below(slot,inner,x,k)
+requires fit: unsigned.Fits(slot,k,x);
+ensures order.Lt(x,capacity.pow2(slot,k)); {
+    rewrite capacity.capacity_power {h:k} forward at lhs;
+    rewrite drop {y:capacity.capacity(slot,k)} forward at lhs;
+    finish by fit;
+}
+
+lemma shl_mul(slot,inner,k,w,x)
+ensures shl(slot,w,x,k) == narrow(slot,w,product.mul(slot,capacity.pow2(slot,k),x)); {
+    rewrite product.mul_comm {a:x,b:capacity.pow2(slot,k)} forward at lhs;
+    finish by refl;
+}
+
+lemma split_mixed(slot,inner,a,x,y)
+requires small: order.Lt(x,a);
+ensures product.divmod(slot,plus(product.mul(slot,a,y),x),a) == fork(nat(y),nat(x)); {
+    have nz: order.Lt(nil,a) by positive {d:a,r:x};
+    have eq: nat(plus(product.mul(slot,a,y),x)) == plus(product.mul(slot,a,y),x) by clean_sum {x:product.mul(slot,a,
+        y),y:x};
+    finish by euclidean.divmod_unique {n:plus(product.mul(slot,a,y),x),d:a,q:y,r:x};
+}
+
+lemma unjoin(slot,inner,a,x,y)
+requires small: order.Lt(x,a);
+ensures product.quotient(slot,plus(product.mul(slot,a,y),x),a) == nat(y); {
+    rewrite split_mixed forward at lhs;
+    finish by compute;
+}
+
+lemma low_join(slot,inner,a,x,y)
+requires small: order.Lt(x,a);
+ensures product.remainder(slot,plus(product.mul(slot,a,y),x),a) == nat(x); {
+    rewrite split_mixed forward at lhs;
+    finish by compute;
+}
+
+lemma low_multiple(slot,inner,n,m,a)
+requires nz: order.Lt(nil,a);
+ensures product.remainder(slot,plus(product.mul(slot,a,m),n),a) == product.remainder(slot,n,a); {
+    have lo: order.Lt(product.remainder(slot,n,a),a) by euclidean.small {d:a};
+    have eq: plus(product.mul(slot,a,plus(m,product.quotient(slot,n,a))),product.remainder(slot,n,a))
+        == plus(product.mul(slot,a,m),n) by {
+        rewrite distrib {x:a,y:m,z:product.quotient(slot,n,a)} forward at lhs;
+        rewrite assoc {x:product.mul(slot,a,m),y:product.mul(slot,a,product.quotient(slot,n,a)),
+            z:product.remainder(slot,n,a)} forward at lhs;
+        rewrite rebuild {d:a} forward at lhs;
+        finish by sum_clean {x:product.mul(slot,a,m),y:n};
+    };
+    rewrite eq backward at lhs;
+    rewrite low_join {x:product.remainder(slot,n,a),y:plus(m,product.quotient(slot,n,a))} forward at lhs;
+    finish by clean_rem {d:a};
+}
+
+lemma narrow_low(slot,inner,k,j,x)
+ensures narrow(slot,k,narrow(slot,plus(k,j),x)) == narrow(slot,k,x); {
+    rewrite power_sum {i:k} forward at lhs;
+    rewrite r_parts {n:x,a:capacity.pow2(slot,k),b:capacity.pow2(slot,j)} forward at lhs where { ha by pos; hb
+        by pos {k:j}; };
+    rewrite low_multiple {n:product.remainder(slot,x,capacity.pow2(slot,k)),m:product.remainder(slot,
+        product.quotient(slot,x,capacity.pow2(slot,k)),capacity.pow2(slot,j)),a:capacity.pow2(slot,
+        k)} forward at lhs where { nz by pos; };
+    rewrite narrow_small {w:k,x:narrow(slot,k,x)} forward at lhs where { h by narrow_lt {w:k}; };
+    finish by clean_rem {n:x,d:capacity.pow2(slot,k)} where { nz by pos; };
+}
+
+lemma bit_field(slot,inner,i,y,x)
+requires small: order.Lt(x,capacity.pow2(slot,i));
+ensures bit_at(slot,i,plus(product.mul(slot,capacity.pow2(slot,i),y),x)) == low(slot,y); {
+    rewrite unjoin {a:capacity.pow2(slot,i)} forward at lhs;
+    rewrite euclidean.divmod_spine {n:y,d:two} forward at lhs;
+    finish by refl;
+}
+
+lemma read_low(slot,inner,i,x)
+ensures bit_at(slot,i,narrow(slot,inc(i),x)) == bit_at(slot,i,x); {
+    have p: capacity.pow2(slot,inc(i)) == product.mul(slot,capacity.pow2(slot,i),two) by {
+        rewrite double_power {k:i} backward at lhs;
+        finish by product.mul_comm {a:two,b:capacity.pow2(slot,i)};
+    };
+    rewrite p forward at lhs;
+    rewrite r_parts {n:x,a:capacity.pow2(slot,i),b:two} forward at lhs where { ha by pos {k:i}; };
+    rewrite bit_field {y:product.remainder(slot,shr(slot,x,i),two),x:narrow(slot,i,x)} forward at lhs
+        where { small by narrow_lt {w:i}; };
+    rewrite small_r {d:two,x:low(slot,shr(slot,x,i))} forward at lhs where { h by bit_range; };
+    finish by clean_rem {n:shr(slot,x,i),d:two};
+}
+
+lemma bit_below(slot,inner,i,k,x)
+requires h: order.Lt(i,k);
+ensures bit_at(slot,i,narrow(slot,k,x)) == bit_at(slot,i,x); {
+    have restore: plus(inc(i),order.le(k,inc(i))) == nat(k) by unsigned.restore {a:inc(i),b:k};
+    have q: narrow(slot,inc(i),narrow(slot,k,x)) == narrow(slot,inc(i),x) by {
+        rewrite power_clean backward at lhs;
+        rewrite restore backward at lhs;
+        finish by narrow_low {k:inc(i),j:order.le(k,inc(i))};
+    };
+    rewrite read_low {x:narrow(slot,k,x)} backward at lhs;
+    rewrite q forward at lhs;
+    finish by read_low;
+}
+
+// Accumulate the contribution of bit j at weight 2^j. The split law
+// below proves that this is also the low-digit-first recursion.
+fn column(slot,f,x,y,i) = apply(f,bit_at(slot,i,x),bit_at(slot,i,y));
+fn extend(slot,i,v,b) = plus(product.mul(slot,capacity.pow2(slot,i),b),v);
+fn bit_zip(slot,inner,f,w,x,y) = fold(w,nil,cell,extend(slot,right(left(cell)),right(right(cell)),column(slot,f,x,y,
+    right(left(cell)))));
+
+lemma zip_next(slot,inner,outer,label,f,w,x,y)
+ensures bit_zip(slot,inner,f,fork(label,w),x,y) == extend(slot,w,bit_zip(slot,inner,f,w,x,y),column(slot,f,x,y,w)); {
+    have idx: right(left(fork(fork(label,w),fork(bit_zip(slot,inner,f,label,x,y),bit_zip(slot,inner,f,w,x,y)))))
+        == w by compute;
+    have prev: right(right(fork(fork(label,w),fork(bit_zip(slot,inner,f,label,x,y),bit_zip(slot,inner,f,w,x,y)))))
+        == bit_zip(slot,inner,f,w,x,y) by compute;
+    have expand: bit_zip(slot,inner,f,fork(label,w),x,y) == extend(slot,right(left(fork(fork(label,w),
+        fork(bit_zip(slot,inner,f,label,x,y),bit_zip(slot,inner,f,w,x,y))))),right(right(fork(fork(label,w),
+        fork(bit_zip(slot,inner,f,label,x,y),bit_zip(slot,inner,f,w,x,y))))),column(slot,f,x,y,
+        right(left(fork(fork(label,w),fork(bit_zip(slot,inner,f,label,x,y),bit_zip(slot,inner,f,w,x,y)))))))
+        by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma bit_zip_zero(slot,inner,outer,f,x,y)
+ensures bit_zip(slot,inner,f,nil,x,y) == nil; { finish by compute; }
+
+fn band(slot,inner,w,x,y) = bit_zip(slot,inner,both,w,x,y);
+fn bor(slot,inner,w,x,y) = bit_zip(slot,inner,either,w,x,y);
+
+lemma zip_clean(slot,inner,outer,f,w,x,y)
+ensures nat(bit_zip(slot,inner,f,w,x,y)) == bit_zip(slot,inner,f,w,x,y); {
+    induction w {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite zip_next {label:tag,w:j} forward at goal;
+            finish by clean_sum {x:product.mul(slot,capacity.pow2(slot,j),column(slot,f,x,y,j)),y:bit_zip(slot,inner,
+                f,j,x,y)};
+        }
+    }
+}
+
+lemma zip_width(slot,inner,outer,f,w,x,y)
+ensures bit_zip(slot,inner,f,nat(w),x,y) == bit_zip(slot,inner,f,w,x,y); {
+    induction w {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have s: nat(w) == inc(nat(j)) by compute;
+            rewrite s forward at lhs;
+            rewrite zip_next {label:nil,w:nat(j)} forward at lhs;
+            rewrite zip_next {label:tag,w:j} forward at rhs;
+            rewrite power_clean {k:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma extend_bound(slot,inner,outer,i,v,b)
+requires h: order.Lt(v,capacity.pow2(slot,i));
+requires bit: order.Lt(b,two);
+ensures order.Lt(extend(slot,i,v,b),capacity.pow2(slot,inc(i))); {
+    rewrite double_power {k:i} backward at lhs;
+    rewrite product.mul_comm {a:two,b:capacity.pow2(slot,i)} forward at lhs;
+    finish by field {a:capacity.pow2(slot,i),b:two,x:v,y:b};
+}
+
+lemma column_bit(slot,inner,outer,f,x,y,i)
+ensures run.bit(column(slot,f,x,y,i)) == column(slot,f,x,y,i); {
+    finish by bit_again {b:row(select(bit_at(slot,i,x),left(f),right(f)),bit_at(slot,i,y))};
+}
+
+lemma column_bound(slot,inner,outer,f,x,y,i)
+ensures order.Lt(column(slot,f,x,y,i),two); {
+    rewrite column_bit backward at lhs;
+    rewrite drop {x:run.bit(column(slot,f,x,y,i)),y:one} forward at lhs;
+    finish by bit_le {b:column(slot,f,x,y,i)};
+}
+
+lemma zip_bound(slot,inner,outer,f,w,x,y)
+ensures order.Lt(bit_zip(slot,inner,f,w,x,y),capacity.pow2(slot,w)); {
+    induction w {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite zip_next {label:tag,w:j} forward at lhs;
+            rewrite power_step {x:tag} forward at lhs;
+            rewrite power_step {x:nil} backward at lhs;
+            finish by extend_bound {i:j,v:bit_zip(slot,inner,f,j,x,y),b:column(slot,f,x,y,j)} where { bit
+                by column_bound {i:j}; };
+        }
+    }
+}
+
+lemma zip_column(slot,inner,outer,f,x,y,i,j)
+ensures column(slot,f,x,y,plus(i,j)) == column(slot,f,shr(slot,x,i),shr(slot,y,i),j); {
+    rewrite shift_sum forward at lhs;
+    rewrite shift_sum {x:y} forward at lhs;
+    finish by refl;
+}
+
+lemma extend_join(slot,inner,outer,a,b,c,r,q)
+ensures plus(product.mul(slot,product.mul(slot,a,b),c),plus(product.mul(slot,a,q),r)) == plus(product.mul(slot,a,
+    plus(product.mul(slot,b,c),q)),r); { finish by compose {q:c,s:q}; }
+
+lemma zip_split(slot,inner,outer,f,i,j,x,y)
+ensures bit_zip(slot,inner,f,plus(i,j),x,y) == plus(product.mul(slot,capacity.pow2(slot,i),bit_zip(slot,inner,f,j,
+    shr(slot,x,i),shr(slot,y,i))),bit_zip(slot,inner,f,i,x,y)); {
+    induction j {
+        nil => {
+            rewrite sum_nil {x:i} forward at lhs;
+            rewrite zip_width {w:i} forward at lhs;
+            rewrite bit_zip_zero {x:shr(slot,x,i),y:shr(slot,y,i)} forward at rhs;
+            rewrite product.mul_zero {a:capacity.pow2(slot,i)} forward at rhs;
+            rewrite nil_sum {x:bit_zip(slot,inner,f,i,x,y)} forward at rhs;
+            rewrite zip_clean {w:i} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,k) => {
+            rewrite sum_fork {x:i,y:k} forward at lhs;
+            rewrite zip_next {label:nil,w:plus(i,k)} forward at lhs;
+            rewrite zip_next {label:tag,w:k,x:shr(slot,x,i),y:shr(slot,y,i)} forward at rhs;
+            rewrite k_ih forward at lhs;
+            rewrite zip_column {j:k} forward at lhs;
+            rewrite power_sum {j:k} forward at lhs;
+            finish by extend_join {a:capacity.pow2(slot,i),b:capacity.pow2(slot,k),c:column(slot,f,shr(slot,x,i),
+                shr(slot,y,i),k),r:bit_zip(slot,inner,f,i,x,y),q:bit_zip(slot,inner,f,k,shr(slot,x,i),shr(slot,y,i))};
+        }
+    }
+}
+
+lemma zip_low(slot,inner,outer,f,i,j,x,y)
+ensures narrow(slot,i,bit_zip(slot,inner,f,plus(i,j),x,y)) == bit_zip(slot,inner,f,i,x,y); {
+    rewrite zip_split forward at lhs;
+    rewrite low_join {a:capacity.pow2(slot,i),x:bit_zip(slot,inner,f,i,x,y),y:bit_zip(slot,inner,f,j,shr(slot,x,i),
+        shr(slot,y,i))} forward at lhs where { small by zip_bound {w:i}; };
+    finish by zip_clean {w:i};
+}
+
+lemma prefix(slot,inner,outer,f,i,w,x,y)
+requires h: order.Le(i,w);
+ensures narrow(slot,i,bit_zip(slot,inner,f,w,x,y)) == bit_zip(slot,inner,f,i,x,y); {
+    have r: plus(i,order.le(w,i)) == nat(w) by unsigned.restore {a:i,b:w};
+    rewrite zip_width backward at lhs;
+    rewrite r backward at lhs;
+    finish by zip_low {j:order.le(w,i)};
+}
+
+lemma zip_bit(slot,inner,outer,f,w,x,y,i)
+requires h: order.Lt(i,w);
+ensures bit_at(slot,i,bit_zip(slot,inner,f,w,x,y)) == apply(f,bit_at(slot,i,x),bit_at(slot,i,y)); {
+    rewrite read_low {x:bit_zip(slot,inner,f,w,x,y)} backward at lhs;
+    rewrite prefix {i:inc(i)} forward at lhs;
+    rewrite zip_next {label:nil,w:i} forward at lhs;
+    rewrite bit_field {y:column(slot,f,x,y,i),x:bit_zip(slot,inner,f,i,x,y)} forward at lhs where { small
+        by zip_bound {w:i}; };
+    rewrite small_r {d:two,x:column(slot,f,x,y,i)} forward at lhs where { h by column_bound; };
+    rewrite column_bit backward at lhs;
+    rewrite bit_clean {b:column(slot,f,x,y,i)} forward at lhs;
+    finish by column_bit;
+}
+
+lemma top_power(slot,inner,outer,x)
+ensures product.mul(slot,capacity.pow2(slot,nil),x) == nat(x); {
+    rewrite pow_zero forward at lhs;
+    finish by product.one_mul {a:x};
+}
+
+lemma zip_first(slot,inner,outer,f,x,y)
+ensures bit_zip(slot,inner,f,one,x,y) == apply(f,low(slot,x),low(slot,y)); {
+    rewrite zip_next {label:nil,w:nil} forward at lhs;
+    rewrite bit_zip_zero forward at lhs;
+    rewrite sum_nil {x:product.mul(slot,capacity.pow2(slot,nil),column(slot,f,x,y,nil))} forward at lhs;
+    rewrite clean_mul {x:capacity.pow2(slot,nil),y:column(slot,f,x,y,nil)} forward at lhs;
+    rewrite top_power {x:column(slot,f,x,y,nil)} forward at lhs;
+    rewrite column_bit {i:nil} backward at lhs;
+    rewrite bit_clean {b:column(slot,f,x,y,nil)} forward at lhs;
+    rewrite column_bit {i:nil} forward at lhs;
+    rewrite bit_zero forward at lhs;
+    rewrite bit_zero {x:y} forward at lhs;
+    finish by refl;
+}
+
+lemma digit_b(slot,inner,outer,b,x)
+ensures plus(product.mul(slot,two,x),run.bit(b)) == digit(b,x); {
+    rewrite twice forward at lhs;
+    rewrite digit_eq forward at rhs;
+    finish by refl;
+}
+
+lemma zip_step(slot,inner,outer,f,w,x,y)
+ensures bit_zip(slot,inner,f,inc(w),x,y) == digit(apply(f,low(slot,x),low(slot,y)),bit_zip(slot,inner,f,w,
+    product.quotient(slot,x,two),product.quotient(slot,y,two))); {
+    have u: plus(one,w) == inc(nat(w)) by compute;
+    have s: nat(inc(w)) == inc(nat(w)) by compute;
+    rewrite zip_width {w:inc(w)} backward at lhs;
+    rewrite s forward at lhs;
+    rewrite u backward at lhs;
+    rewrite zip_split {i:one,j:w} forward at lhs;
+    rewrite zip_first forward at lhs;
+    rewrite shift_one forward at lhs;
+    rewrite shift_one {x:y} forward at lhs;
+    rewrite one_power forward at lhs;
+    rewrite digit_eq {b:apply(f,low(slot,x),low(slot,y)),x:bit_zip(slot,inner,f,w,product.quotient(slot,x,two),
+        product.quotient(slot,y,two))} forward at rhs;
+    rewrite bit_again {b:row(select(low(slot,x),left(f),right(f)),low(slot,y))} forward at rhs;
+    rewrite twice {x:bit_zip(slot,inner,f,w,product.quotient(slot,x,two),product.quotient(slot,y,two))} forward at lhs;
+    finish by refl;
+}
+
+lemma band_fold(slot,inner,outer,w,x,y)
+ensures band(slot,inner,inc(w),x,y) == digit(run.both(low(slot,x),low(slot,y)),band(slot,inner,w,
+    product.quotient(slot,x,two),product.quotient(slot,y,two))); {
+    rewrite zip_step {f:both} forward at lhs;
+    rewrite both_table {a:low(slot,x),b:low(slot,y)} forward at lhs;
+    finish by refl;
+}
+
+lemma bor_fold(slot,inner,outer,w,x,y)
+ensures bor(slot,inner,inc(w),x,y) == digit(either_bit(low(slot,x),low(slot,y)),bor(slot,inner,w,
+    product.quotient(slot,x,two),product.quotient(slot,y,two))); {
+    rewrite zip_step {f:either} forward at lhs;
+    rewrite or_table {a:low(slot,x),b:low(slot,y)} forward at lhs;
+    finish by refl;
+}
+
+lemma and_zero(slot,inner,outer,w,x)
+ensures band(slot,inner,w,x,nil) == nil; {
+    induction w {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite zip_next {label:tag,f:both,w:j,y:nil} forward at lhs;
+            rewrite both_table {a:bit_at(slot,j,x),b:bit_at(slot,j,nil)} forward at lhs;
+            rewrite zero_bit {i:j} forward at lhs;
+            rewrite and_off {b:bit_at(slot,j,x)} forward at lhs;
+            rewrite product.mul_zero {a:capacity.pow2(slot,j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+// At position zero equality means k is zero. At a positive position
+// it means that removing i predecessors just exhausted k: one fewer
+// removal still leaves a successor.
+fn same(i,k) = select(i,run.neg(k),select(order.le(k,right(i)),nil,run.neg(order.le(k,i))));
+
+lemma low_power(slot,inner,outer,k)
+ensures low(slot,capacity.pow2(slot,k)) == run.neg(k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite power_step {x:tag} forward at lhs;
+            rewrite even_pair {x:capacity.pow2(slot,j)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma half_power(slot,inner,outer,k)
+ensures product.quotient(slot,capacity.pow2(slot,k),two) == select(k,nil,capacity.pow2(slot,right(k))); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite power_step {x:tag} forward at lhs;
+            rewrite even_pair {x:capacity.pow2(slot,j)} forward at lhs;
+            rewrite clean_p {k:j} forward at lhs;
+            have u: right(k) == j by compute;
+            rewrite u forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma half_chosen(slot,inner,outer,r)
+ensures product.quotient(slot,select(r,nil,capacity.pow2(slot,right(r))),two) == select(right(r),nil,
+    capacity.pow2(slot,right(right(r)))); {
+    induction r {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have e: select(r,nil,capacity.pow2(slot,right(r))) == capacity.pow2(slot,right(r)) by compute;
+            rewrite e forward at lhs;
+            finish by half_power {k:right(r)};
+        }
+    }
+}
+
+lemma power_later(slot,inner,outer,i,k)
+ensures shr(slot,capacity.pow2(slot,k),inc(i)) == select(order.le(k,i),nil,capacity.pow2(slot,right(order.le(k,i)))); {
+    induction i {
+        nil => {
+            have r: order.le(k,nil) == k by compute;
+            rewrite r forward at rhs;
+            rewrite shift_one {x:capacity.pow2(slot,k)} forward at lhs;
+            finish by half_power;
+        }
+        fork(tag,j) => {
+            have p: capacity.pow2(slot,inc(i)) == product.mul(slot,capacity.pow2(slot,i),two) by {
+                rewrite double_power {k:i} backward at lhs;
+                finish by product.mul_comm {a:two,b:capacity.pow2(slot,i)};
+            };
+            rewrite p forward at lhs;
+            rewrite q_parts {n:capacity.pow2(slot,k),a:capacity.pow2(slot,i),b:two} forward at lhs where { ha
+                by pos {k:i}; };
+            have e: capacity.pow2(slot,i) == capacity.pow2(slot,inc(j)) by {
+                rewrite power_step {x:tag} forward at lhs;
+                rewrite power_step {x:nil} forward at rhs;
+                finish by refl;
+            };
+            rewrite e forward at lhs;
+            rewrite j_ih forward at lhs;
+            have u: order.le(k,i) == right(order.le(k,j)) by compute;
+            rewrite u forward at rhs;
+            finish by half_chosen {r:order.le(k,j)};
+        }
+    }
+}
+
+lemma low_chosen(slot,inner,outer,r)
+ensures low(slot,select(r,nil,capacity.pow2(slot,right(r)))) == select(r,nil,run.neg(right(r))); {
+    induction r {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have e: select(r,nil,capacity.pow2(slot,right(r))) == capacity.pow2(slot,right(r)) by compute;
+            rewrite e forward at lhs;
+            rewrite low_power {k:right(r)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma power_bit(slot,inner,outer,i,k)
+ensures bit_at(slot,i,capacity.pow2(slot,k)) == same(i,k); {
+    induction i {
+        nil => {
+            rewrite bit_zero {x:capacity.pow2(slot,k)} forward at lhs;
+            rewrite low_power forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have e: capacity.pow2(slot,i) == capacity.pow2(slot,inc(j)) by {
+                rewrite power_step {x:tag} forward at lhs;
+                rewrite power_step {x:nil} forward at rhs;
+                finish by refl;
+            };
+            rewrite e forward at lhs;
+            rewrite power_later {i:j} forward at lhs;
+            rewrite low_chosen {r:order.le(k,j)} forward at lhs;
+            have u: order.le(k,i) == right(order.le(k,j)) by compute;
+            rewrite u forward at rhs;
+            have r: right(i) == j by compute;
+            rewrite r forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma set_bit(slot,inner,outer,w,x,k,i)
+requires hk: order.Lt(k,w);
+requires hi: order.Lt(i,w);
+ensures bit_at(slot,i,bor(slot,inner,w,x,shl(slot,w,one,k))) == select(same(i,k),bit_at(slot,i,x),one); {
+    rewrite one_hot forward at lhs;
+    rewrite zip_bit {f:either,y:capacity.pow2(slot,k)} forward at lhs;
+    rewrite or_table {a:bit_at(slot,i,x),b:bit_at(slot,i,capacity.pow2(slot,k))} forward at lhs;
+    rewrite power_bit forward at lhs;
+    rewrite bit_flag forward at lhs;
+    finish by refl;
+}
+
+lemma high_radix(slot,inner,outer,tag,k)
+ensures capacity.pow2(slot,fork(tag,k)) == product.mul(slot,capacity.pow2(slot,k),two); {
+    rewrite power_step {x:tag,j:k} forward at lhs;
+    rewrite product.mul_comm {a:capacity.pow2(slot,k),b:two} forward at rhs;
+    rewrite twice {x:capacity.pow2(slot,k)} forward at rhs;
+    finish by refl;
+}
+
+lemma narrow_next(slot,inner,outer,tag,w,x)
+ensures narrow(slot,fork(tag,w),x) == extend(slot,w,narrow(slot,w,x),bit_at(slot,w,x)); {
+    rewrite high_radix {k:w} forward at lhs;
+    finish by r_parts {n:x,a:capacity.pow2(slot,w),b:two} where { ha by pos {k:w}; };
+}
+
+lemma extend_mono(slot,inner,outer,i,v,u,a,b)
+requires lo: order.Le(v,u);
+requires hi: order.Le(a,b);
+ensures order.Le(extend(slot,i,v,a),extend(slot,i,u,b)); {
+    finish by plus_mono {a:product.mul(slot,capacity.pow2(slot,i),a),b:v,c:product.mul(slot,capacity.pow2(slot,i),b),
+        d:u} where { ac by product.times_mono {a:capacity.pow2(slot,i),b:a,c:b}; };
+}
+
+lemma both_x(slot,inner,outer,a,b)
+ensures order.Le(run.both(a,b),run.bit(a)); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma column_x(slot,inner,outer,i,x,y)
+ensures order.Le(column(slot,both,x,y,i),bit_at(slot,i,x)); {
+    rewrite both_table {a:bit_at(slot,i,x),b:bit_at(slot,i,y)} forward at lhs;
+    have p: order.Le(run.both(bit_at(slot,i,x),bit_at(slot,i,y)),run.bit(bit_at(slot,i,x))) by both_x {a:bit_at(slot,
+        i,x),b:bit_at(slot,i,y)};
+    have u: order.Le(run.bit(bit_at(slot,i,x)),bit_at(slot,i,x)) by {
+        rewrite bit_flag forward at lhs;
+        finish by order.le_refl {a:bit_at(slot,i,x)};
+    };
+    finish by order.le_trans {a:run.both(bit_at(slot,i,x),bit_at(slot,i,y)),b:run.bit(bit_at(slot,i,x)),c:bit_at(slot,
+        i,x)};
+}
+
+lemma mask_x(slot,inner,outer,w,x,y)
+ensures order.Le(band(slot,inner,w,x,y),narrow(slot,w,x)); {
+    induction w {
+        nil => {
+            rewrite bit_zip_zero {f:both} forward at lhs;
+            finish by zero_le {x:narrow(slot,nil,x)};
+        }
+        fork(tag,j) => {
+            rewrite zip_next {label:tag,f:both,w:j} forward at lhs;
+            rewrite narrow_next {w:j} forward at lhs;
+            finish by extend_mono {i:j,v:band(slot,inner,j,x,y),u:narrow(slot,j,x),a:column(slot,both,x,y,j),
+                b:bit_at(slot,j,x)} where { hi by column_x {i:j}; };
+        }
+    }
+}
+
+lemma both_y(slot,inner,outer,a,b)
+ensures order.Le(run.both(a,b),run.bit(b)); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma column_y(slot,inner,outer,i,x,y)
+ensures order.Le(column(slot,both,x,y,i),bit_at(slot,i,y)); {
+    rewrite both_table {a:bit_at(slot,i,x),b:bit_at(slot,i,y)} forward at lhs;
+    have p: order.Le(run.both(bit_at(slot,i,x),bit_at(slot,i,y)),run.bit(bit_at(slot,i,y))) by both_y {a:bit_at(slot,
+        i,x),b:bit_at(slot,i,y)};
+    have u: order.Le(run.bit(bit_at(slot,i,y)),bit_at(slot,i,y)) by {
+        rewrite bit_flag {x:y} forward at lhs;
+        finish by order.le_refl {a:bit_at(slot,i,y)};
+    };
+    finish by order.le_trans {a:run.both(bit_at(slot,i,x),bit_at(slot,i,y)),b:run.bit(bit_at(slot,i,y)),c:bit_at(slot,
+        i,y)};
+}
+
+lemma mask_y(slot,inner,outer,w,x,y)
+ensures order.Le(band(slot,inner,w,x,y),narrow(slot,w,y)); {
+    induction w {
+        nil => {
+            rewrite bit_zip_zero {f:both} forward at lhs;
+            finish by zero_le {x:narrow(slot,nil,y)};
+        }
+        fork(tag,j) => {
+            rewrite zip_next {label:tag,f:both,w:j} forward at lhs;
+            rewrite narrow_next {w:j,x:y} forward at lhs;
+            finish by extend_mono {i:j,v:band(slot,inner,j,x,y),u:narrow(slot,j,y),a:column(slot,both,x,y,j),
+                b:bit_at(slot,j,y)} where { hi by column_y {i:j}; };
+        }
+    }
+}
+
+lemma to_zero(slot,inner,outer,x)
+requires h: order.Le(x,nil);
+ensures x == nil; {
+    have p: order.le(x,nil) == x by compute;
+    rewrite p backward at lhs;
+    finish by h;
+}
+
+lemma at_power(slot,inner,outer,k)
+ensures product.divmod(slot,capacity.pow2(slot,k),capacity.pow2(slot,k)) == fork(one,nil); {
+    have m: product.mul(slot,capacity.pow2(slot,k),one) == capacity.pow2(slot,k) by {
+        rewrite product.mul_one {a:capacity.pow2(slot,k)} forward at lhs;
+        finish by clean_p;
+    };
+    rewrite euclidean.exact_block {n:capacity.pow2(slot,k),d:capacity.pow2(slot,k),q:one} forward at lhs
+        where { nz by pos; };
+    finish by compute;
+}
+
+lemma lower_zero(slot,inner,outer,k,x)
+ensures band(slot,inner,k,x,capacity.pow2(slot,k)) == nil; {
+    have r: order.Le(narrow(slot,k,capacity.pow2(slot,k)),nil) by {
+        rewrite at_power forward at lhs;
+        finish by compute;
+    };
+    have h: order.Le(band(slot,inner,k,x,capacity.pow2(slot,k)),nil) by order.le_trans {a:band(slot,inner,k,x,
+        capacity.pow2(slot,k)),b:narrow(slot,k,capacity.pow2(slot,k)),c:nil} where { ab by mask_y {w:k,
+        y:capacity.pow2(slot,k)}; };
+    finish by to_zero {x:band(slot,inner,k,x,capacity.pow2(slot,k))};
+}
+
+lemma digit_zero(slot,inner,outer,b)
+ensures digit(b,nil) == run.bit(b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma mask_one(slot,inner,outer,w,x)
+ensures band(slot,inner,inc(w),x,one) == low(slot,x); {
+    rewrite band_fold {y:one} forward at lhs;
+    have q: product.quotient(slot,one,two) == nil by compute;
+    have r: low(slot,one) == one by compute;
+    rewrite q forward at lhs;
+    rewrite r forward at lhs;
+    rewrite and_zero {x:product.quotient(slot,x,two)} forward at lhs;
+    rewrite and_low {b:low(slot,x)} forward at lhs;
+    rewrite digit_zero {b:run.bit(low(slot,x))} forward at lhs;
+    rewrite bit_again {b:low(slot,x)} forward at lhs;
+    finish by low_flag;
+}
+
+lemma hot_width(slot,inner,outer,k,j)
+ensures plus(k,inc(j)) == plus(inc(k),j); {
+    rewrite sum_fork {tag:nil,x:k,y:j} forward at lhs;
+    rewrite fork_sum {tag:nil,x:k,y:j} forward at rhs;
+    finish by refl;
+}
+
+lemma and_power(slot,inner,outer,w,x,k)
+requires h: order.Lt(k,w);
+ensures band(slot,inner,w,x,capacity.pow2(slot,k)) == select(bit_at(slot,k,x),nil,capacity.pow2(slot,k)); {
+    have width: plus(inc(k),order.le(w,inc(k))) == nat(w) by unsigned.restore {a:inc(k),b:w};
+    have q: shr(slot,capacity.pow2(slot,k),k) == one by {
+        rewrite at_power forward at lhs;
+        finish by compute;
+    };
+    rewrite zip_width {f:both,y:capacity.pow2(slot,k)} backward at lhs;
+    rewrite width backward at lhs;
+    rewrite hot_width {j:order.le(w,inc(k))} backward at lhs;
+    rewrite zip_split {f:both,i:k,j:inc(order.le(w,inc(k))),y:capacity.pow2(slot,k)} forward at lhs;
+    rewrite q forward at lhs;
+    rewrite mask_one {w:order.le(w,inc(k)),x:shr(slot,x,k)} forward at lhs;
+    rewrite lower_zero forward at lhs;
+    rewrite sum_nil {x:product.mul(slot,capacity.pow2(slot,k),bit_at(slot,k,x))} forward at lhs;
+    rewrite clean_mul {x:capacity.pow2(slot,k),y:bit_at(slot,k,x)} forward at lhs;
+    rewrite bit_flag {i:k} backward at lhs;
+    rewrite weight_product {b:bit_at(slot,k,x),x:capacity.pow2(slot,k)} forward at lhs;
+    rewrite clean_p forward at lhs;
+    finish by refl;
+}
+
+lemma empty_bit(slot,inner,outer,b,v)
+ensures run.neg(select(b,nil,inc(v))) == run.neg(b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma empty_power(slot,inner,outer,b,k)
+ensures run.neg(select(b,nil,capacity.pow2(slot,k))) == run.neg(b); {
+    rewrite capacity.capacity_power {h:k} forward at lhs;
+    finish by empty_bit {v:capacity.capacity(slot,k)};
+}
+
+lemma test_bit(slot,inner,outer,w,x,k)
+requires h: order.Lt(k,w);
+ensures run.neg(band(slot,inner,w,x,shl(slot,w,one,k))) == run.neg(bit_at(slot,k,x)); {
+    rewrite one_hot forward at lhs;
+    rewrite and_power forward at lhs;
+    finish by empty_power {b:bit_at(slot,k,x)};
+}
