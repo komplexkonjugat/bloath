@@ -1,0 +1,225 @@
+/// The wire projection is deliberately separate from proof inputs.
+/// All payload integers stay in strings; the numeric fields below are
+/// bounded positions, counters, indices or byte lengths.
+namespace oath.declarative
+
+@derive(std.Json)
+@std.Json(tag: "status", rename_all: "snake_case", deny_unknown_fields: true)
+priv enum ResultV2 {
+    Proved { via: str, certificate: str, bill: Bill }
+    Hole { name: Option<str>, sort: str, missing: Vec<str>, diff: Option<str>, hints: Vec<str> }
+    Falsified { scope: str, reach: str, input: Vec<(str,str)>, lhs: str, rhs: str,
+                event: Option<str>, path: Vec<str>, at: Vec<std.json.Value> }
+    Unproved { phase: str, code: str, detail: str, missing: Vec<str>, diff: Option<str>, hints: Vec<str> }
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct SearchV2 { ticks: u64, probe_ops: u64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct GoalV2 {
+    id: str
+    obligation_key: str
+    attempt: str
+    at: Vec<std.json.Value>
+    site: Option<Vec<std.json.Value>> = .None
+    related: Vec<Vec<std.json.Value>> = []
+    vars: Vec<(str,str)>
+    given: Vec<(str,str,Option<str>)>
+    need: str
+    deps: Vec<str>
+    blocked: Vec<str>
+    probe: (u64,u64,str)
+    search: SearchV2
+    witness: Option<Witness>
+    result: ResultV2
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct JobV2 {
+    id: str
+    certificate: str
+    format: str
+    role: str
+    total: Bill
+    blocks: Vec<(str,Bill)>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct TargetV2 {
+    name: str
+    mode: str
+    pinned: bool = false
+    oath_hash: Option<str> = .None
+    policy: Option<str> = .None
+    stages: Vec<(str,str,str)>
+    roots: Vec<str>
+    skeleton: Option<str> = .None
+    sites: Vec<str> = []
+    goals: Vec<GoalV2> = []
+    jobs: Vec<JobV2> = []
+    residual: Vec<str> = []
+    verdict: Option<str> = .None
+    counterexample: Option<str> = .None
+    plan: Option<str> = .None
+    replay: Vec<Vec<str>> = []
+    search: SearchV2
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct SnapshotV2 {
+    v: u64 = 2
+    op: str = "check"
+    rev: str
+    seq: u64 = 0
+    scope: str
+    focus: Option<str>
+    changed: Vec<str>
+    removed: Vec<str> = []
+    targets: Vec<TargetV2>
+    exit: u64
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct ExplanationV2 {
+    v: u64 = 2
+    op: str = "explain"
+    rev: str
+    step: GoalV2
+    sites: Vec<str> = []
+    rules: Vec<AppliedRule>
+    jobs: Vec<JobV2>
+    replay: Vec<Vec<str>> = []
+    exit: u64 = 0
+}
+
+priv fn Goal.span(g: Goal) -> Vec<std.json.Value> {
+    let a = g.at
+    let n = if g.hole is .Some(name) { 1+name.len } else { 1u64 }
+    [.Str { value: g.file.clone() },std.json.Value.from_u64(a.line),std.json.Value.from_u64(a.column),
+        std.json.Value.from_u64(a.line),std.json.Value.from_u64(a.column+n)]
+}
+
+priv fn Goal.result_v2(g: Goal) -> ResultV2 {
+    match g.status {
+        .Proved => {
+            if g.certificate is .Some(hash) && g.bill is .Some(cost) && g.blocked.len() == 0 {
+                return .Proved { via: g.via.clone(), certificate: hash.clone(), bill: cost }
+            }
+        }
+        .Hole => return .Hole { name: g.hole.clone(), sort: "proof", missing: [], diff: .None, hints: [] }
+        .Falsified => {
+            if g.witness is .Some(.ClosedExpression { lhs, rhs }) {
+                return .Falsified { scope: "local", reach: "unknown", input: [],
+                    lhs: lhs.clone(), rhs: rhs.clone(), event: .None, path: [], at: g.span() }
+            }
+        }
+        .Unproved => return .Unproved { phase: g.phase.clone(), code: g.code.clone(),
+            detail: g.detail.clone(), missing: [], diff: .None, hints: [] }
+    }
+    .Unproved { phase: "internal", code: "internal.disagreement", detail: "missing receipt",
+        missing: [], diff: .None, hints: [] }
+}
+
+priv fn Goal.wire(g: Goal) -> GoalV2 {
+    let given: Vec<(str,str,Option<str>)> = []
+    for (name,text) in g.given { given.push((name.clone(),text.clone(),.None)) }
+    let attempts = if g.probes == 0 { 0u64 } else { 1u64 }
+    let accepted = if g.probe_stop is "hit" | "miss" { 1u64 } else { 0u64 }
+    GoalV2 { id: g.id.clone(), obligation_key: g.obligation_key.clone(), attempt: g.attempt.clone(),
+        at: g.span(), vars: g.vars.clone(), given, need: g.need.clone(), deps: g.deps.clone(),
+        blocked: g.blocked.clone(), probe: (attempts,accepted,g.probe_stop.clone()),
+        search: SearchV2 { ticks: g.search, probe_ops: g.probes },
+        witness: g.witness.clone(), result: g.result_v2() }
+}
+
+priv fn Goal.job_v2(g: Goal) -> Option<JobV2> {
+    let hash = g.certificate ?? return .None
+    let cost = g.bill ?? return .None
+    .Some(JobV2 { id: "${g.id}/@local", certificate: hash.clone(), format: "OKP1/D",
+        role: "local", total: cost, blocks: [(g.id.clone(),cost)] })
+}
+
+// Goals are recorded after their dependencies. A single backwards
+// traversal selects the exact dependency closure, including open ports.
+priv fn Snapshot.slice(s: Snapshot, root: str) -> Set<str> {
+    let keep = Set.new<str>()
+    let _ = keep.insert(root.clone())
+    for i in 0..s.goals.len() {
+        let g = s.goals[s.goals.len()-1-i]
+        if keep.contains(g.id) { for dep in g.deps { let _ = keep.insert(dep.clone()) } }
+    }
+    move keep
+}
+
+// Snapshots are public values. Reject an ambiguous lookup even if a
+// caller has edited the goal list after checking.
+priv fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..s.goals.len() {
+        if s.goals[i].id != id { continue }
+        if found is .Some { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+/// One full check or a focused dependency slice. Focus has no target
+/// verdict, target job or candidate plan, even when the focus succeeded.
+pub fn Snapshot.json_v2(s: Snapshot) -> str {
+    let focus = s.focus is .Some
+    let keep = if s.focus is .Some(id) { s.slice(id) } else { Set.new<str>() }
+    let target = TargetV2 { name: s.name.clone(), mode: if s.attachment { "reference" } else { "law" },
+        stages: [("select","ok","declarative")], roots: if s.focus is .Some(id) { [id.clone()] } else { s.roots.clone() },
+        search: SearchV2 { ticks: s.search, probe_ops: 0 } }
+    let changed: Vec<str> = []
+    let ok = false
+    for g in s.goals {
+        target.search.probe_ops += g.probes
+        if focus && !keep.contains(g.id) { continue }
+        changed.push(g.id.clone())
+        target.goals.push(g.wire())
+        if g.job_v2() is .Some(job) { target.jobs.push(move job) }
+    }
+    if s.focus is .Some(id) {
+        if s.unique_goal(id) is .Some(i) { ok = s.goals[i].result_v2() is .Proved }
+    } else {
+        if s.verdict is .Proved(a) && s.bill is .Some(cost) {
+            ok = true
+            let id = "${s.name}/@target"
+            target.plan = .Some(digest(a.statements.view_of()))
+            let format = if s.format is .OKC1 { "OKC1/D" } else { "OKP1/D" }
+            target.jobs.push(JobV2 { id: id.clone(), certificate: digest(a.evidence.view_of()), format,
+                role: "target", total: cost, blocks: [(id,cost)] })
+        }
+        target.verdict = .Some(if ok { "PROVED" } else { "UNKNOWN" })
+    }
+    target.stages.push(("replay",if ok { "ok" } else { "open" },if focus { "local" } else { "strict" }))
+    std.json.encode(SnapshotV2 { rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
+        focus: s.focus.clone(), changed, targets: [move target], exit: if ok { 0 } else { 2 } })
+}
+
+pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {
+    let goal = s.unique_goal(id) ?? return .None
+    let keep = s.slice(id)
+    let rules: Vec<AppliedRule> = []
+    let jobs: Vec<JobV2> = []
+    for i in 0..s.goals.len() {
+        let g = s.goals[i]
+        if !keep.contains(g.id) { continue }
+        if g.job_v2() is .Some(job) { jobs.push(move job) }
+        let rule = s.rules.get_cloned(i) ?? return .None
+        if rule.owner != g.id { return .None }
+        rules.push(move rule)
+        if i == goal {
+            return .Some(std.json.encode(ExplanationV2 { rev: s.revision.clone(), step: g.wire(), rules, jobs }))
+        }
+    }
+    .None
+}

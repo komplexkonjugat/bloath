@@ -1,0 +1,350 @@
+namespace oath.declarative
+
+/// Consumer-owned declarations. Site selectors identify already resolved
+/// occurrences; the attachment cannot supply a role or change its claim.
+pub struct Requirement { pub name: str, pub text: str }
+pub struct Anchor {
+    pub selector: Site
+    pub claim: str
+    pub term: str = ""
+    /// Optional zero-based child indices into the consumer's claim.
+    /// Without a path, rewriting requires a unique occurrence.
+    pub path: Vec<u8> = []
+}
+pub struct Role {
+    pub name: str
+    pub params: Vec<Parameter> = []
+    pub premises: Vec<Requirement> = []
+    pub claim: str
+    pub sites: Vec<Anchor> = []
+}
+pub struct Request {
+    pub expected: oath_kernel.Subject
+    pub actual: oath_kernel.Subject
+    pub roles: Vec<Role> = []
+    pub sources: Sources = Sources {}
+    pub format: Format = .OKP1
+    pub budget: u64 = oath_kernel.WORK_CAP
+    pub focus: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Status { Proved, Hole, Falsified, Unproved }
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case", deny_unknown_fields: true)
+pub enum Witness {
+    ClosedExpression { lhs: str, rhs: str }
+    LocalExecution { inputs: Vec<(str,str)>, expected: str, actual: str }
+    Transition { before: Vec<(str,str)>, after: Vec<(str,str)>, reachable: Option<bool> }
+    SummaryTrace { site: str, trace: Vec<str> }
+    ConsumerReplay { format: str, digest: str, replay: Vec<str> }
+    Model { assignments: Vec<(str,str)> }
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Bill {
+    pub rows: u64 = 0
+    pub ticks: u64 = 0
+    pub fixed: u64 = 0
+    pub pin_d: u64 = 0
+    pub proof_d: u64 = 0
+    pub oks: u64 = 0
+    pub okp: u64 = 0
+    pub okc: u64 = 0
+}
+
+pub struct Goal {
+    pub id: str
+    pub obligation_key: str
+    pub attempt: str
+    pub file: str
+    pub at: Position
+    pub need: str
+    pub vars: Vec<(str,str)> = []
+    pub given: Vec<(str,str)> = []
+    pub deps: Vec<str> = []
+    pub blocked: Vec<str> = []
+    pub status: Status = .Unproved
+    pub code: str = ""
+    pub phase: str = "elaborate"
+    pub detail: str = ""
+    pub via: str = ""
+    pub hole: Option<str> = .None
+    pub witness: Option<Witness> = .None
+    pub search: u64 = 0
+    pub probes: u64 = 0
+    pub probe_stop: str = "skipped"
+    pub bill: Option<Bill> = .None
+    pub certificate: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct AppliedRule {
+    pub owner: str
+    pub name: str
+    pub rank: Option<u64> = .None
+    pub certificate: Option<str> = .None
+    pub fields: Vec<(str,str)>
+    pub premises: Vec<str>
+    pub conclusion: str
+    pub inputs: Vec<str> = []
+    pub rows: Vec<(u64,u64,u64,u64)> = []
+    pub shared_by: Vec<str> = []
+    pub cases: u64
+    pub reason: str = ""
+}
+
+pub struct Snapshot {
+    pub name: str
+    pub revision: str
+    pub focus: Option<str>
+    pub roots: Vec<str> = []
+    pub goals: Vec<Goal> = []
+    pub rules: Vec<AppliedRule> = []
+    pub verdict: StrictVerdict = .Unknown
+    pub bill: Option<Bill> = .None
+    pub search: u64 = 0
+    pub format: Format
+    pub attachment: bool
+}
+
+fn digest(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+fn bill(streams: oath_kernel.Streams, budget: u64) -> Option<Bill> {
+    let c = oath_kernel.pack_graph(oath_kernel.CODEC_D,budget,streams.pin.view_of(),streams.proof.view_of())
+        ?? return .None
+    let r = oath_kernel.reserve_graph(budget,c.pin.view_of(),c.proof.view_of()) ?? return .None
+    .Some(Bill { rows: r.rows, ticks: r.ticks, fixed: r.pin_bytes+r.proof_bytes,
+                 pin_d: c.pin.len(), proof_d: c.proof.len() })
+}
+
+struct Reference {
+    name: str
+    claim: u32
+    fact: Option<u16>
+    origin: Option<u64> = .None
+}
+
+struct Scope {
+    unit: u64
+    path: str
+    env: Vec<Binding> = []
+    vars: Vec<u16> = []
+    hyps: Vec<u32> = []
+    ctx: u32
+    facts: Vec<Reference> = []
+    given: Vec<(str,str)> = []
+    sites: Vec<Anchor> = []
+}
+
+fn Scope.lookup(s: Scope, name: str) -> Option<Reference> {
+    for i in 0..s.facts.len() {
+        let b = s.facts[s.facts.len()-1-i]
+        if b.name == name { return .Some(b.clone()) }
+    }
+    .None
+}
+
+struct Task {
+    name: str
+    at: Position
+    need: str
+    claim: u32
+    guard: u32 = INVALID
+    via: str = ""
+    start: u64 = 0
+    deps: Vec<u64> = []
+    inputs: Vec<str> = []
+    fields: Vec<(str,str)> = []
+    cases: u64 = 0
+    error: Option<Diagnostic> = .None
+    hole: Option<Token> = .None
+    observed: Observation = Observation {}
+}
+
+fn Task.dep(mut t: Task, r: Reference) {
+    if r.origin is .Some(i) && !t.deps.contains(i) { t.deps.push(i) }
+}
+
+struct Law {
+    unit: u64
+    index: u64
+    closed: Reference
+    proof: Option<u64>
+}
+
+struct Checker {
+    lib: Library
+    request: Request
+    out: Snapshot
+    d: Dag = Dag {}
+    s: Search = Search {}
+    laws: Vec<Law> = []
+    exports: Vec<Declaration> = []
+    proofs: Vec<Derivation> = []
+    charged: u64 = 0
+    cases: u64 = 0
+}
+
+fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {
+    let t = f.terms[id]
+    let op = t.head.text
+    if depth >= MAX_DEPTH { return "..." }
+    if t.call {
+        let args: Vec<str> = []
+        for i in t.args { args.push(f.describe(i,depth+1)) }
+        return "$op(${std.text.join(args,", ")})"
+    }
+    if t.args.len() == 0 { return op.clone() }
+    let a = f.describe(t.args[0],depth+1)
+    if t.args.len() == 1 { return "$op$a" }
+    "($a $op ${f.describe(t.args[1],depth+1)})"
+}
+
+fn Checker.task(mut c: Checker, name: str, at: Position, need: str, value: Value) -> Task {
+    let claim = c.d.holds(value)
+    let t = Task { name: name.clone(), at, need: need.clone(), claim, start: c.s.ticks }
+    if claim != value.value { t.guard = value.defined }
+    if claim == INVALID { t.error = .Some(type_error(at,"expected a proposition")) }
+    else if c.d.vars[claim.to_u64()] == 0 && c.d.rels[claim.to_u64()] == 0 {
+        t.observed = c.d.observe(value)
+    }
+    move t
+}
+
+fn Checker.goal(mut c: Checker, scope: Scope, name: str, id: u64) -> Task {
+    let file = c.lib.units[scope.unit].file
+    let at = file.terms[id].head.at
+    let need = file.describe(id)
+    match try c.lib.typed(scope.unit,mut c.d,scope.env,id,.Some(.Bool)) {
+        .Ok(v) => c.task(name,at,need,v)
+        .Err(e) => Task { name: name.clone(), at, need, claim: INVALID, error: .Some(move e), start: c.s.ticks }
+    }
+}
+
+priv fn add_unique(mut ids: Vec<str>, id: str) {
+    if !ids.contains(id) { ids.push(id.clone()) }
+}
+
+// The key binds the closed statement, independent of proof spelling or
+// arena allocation. Failed elaboration has no kernel job to identify.
+priv fn Checker.key(mut c: Checker, scope: Scope, t: Task) -> str {
+    let fallback = digest("invalid:${scope.path}:${t.need}")
+    if t.claim == INVALID { return fallback }
+    let size = c.d.nodes.len()
+    defer { c.d.rewind(size) }
+    let claim = t.claim
+    for i in 0..scope.hyps.len() {
+        claim = c.d.add(.Implies(scope.hyps[scope.hyps.len()-1-i],claim))
+    }
+    for i in 0..scope.vars.len() { claim = c.d.add(.All(claim,scope.vars[scope.vars.len()-1-i])) }
+    let identity = c.d.add(.Nil)
+    let domain = c.d.add(.Top)
+    let decl = Declaration { identity, domain, claim }
+    let p = c.d.plan(c.request.expected,[Module { declarations: [move decl] }]) ?? return fallback
+    let bytes = p.statement.encode() ?? return fallback
+    digest(bytes.view_of())
+}
+
+fn Checker.local(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Option<LocalStep> {
+    let proof = c.s.proof.slice(fact) ?? return .None
+    .Some(LocalStep { vars: scope.vars.clone(), hyps: scope.hyps.clone(), claim,
+                      derivation: .Some(move proof) })
+}
+
+priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Option<(Bill,str)> {
+    let local = c.local(scope,claim,fact) ?? return .None
+    let size = c.d.nodes.len()
+    defer { c.d.rewind(size) }
+    let r = c.request
+    let (plan,proof) = c.d.local_plan(r.expected,local) ?? return .None
+    // Hash the actual checked detached certificate. The point of this
+    // job is independent replay of one sequent, even for an OKC1 target.
+    let a = plan.seal(c.d,r.actual,r.budget,[move proof],.OKP1) ?? return .None
+    let streams = decode_proof(a.evidence.view_of(),r.budget) ?? return .None
+    let charge = bill(streams,r.budget) ?? return .None
+    charge.oks = a.statements.len()
+    charge.okp = a.evidence.len()
+    .Some((charge,digest(a.evidence.view_of())))
+}
+
+/// Only accepted facts enter the context. Keep failed references as
+/// dependency edges so a later step can report its open ancestors.
+fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>) -> Reference {
+    let id = "${scope.path}/${t.name}"
+    let key = c.key(scope,t)
+    let attempt = digest("${c.out.revision}:$id:$key:${t.via}:${c.request.budget}")
+    let g = Goal { id: id.clone(), obligation_key: move key, attempt,
+        file: c.lib.units[scope.unit].name.clone(), at: t.at, need: t.need.clone(),
+        via: t.via.clone(), search: c.s.ticks-std.num.max(t.start,c.charged), probes: t.observed.operations,
+        given: scope.given.clone() }
+    c.charged = c.s.ticks
+    let admissible = scope.hyps.len() == 0
+    if g.probes > 0 {
+        if !admissible && c.d.vars[scope.ctx.to_u64()] == 0 {
+            let context = Value { sort: .Bool, value: scope.ctx, defined: c.d.add(.Top) }
+            let checked = c.d.observe(context,65536-g.probes)
+            g.probes += checked.operations
+            admissible = checked.holds == .Some(true)
+        }
+        g.probe_stop = if t.observed.exhausted || g.probes == 65536 { "budget" }
+            else if admissible && t.observed.holds == .Some(true) { "miss" } else { "partial" }
+    }
+    for b in scope.env { g.vars.push((b.name.clone(),b.data.sort.name())) }
+    for i in t.deps {
+        let dep = c.out.goals[i]
+        add_unique(mut g.deps,dep.id)
+        if dep.status == .Proved { continue }
+        if dep.blocked.len() == 0 { add_unique(mut g.blocked,dep.id) }
+        for ancestor in dep.blocked { add_unique(mut g.blocked,ancestor) }
+    }
+    let accepted: Option<u16> = .None
+    if t.error is .Some(e) {
+        g.phase = match e.code {
+            "E_TYPE" => "type"
+            "method.limit" => "search"
+            "SiteMissing" | "SiteAmbiguous" | "SiteChanged" | "SiteUnmapped" => "select"
+            _ => "elaborate"
+        }
+        g.code = e.code.clone()
+        g.detail = e.message.clone()
+    } else if g.blocked.len() != 0 {
+        g.code = "dependency.open"
+        g.detail = "required facts are open"
+    } else if admissible && t.observed.defined == .Some(false) {
+        g.code = "expression.undefined"
+        g.phase = "probe"
+    } else if admissible && t.observed.holds == .Some(false) &&
+              t.observed.lhs is .Some(lhs) && t.observed.rhs is .Some(rhs) {
+        g.status = .Falsified
+        g.phase = "probe"
+        g.probe_stop = "hit"
+        g.witness = .Some(.ClosedExpression { lhs: lhs.clone(), rhs: rhs.clone() })
+    } else if t.hole is .Some(h) {
+        g.status = .Hole
+        if h.text != "" { g.hole = .Some(h.text.clone()) }
+    } else if candidate is .Some(i) {
+        g.phase = "kernel"
+        if c.certify(scope,t.claim,i) is .Some((charge,hash)) {
+            g.status = .Proved
+            g.bill = .Some(charge)
+            g.certificate = .Some(move hash)
+            accepted = .Some(i)
+        } else { g.code = "kernel.refused" }
+    } else {
+        g.phase = "search"
+        g.code = "method.limit"
+        g.detail = "no checked derivation within the method bound"
+    }
+    let index = c.out.goals.len()
+    let rule = AppliedRule { owner: id, name: t.via.clone(), fields: t.fields.clone(),
+        inputs: t.inputs.clone(), premises: g.deps.clone(), conclusion: g.need.clone(), cases: t.cases,
+        certificate: g.certificate.clone(), reason: g.code.clone() }
+    if g.bill is .Some(cost) { rule.rows.push((0,0,0,cost.rows)) }
+    c.out.rules.push(move rule)
+    c.out.goals.push(move g)
+    Reference { name: t.name.clone(), claim: t.claim, fact: accepted, origin: .Some(index) }
+}

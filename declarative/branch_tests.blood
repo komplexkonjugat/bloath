@@ -1,0 +1,145 @@
+namespace oath.declarative
+
+test "utilization lemmas instantiate conditional imports and quarantine a missing override" {
+    let r = utilization()
+    r.sources.project.push(Source { name: "fields", text:
+        "lemma busy(p: Tree) requires zero: left(p) == nil;
+         ensures left(p) == nil; { finish by zero; }" })
+    let file = "import fields
+        lemma zero_busy(pair: Tree) requires idle: left(pair) == nil;
+        ensures left(pair) == nil; {
+            have checked: left(pair) == nil by fields.busy { p: pair } using [idle] where { zero by idle; };
+            finish by checked;
+        }"
+    let good = check(sample(file),r)?
+    assert good.verdict is .Proved && good.goals.len() == 4
+    let bad = check(sample(file.replace("zero by idle","zero by ?missing")),r)?
+    assert bad.verdict == .Unknown && bad.goals[1].status == .Hole
+    assert bad.goals[2].blocked == [bad.goals[1].id.clone()]
+    assert bad.goals[3].blocked == bad.goals[2].blocked
+    let swap = sample("lemma busy_total(busy: Tree, total: Tree)
+        ensures left(fork(busy,total)) == busy; { finish by compute; }
+        lemma projection(total: Tree, busy: Tree) ensures left(fork(busy,total)) == busy;
+        { finish by busy_total { busy: busy, total: total }; }")
+    assert check(swap,r)?.verdict is .Proved
+}
+
+test "utilization installed field applications check machine guards and report concrete premises" {
+    let r = utilization()
+    r.sources.installed = [
+        Source { name: "loops", text: "let idle = nil;" },
+        Source { name: "invariants", text: "lemma halving_count(steps: u8)
+            requires fit: steps <= 4; ensures steps <= 4; { finish by fit; }" },
+        Source { name: "reduction", text: "let origin = nil;" }
+    ]
+    r.roles.push(Role { name: "entry", claim: "2u8 <= 4" })
+    let file = "prelude words_v1
+        attach entry { finish by halve_count { steps: 2u8 } where { fit by word; }; }"
+    let ok = check(sample(file),r)?
+    assert ok.verdict is .Proved && ok.goals.len() == 3
+    let wrong = check(sample(file.replace("steps: 2u8","steps: 5u8")),r)?
+    assert wrong.verdict == .Unknown
+    assert wrong.goals[1].witness is .Some(.ClosedExpression { lhs: "5", rhs: "4" })
+    assert wrong.goals[2].blocked == [wrong.goals[1].id.clone()]
+    let overflow = check(sample(file.replace("steps: 2u8","steps: 255u8 + 3")),r)?
+    assert overflow.verdict == .Unknown && overflow.goals[1].code == "expression.undefined"
+}
+
+test "utilization attachment summaries and rewrites use the consumer site and exact endpoint" {
+    let r = utilization()
+    let site = Site { side: "ref", kind: "expr", quoted: Token { text: "first.busy" }, within: .Some("utilization") }
+    let anchor = Anchor { selector: site, claim: "left(fork(nil,nil)) == nil", term: "left(fork(nil,nil))" }
+    r.roles.push(Role { name: "entry", claim: anchor.claim.clone(), sites: [move anchor] })
+    let file = "attach entry {
+        summarize ref.expr `first.busy` within `utilization` as field by compute;
+        at ref.expr `first.busy` { finish by exact using [field]; }
+        rewrite field forward at ref.expr `first.busy`;
+        finish by refl;
+    }"
+    let good = check(sample(file),r)?
+    assert good.verdict is .Proved
+    let changed = check(sample(file.replace("within `utilization`","within `other`")),r)?
+    assert changed.verdict == .Unknown && changed.goals[0].code == "SiteMissing"
+    r.roles[0].claim = "nil == left(fork(nil,nil))"
+    let reverse = check(sample(file.replace("forward at ref.expr `first.busy`","backward at lhs")),r)?
+    assert reverse.verdict is .Proved
+    r.roles[0].claim = "left(fork(nil,nil)) == left(fork(nil,nil))"
+    let repeated = sample(file.replace("finish by refl","finish by compute"))
+    let ambiguous = check(repeated,r)?
+    assert ambiguous.verdict == .Unknown && ambiguous.goals[3].code == "SiteAmbiguous"
+    r.roles[0].sites[0].path = [0]
+    assert check(repeated,r)?.verdict is .Proved
+    r.roles[0].sites[0].path = [1,0]
+    let stale = check(repeated,r)?
+    assert stale.verdict == .Unknown && stale.goals[3].code == "SiteChanged"
+}
+
+test "utilization case splits and enumeration prove coverage before claiming a root" {
+    let r = utilization()
+    let file = sample("lemma busy_guard(active: bool) ensures active || !active; {
+        split active { true => { finish by logic; } false => { finish by logic; } }
+    }
+    lemma busy_cases(busy: u8) requires covered: busy == 0 || busy == 1;
+    ensures busy == busy; { finish by enumerate busy in 0..=1 by refl; }")
+    let shown = check(file,r)?
+    assert shown.verdict is .Proved && shown.goals.len() == 6
+    assert shown.goals[0].id == "utilization/busy_guard/@true/finish"
+    assert shown.goals[1].id == "utilization/busy_guard/@false/finish"
+    let missing = check(sample(file.text.replace("0..=1","0..=0")),r)?
+    assert missing.verdict == .Unknown
+}
+
+test "utilization zero split avoids parameter and natural fold binders in coverage" {
+    let file = sample("lemma nat_split_ok(a: Nat, n: Nat) ensures n == 0 || !(n == 0); {
+        split n == 0 { true => { finish by logic; } false => { finish by logic; } }
+    }")
+    let result = check(file,utilization())?
+    assert result.goals.len() == 3 && result.goals.all(|g| g.status == .Proved)
+    assert result.verdict is .Proved
+}
+
+test "utilization word applications convert guards and both polarities of nested propositions" {
+    let r = utilization()
+    let file = sample("lemma inc_id(x: u8) requires h: x + 1 == 3;
+        ensures x + 1 == 3; { finish by h; }
+        lemma increment() ensures 2u8 + 1 == 3; {
+            finish by inc_id { x: 2u8 } where { h by word; };
+        }")
+    let inc = check(file,r)?
+    assert inc.goals.len() == 3 && inc.goals.all(|g| g.status == .Proved)
+    assert inc.verdict is .Proved
+    let overflow = check(sample(file.text.replace("2u8","255u8")),r)?
+    assert overflow.verdict == .Unknown && overflow.goals[1].code == "expression.undefined"
+    assert overflow.goals[2].blocked == [overflow.goals[1].id.clone()]
+    let nested = check(sample("lemma busy_guard(x: u8)
+        requires h: x != 0 && (x == 0 || x + 1 == 3);
+        ensures x != 0 && (x == 0 || x + 1 == 3); { finish by h; }
+        lemma busy_step() ensures 2u8 != 0 && (2u8 == 0 || 2u8 + 1 == 3); {
+            finish by busy_guard { x: 2u8 } where { h by word; };
+        }"),r)?
+    assert nested.goals.len() == 3 && nested.goals.all(|g| g.status == .Proved)
+    assert nested.verdict is .Proved
+}
+
+test "utilization tree fields support witness introduction and structural fold induction" {
+    let file = sample("lemma field(p: Tree) ensures exists(x,left(p) == x); {
+        witness left(p) by refl;
+    }
+    fn copy(p: Tree) = fold(p,nil,t,left(t));
+    lemma keep(p: Tree) ensures copy(p) == p; {
+        induction p { nil => { finish by compute; } fork(a,b) => { finish by compute; } }
+    }")
+    let result = check(file,utilization())?
+    assert result.goals.len() == 5
+    assert result.goals[0].status == .Proved && result.goals[1].status == .Proved
+    assert result.goals[2].status == .Proved && result.goals[3].status == .Proved
+    assert result.goals[4].status == .Proved
+    assert result.verdict is .Proved
+    let goals = std.json.Value.parse(result.json_v2())?.get("targets")?.at(0)?.get("goals")?
+    let base = goals.at(2)?
+    let step = goals.at(3)?
+    assert base.get("id")?.as_str() == .Some("utilization/keep/@nil/finish")
+    assert step.get("id")?.as_str() == .Some("utilization/keep/@fork/finish")
+    assert base.get("vars")?.encode() == "[[\"p\",\"Tree\"]]"
+    assert step.get("vars")?.encode() == "[[\"p\",\"Tree\"],[\"a\",\"Tree\"],[\"b\",\"Tree\"]]"
+}

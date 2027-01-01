@@ -1,0 +1,58 @@
+namespace oath.declarative
+
+test "utilization machine safety precedes lifts, negation and short circuit" {
+    let d = Dag.new()
+    let env: Vec<Binding> = [d.variable("x",.Word(8,false),0)?]
+    let lifted = d.expression(env,"nat(x) + 1")?
+    let checked = d.expression(env,"nat(x + 1)")?
+    let top = d.add(.Top)
+    assert lifted.sort == .Nat && lifted.defined == top && checked.defined != top
+    let p = d.expression(env,"x / 0 == 0")?
+    let neg = d.expression(env,"!(x / 0 == 0)")?
+    assert p.defined == neg.defined && p.value != neg.value
+    assert d.observe(neg).defined == .Some(false)
+    let guard = d.expression(env,"true || x / 0 == 0")?
+    assert d.observe(guard).defined == .Some(true) && d.observe(guard).holds == .Some(true)
+    let and = d.expression(env,"false && x / 0 == 0")?
+    assert d.observe(and).defined == .Some(true) && d.observe(and).holds == .Some(false)
+    for bad in ["nat(x) + x","x + math.capacity(8)","int(x)","x == 256","x == 1i8",
+                "x >> 1u64","x + 1u16","1i16 < 2i32","nat(x).checked_add(1)"] {
+        assert (try d.expression(env,bad)) is .Err(Diagnostic { code: "E_TYPE" })
+    }
+    assert (try d.expression(env,"64 <= math.pow2(64)")) is .Err(Diagnostic { code: "method.limit" })
+}
+
+test "utilization scaled quotient preserves signedness, checked multiplication and wrapping" {
+    let d = Dag.new()
+    for source in ["2u8 * 100 / 4 == 50","255u8.wrapping_add(1) == 0","-7i8 / 2 == -3",
+                   "int(-1i16) < 0","int(-128i8) / int(-1i8) == 128","nat(255u8) + 1 == math.pow2(8)",
+                   "math.narrow(8,257) == 1","math.capacity(32) == 4294967295",
+                   "2u8 < 256u16","4u64 >> 1u8 == 2","-4i8 >> 1 == -2",
+                   "2u8.checked_mul(100).checked_div(4) == 50","1u8.wrapping_neg() == 255"] {
+        let x = d.expression([],source)?
+        assert d.observe(x).holds == .Some(true)
+    }
+    for source in ["3u8 * 100 == 44","127i8 + 1 == -128","-128i8 / -1 == -128",
+                   "4u8 >> 8 == 4","1u8.checked_neg() == 255"] {
+        let x = d.expression([],source)?
+        assert d.observe(x).defined == .Some(false)
+    }
+}
+
+test "utilization normalization emits checked selector computations independently of local evaluation" {
+    let subject = oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str("utilization"),
+        original: std.bytes.of_str("busy * 100 / elapsed"), linked: [], edits: [], candidate: [50],
+        released: [50], domain: [2,4], observation: std.bytes.of_str("percent"), external_policy: [] }
+    let d = Dag.new()
+    let ctx = d.add(.Top)
+    for text in ["2u64 * 100 / 4 == 50","2u8 <= 4","!(4u8 == 2)"] {
+        let value = d.expression([],text)?
+        let claim = d.holds(value)
+        let s = Search {}
+        let last = s.solve(mut d,ctx,claim) ?? fail std.Malformed { at: 1 }
+        let proof = s.proof.slice(last) ?? fail std.Malformed { at: 2 }
+        assert proof.facts.any(|f| f.rule is .Compute)
+        let step = LocalStep { claim, derivation: .Some(move proof) }
+        assert d.check_step(subject,subject,oath_kernel.WORK_CAP,step) == .Proved
+    }
+}

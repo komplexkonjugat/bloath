@@ -13,7 +13,7 @@ priv fn blob(mut b: Vec<u8>, x: [u8]) -> bool {
     true
 }
 
-priv fn descriptor(s: oath_kernel.Subject) -> Option<Vec<u8>> {
+fn descriptor(s: oath_kernel.Subject) -> Option<Vec<u8>> {
     let b: Vec<u8> = []
     match s.target {
         .SourceFragment => { b.push(0); b.push_u64_le(0) }
