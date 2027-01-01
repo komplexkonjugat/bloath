@@ -1,0 +1,115 @@
+namespace e2ev
+
+// Build evidence from the consumer graph, using the public kernel emitter.
+// The consumer below receives only the detached wire and pinned inputs.
+priv fn ground_pin(web: bool, bir33: bool, symbol: str, bir: [u8], image: [u8],
+                   library: Vec<oath_kernel.PublicFrame> = []) -> GroundPin fails { Refusal } {
+    let digest: Vec<u8> = [b for b in std.crypto.sha256(image)]
+    let p = GroundPin { web, bir33, symbol: symbol.clone(), bir: bir.to_vec(), digest: move digest, statements: [] }
+    let frames = library.clone()
+    frames.push(p.binding()?)
+    let statement = oath.declarative.Statement { expected: p.subject()?,
+        modules: [oath_kernel.PublicModule { frames: move frames }] }
+    p.statements = statement.encode() ?? fail ground_error("encode test statement")
+    p
+}
+
+priv fn ground_evidence(p: GroundPin, compact: bool) -> Vec<u8> fails { Refusal } {
+    let bad = ground_error("emit test proof")
+    let s = oath.declarative.decode_statement(p.statements.view_of()) ?? fail bad
+    let job = s.job() ?? fail bad
+    let work = oath_kernel.WORK_CAP
+    let wire = oath_kernel.emit_graph(work,job,s.modules) ?? fail bad
+    if compact {
+        return oath_kernel.encode_cert(job,s.expected,work,wire.proof.view_of(),[]) ?? fail bad
+    }
+    let packed = oath_kernel.pack_graph(oath_kernel.CODEC_D,work,wire.pin.view_of(),wire.proof.view_of()) ?? fail bad
+    let out = std.bytes.of_str("OKP1")
+    out.push_u32_le(packed.pin.len().to_u32())
+    out.append_move(move packed.pin)
+    out.append_move(move packed.proof)
+    let sum = std.crypto.sha256(out.view_of())
+    out.push_bytes(sum)
+    out
+}
+
+priv fn offline(args: Vec<str>, ok: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let exe = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath-e2ev")?
+    let cmd = std.sys.command(exe)
+    cmd.args = args.clone()
+    cmd.env = .Some(["PATH=/nonexistent"])
+    let out = std.sys.Process.run_status(cmd)?
+    if ok {
+        if !(out.status is .Code { code: 0 }) || !out.stdout.starts_with("CHECKED ") || out.stderr != "" {
+            let _ = dbg(out); assert false
+        }
+    } else {
+        assert out.status is .Code { code: 1 } && out.stdout == "" && out.stderr.starts_with("REJECTED ")
+    }
+}
+
+priv fn write_native(root: str, p: GroundPin, image: [u8], proof: [u8])
+    needs { std.sys.Fs } fails { std.sys.IoError }
+{
+    let profile = if p.web { "wasm-ground" } else { "native-ground" }
+    let target = if p.bir33 { "bir33" } else if p.web { "wasm" } else { "x64" }
+    let name = if p.web { "entry.wasm" } else { "entry.so" }
+    let file = if proof[2] == 80 { "proof.okp" } else { "proof.okc" }
+    std.sys.Fs.make_dir_all("$root/pin")?
+    std.sys.Fs.make_dir_all("$root/bundle")?
+    std.sys.Fs.write_atomic("$root/pin/selection",std.bytes.of_str("$profile-oks1\n$target\n${p.symbol}\n"))?
+    std.sys.Fs.write_atomic("$root/pin/optimized.bir",p.bir)?
+    std.sys.Fs.write_atomic("$root/pin/entry.sha256",p.digest)?
+    std.sys.Fs.write_atomic("$root/pin/statements.oks",p.statements)?
+    std.sys.Fs.write_atomic("$root/bundle/$name",image)?
+    std.sys.Fs.write_atomic("$root/bundle/$file",proof)?
+}
+
+@timeout(ms: 120000)
+test "native OKS1 ground pins require both a closed proof and the delivered object" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-native")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for ext in ["so","wasm"] {
+        let dir = compile_pair(temp.path(),"run_start",ext)?
+        let web = ext == "wasm"
+        let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+        let image = std.sys.Fs.read("$dir/optimized.$ext")?
+        let route = if web { "--wasm-ground" } else { "--native-ground" }
+        let work = oath_kernel.WORK_CAP
+        for bir33 in [false,true] {
+            let pin = ground_pin(web,bir33,"run_start",bir,image)?
+            assert pin.statements.view_of()[..6] == [79u8,75,83,1,78,1]
+            for compact in [false,true] {
+                let proof = ground_evidence(pin,compact)?
+                assert pin.verify(image,proof,work)? > 0
+                assert (try pin.verify(image,proof,0)).is_err()
+                let changed = pin.clone()
+                changed.bir33 = !bir33
+                assert (try changed.verify(image,proof,work)).is_err()
+                changed = pin.clone()
+                changed.symbol = "run_end"
+                assert (try changed.verify(image,proof,work)).is_err()
+                changed = pin.clone()
+                changed.statements[4] ^= 1
+                assert (try changed.verify(image,proof,work)).is_err()
+                let other = ground_pin(web,!bir33,"run_start",bir,image)?
+                assert (try other.verify(image,proof,work)).is_err()
+                let corrupt = proof.clone()
+                corrupt[corrupt.len()-33] ^= 1
+                corrupt.truncate(corrupt.len()-32)
+                let sum = std.crypto.sha256(corrupt.view_of())
+                corrupt.push_bytes(sum)
+                assert (try pin.verify(image,corrupt,work)).is_err()
+                let root = "$dir/$bir33-$compact"
+                write_native(root,pin,image,proof)?
+                let args: Vec<str> = [route.clone(),"$root/pin","$root/bundle","--cached","--oks1"]
+                offline(args,true)?
+                let changed_image = replace_byte(image,image.len()-1,image[image.len()-1]^1)
+                write_native(root,pin,changed_image,proof)?
+                offline(args,false)?
+            }
+        }
+    }
+}
