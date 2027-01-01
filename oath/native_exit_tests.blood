@@ -1,0 +1,120 @@
+namespace oath
+
+// The shortcut and modifier records follow the same keyboard-event
+// boundary as carbon_mods. Blood character literals are u32 scalars.
+@timeout(secs: 120)
+test "native typed exits keep tuple positions and scalar widths" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.translate"
+    let head = "namespace keys
+        @oath fn translate(k: u32, pair: (u8,u8), code: u16, stamp: i64, tick: u64) -> (u32,u8,u8,u16,i64,u64) {
+            let (lo,hi) = pair"
+    let p = boundary_program("$head
+        let key = if k == 'x' { 'X' } else { k }
+        (key,lo,hi,code,stamp,tick) }",name)?
+    let expr = "$head
+        if k != 'x' { return (k,lo,hi,code,stamp,tick) }
+        ('X',lo,hi,code,stamp,tick) }"
+    let q = boundary_program(expr,name)?
+    let a = boundary_receipt(p,q,"translate")?
+    refuse_boundary(p,boundary_program(expr.replace(",lo,hi,",",hi,lo,"),name)?,a)?
+}
+
+@timeout(secs: 120)
+test "native typed exits preserve optional key tags and payloads" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.optional"
+    let head = "namespace keys
+        @oath fn optional(key: Option<u32>) -> Option<u32> {"
+    let p = boundary_program("$head match key { .Some(k) => .Some(k), .None => .None } }",name)?
+    let expr = "$head if key is .Some(k) { return .Some(k) }; .None }"
+    let q = boundary_program(expr,name)?
+    let a = boundary_receipt(p,q,"optional")?
+    refuse_boundary(p,boundary_program(expr.replace(".None }",".Some(0) }"),name)?,a)?
+}
+
+@timeout(secs: 120)
+test "native typed exits check discriminants and projected fields after match" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.route"
+    let head = "namespace keys
+        struct Shortcut { mods: u32, key: u32 }
+        enum Action { Start(u32), Stop(u32), Cancel }
+        @oath fn route(a: Action, fallback: Shortcut) -> Action {"
+    let p = boundary_program("$head
+        let s = match a {
+            .Start(k) => Shortcut { mods: fallback.mods, key: k },
+            .Stop(k) => Shortcut { mods: fallback.mods, key: k },
+            .Cancel => fallback
+        }
+        .Start(s.key) }",name)?
+    let expr = "$head
+        if a is .Start(k) { return .Start(k) }
+        if a is .Stop(k) { return .Start(k) }
+        .Start(fallback.key) }"
+    let q = boundary_program(expr,name)?
+    let a = boundary_receipt(p,q,"route")?
+    refuse_boundary(p,boundary_program(expr.replace(".Start(fallback.key)",".Stop(fallback.key)"),name)?,a)?
+}
+
+@timeout(secs: 120)
+test "native typed exits distinguish normal error payload and assertion trap" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.register"
+    let head = "namespace keys
+        struct Failed { key: u32 }
+        @oath fn register(key: u32, busy: bool) -> u32 fails { Failed } {"
+    let p = boundary_program("$head if busy { fail Failed { key } }; key }",name)?
+    let expr = "$head if !busy { return key }; fail Failed { key } }"
+    let q = boundary_program(expr,name)?
+    let a = boundary_receipt(p,q,"register")?
+    for changed in [expr.replace("fail Failed { key }","fail Failed { key: 0 }"),
+                    expr.replace("!busy","busy"),expr.replace("fail Failed { key }","assert !busy; fail Failed { key }")] {
+        refuse_boundary(p,boundary_program(changed,name)?,a)?
+    }
+}
+
+@timeout(secs: 120)
+test "native typed exits keep outer requires and discharge assertions and postconditions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.active"
+    let head = "namespace keys
+        @oath fn active(mods: u32, enabled: bool) -> bool requires enabled ensures { r => r }"
+    let expr = "$head { assert enabled; enabled }"
+    let p = boundary_program(expr,name)?
+    let q = boundary_program("$head { true }",name)?
+    let a = boundary_receipt(p,q,"active")?
+    for changed in [expr.replace("assert enabled","assert !enabled"),expr.replace("requires enabled",""),
+                    expr.replace("r => r","r => !r")] {
+        refuse_boundary(p,boundary_program(changed,name)?,a)?
+    }
+    let broken = boundary_program(expr.replace("assert enabled","assert !enabled"),name)?
+    refuse_boundary(broken,broken,a)?
+}
+
+@timeout(secs: 120)
+test "native typed exits execute deferred stores in reverse order before the join" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.cleanup"
+    let head = "namespace keys
+        @oath fn cleanup(key: u32, pressed: bool) -> u32 {"
+    let p = boundary_program("$head if pressed { key } else { 0 } }",name)?
+    let expr = "$head let out = 0u32
+        if pressed {
+            defer { out = key }
+            defer { out = 1 }
+        }
+        out }"
+    let q = boundary_program(expr,name)?
+    let a = boundary_receipt(p,q,"cleanup")?
+    for changed in [expr.replace("defer { out = key }",""),
+                    expr.replace("out = key","out = 2").replace("out = 1","out = key").replace("out = 2","out = 1")] {
+        refuse_boundary(p,boundary_program(changed,name)?,a)?
+    }
+}
