@@ -37,21 +37,31 @@ jobs:
           full_ci() { echo 'docs_only=false' >> "$GITHUB_OUTPUT"; exit 0; }
           # Only a PR merge has a tested base in this depth-two checkout.
           git rev-parse --verify -q HEAD^2 >/dev/null || full_ci
-          # Inspect both paths of a rename, including deletions and unusual names.
-          git diff --no-renames --name-only -z HEAD^1 HEAD -- > "$RUNNER_TEMP/paths" || full_ci
-          mapfile -d '' -t paths < "$RUNNER_TEMP/paths"
-          if [[ ${#paths[@]} == 0 ]]; then full_ci; fi
-          for path in "${paths[@]}"; do
+          # Each raw record has two NUL-delimited fields: modes and change, then path.
+          # Check both sides of renames and reject symlinks even when deleted.
+          git diff --no-renames --raw -z HEAD^1 HEAD -- > "$RUNNER_TEMP/paths" || full_ci
+          regular='^:(100644|000000) (100644|000000) '
+          paths=()
+          while IFS= read -r -d '' change; do
+            IFS= read -r -d '' path || full_ci
+            [[ ! -L "$path" && "$change" =~ $regular ]] || full_ci
             case "$path" in
-              *.blood|*.lean|*.proof|*.oath|*.lock|*.patch|*.yml|*.yaml|lake*|*/lake*) full_ci ;;
-              *.md|docs/*|editors/*|.gitignore) ;;
+              # The archive embeds OFFLINE.md and replay checks the golden goals.
+              docs/OFFLINE.md|docs/goals/*|lake*|*/lake*) full_ci ;;
+              README.md|DESIGN.md|LICENSE|.gitignore|kernel/RULES.md|lean/README.md) ;;
+              docs/*.md|editors/*.md) ;;
+              release-examples/*/README.md) [[ "$path" =~ ^release-examples/([^/]+/){1,2}README\.md$ ]] || full_ci ;;
+              editors/vim/ftdetect/*.vim|editors/vim/ftplugin/*.vim|editors/vim/syntax/*.vim) ;;
+              editors/vscode/language-configuration.json|editors/vscode/syntaxes/*.tmLanguage.json) ;;
               *) full_ci ;;
             esac
-          done
+            paths+=("$path")
+          done < "$RUNNER_TEMP/paths"
+          if [[ ${#paths[@]} == 0 ]]; then full_ci; fi
 
           git diff --check HEAD^1 HEAD --
           for path in "${paths[@]}"; do
-            [[ "$path" == *.md && -f "$path" && ! -L "$path" ]] || continue
+            [[ "$path" == *.md && -f "$path" ]] || continue
             printf 'Checking Markdown: %q\n' "$path"
             test -s "$path"
             iconv -f UTF-8 -t UTF-8 < "$path" > /dev/null
