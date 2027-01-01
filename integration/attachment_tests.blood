@@ -75,7 +75,7 @@ test "external derivations prove two compound domains and replay with no search"
 
         // Replace individual proof tables and recompute all checksums.
         // A fresh kernel check must still fail on each zero-budget hit.
-        let m = oath.proof.decode_surface_module(std.sys.Fs.read("$cached.oks")?.view_of())?
+        let m = oath.proof.decode_statements(std.sys.Fs.read("$cached.oks")?.view_of())?[0].spec
         let raw = oath.proof.open_graph_certificate(std.sys.Fs.read("$cached.okp")?.view_of())?
         let x = oath.proof.expand_streams(raw)?
         let tables = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs

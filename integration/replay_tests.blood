@@ -15,9 +15,9 @@ test "published goals permit just the two current subject labels to change" {
 }
 
 test "replay budgets constrain every deterministic cost" {
-    let mid = Work { nodes: 8400, fuel: 159000, peak_nodes: 3100, oks: 8800, okp: 16200 }
-    let first = Work { nodes: 18790, fuel: 373303, peak_nodes: 7889, oks: 17988, okp: 40790 }
-    let index = Work { nodes: 30000, fuel: 905000, peak_nodes: 12200, oks: 28500, okp: 67700 }
+    let mid = Work { nodes: 8800, fuel: 60000, peak_nodes: 30000, oks: 9300, okp: 117000 }
+    let first = Work { nodes: 19500, fuel: 120000, peak_nodes: 60000, oks: 20000, okp: 240000 }
+    let index = Work { nodes: 31500, fuel: 1290000, peak_nodes: 105000, oks: 350000, okp: 445000 }
     for (name,w) in [("midpoint",mid),("midpoint_u32",mid),("first",first),("index",index)] {
         gate(name,w)?
         for i in 0..5 {

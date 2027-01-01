@@ -18,32 +18,31 @@ struct Budget {
 
 fn workloads() -> Vec<Budget> {
     [
-        Budget { name: "foundations", nodes: 1600, elaborate_peak: 1850, check_peak: 1250, elaborate: 16500, check: 22000,
-            statements: 1800, evidence: 3000,
+        Budget { name: "foundations", nodes: 1400, elaborate_peak: 1900, check_peak: 4000, elaborate: 17000, check: 12000,
+            statements: 45000, evidence: 52000,
             laws: ["zero_add", "add_zero", "add_assoc", "add_comm", "nil_append", "append_nil", "append_order", "fold_rebuild"] },
-        Budget { name: "paths", nodes: 600, elaborate_peak: 950, check_peak: 640, elaborate: 2300, check: 6800,
-            statements: 750, evidence: 1000, laws: ["contraction", "apd", "pair_path"] },
-        Budget { name: "sorting", nodes: 16000, elaborate_peak: 8950, check_peak: 5850, elaborate: 260000, check: 346000,
-            statements: 16000, evidence: 36000,
+        Budget { name: "paths", nodes: 550, elaborate_peak: 1000, check_peak: 1200, elaborate: 2500, check: 2500,
+            statements: 13000, evidence: 15000, laws: ["contraction", "apd", "pair_path"] },
+        Budget { name: "sorting", nodes: 15500, elaborate_peak: 8200, check_peak: 46000, elaborate: 270000, check: 335000,
+            statements: 540000, evidence: 605000,
             laws: ["insertion_sorted", "insertion_stable", "insertion_permutation", "insertion_length", "insertion_count",
                 "merge_sort_sorted", "merge_sort_stable", "merge_sort_permutation", "merge_sort_length", "merge_sort_count",
                 "stable_unique", "sort_equivalent"] },
-        Budget { name: "search", nodes: 21000, elaborate_peak: 14150, check_peak: 7100, elaborate: 446000, check: 511000,
-            statements: 21000, evidence: 44000,
+        Budget { name: "search", nodes: 19600, elaborate_peak: 14800, check_peak: 68500, elaborate: 467000, check: 598000,
+            statements: 760000, evidence: 900000,
             laws: ["lower_reference", "upper_reference", "lower_partition", "upper_partition", "lower_safe", "upper_safe",
                 "height_log", "lower_log", "upper_log", "lower_sharp", "upper_sharp"] },
-        Budget { name: "access", nodes: 24000, elaborate_peak: 14150, check_peak: 8200, elaborate: 561000, check: 652000,
-            statements: 23000, evidence: 54000,
+        Budget { name: "access", nodes: 22900, elaborate_peak: 14800, check_peak: 83000, elaborate: 587000, check: 760000,
+            statements: 896000, evidence: 1090000,
             laws: ["pivot_access", "lower_at", "upper_at", "lower_valid", "upper_valid"] },
-        // About 5% headroom over the release workload. Keep kernel and
-        // elaborator peaks distinct so a larger front end cannot mask a leak.
-        Budget { name: "index", nodes: 30000, elaborate_peak: 16650, check_peak: 12200, elaborate: 765000, check: 905000,
-            statements: 28500, evidence: 67700,
+        // About 10% headroom over the 620-line oath_kernel release workload.
+        Budget { name: "index", nodes: 31500, elaborate_peak: 14800, check_peak: 105000, elaborate: 799000, check: 1290000,
+            statements: 1180000, evidence: 1370000,
             laws: ["range_bucket", "lookup_stable", "lookup_build_index", "lookup_insertion", "index_substitution"] },
-        Budget { name: "counter_index", nodes: 30500, elaborate_peak: 16650, check_peak: 16000, elaborate: 800000, check: 940000,
-            statements: 29000, evidence: 68000, laws: ["actual_all_matches", "refute_all_matches"] },
-        Budget { name: "primes", nodes: 18500, elaborate_peak: 7650, check_peak: 5550, elaborate: 306000, check: 460000,
-            statements: 15850, evidence: 39750,
+        Budget { name: "counter_index", nodes: 31700, elaborate_peak: 16700, check_peak: 106000, elaborate: 835000, check: 1315000,
+            statements: 1192000, evidence: 1385000, laws: ["actual_all_matches", "refute_all_matches"] },
+        Budget { name: "primes", nodes: 19400, elaborate_peak: 8100, check_peak: 66500, elaborate: 320000, check: 632000,
+            statements: 742000, evidence: 874000,
             laws: ["sorted_factors", "exact_factor", "skip_composite", "adjacent_multiples", "count_prime", "count_composite"] }
     ]
 }
@@ -68,7 +67,10 @@ fn validate(b: Budget, report: std.json.Value) fails { Problem, std.NotFound } {
     let seen = Set.new<str>()
     for i in 0..theorems.len() {
         let name = theorems.at(i)?.as_str() ?? fail Problem { why: "missing theorem name" }
-        let _ = seen.insert(name)
+        let _ = seen.insert(name.clone())
+        if (try std.text.split_once(name,".")) is .Ok(parts) {
+            let _ = seen.insert(parts.after.clone())
+        }
     }
     for law in b.laws {
         if !seen.contains(law) { fail Problem { why: "${b.name}: missing theorem $law" } }

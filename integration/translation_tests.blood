@@ -228,7 +228,7 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
     assert std.sys.Fs.read(file)? == std.sys.Fs.read("$stage/checker")?
     assert std.sys.Fs.read("$root/LICENSE")? == std.sys.Fs.read("LICENSE")?
     let readme = std.sys.Fs.read_text("$root/README.md")?
-    assert readme.contains("OATH_REPLAY") && readme.contains("--compact") && readme.contains("--ocv") &&
+    assert readme.contains("OATH_REPLAY") && readme.contains("proofs/combined.okp") && readme.contains("--ocv") &&
         readme.contains("--native-ground") && readme.contains("--wasm-ground")
 }
 

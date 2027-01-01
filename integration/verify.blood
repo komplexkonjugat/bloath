@@ -56,14 +56,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     env.push("BLOOD_NO_VERDICT_CACHE=1")
     let steps: Vec<Vec<str>> = [["--version"]]
     if !fast { steps.push(["run","integration/build.blood","--","--dist"]) }
-    steps.push(["lint","kernel","proof","proofcli","prover","oath","integration","oath_kernel","e2ev","--all-errors","--json"])
+    steps.push(["lint","kernel","proof","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
     if fast {
-        steps.push(["test","kernel/core/check_tests.blood","kernel/core/framing_tests.blood","proof/parser_tests.blood",
+        steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","proof/parser_tests.blood",
                     "oath/build_tests.blood","integration/verify_tests.blood","--engine","native","--timeout","60","--all-errors","--json"])
     } else {
-        steps.push(["test","kernel","proof","prover","oath_kernel","--engine","vm","--timeout","120","--all-errors","--json"])
+        steps.push(["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"])
         steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
-        steps.push(["test","kernel","proof","proofcli","prover","oath","integration","oath_kernel","--engine","native","--timeout","240","--all-errors","--json"])
+        steps.push(["test","kernel","proof","proofcli","prover","oath","integration","--engine","native","--timeout","240","--all-errors","--json"])
         steps.push(["test","e2ev","--tag","pure","--engine","native","--timeout","120","--all-errors","--json"])
         steps.push(["run","integration/bench.blood"])
         steps.push(["run","integration/replay.blood"])

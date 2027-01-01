@@ -737,7 +737,7 @@ bloath build . -o checked --require-translation x86_64 \"$$native_pin\" \"$$nati
 ## Run `oath-replay` offline
 
 ```sh
-env -i PATH=/nonexistent bin/oath-replay --compact proofs/combined.pin proofs/combined.okp
+env -i PATH=/nonexistent bin/oath-replay proofs/combined.okp
 env -i PATH=/nonexistent bin/oath-replay --ocv failure.ocv failure.bir \\
   --entry oath_input:PKG.FN --platform x86_64-unknown-linux-gnu \\
   --binding \"$$subject\" --point '[0]' --contract
