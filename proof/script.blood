@@ -1,0 +1,198 @@
+/// Declarative proof syntax. Roles and sites are requests for the consumer
+/// to resolve. None of the names here introduce assumptions.
+namespace oath.proof
+
+pub struct Site { side: Token, kind: Token, quoted: Token, within: Option<Token> = .None }
+pub struct Field { name: Token, at: Position, value: u64 }
+pub struct Premise { name: Token, reason: u64 }
+pub enum Reason {
+    Hole(Token)
+    Apply { method: Token, fields: Vec<Field>, using: Option<Vec<Token>>, overrides: Vec<Premise> }
+}
+pub struct Summary { site: Site, name: Token, reason: u64 }
+pub struct ScriptBlock { role: Token, summaries: Vec<Summary>, finish: u64 }
+pub struct Script {
+    prelude: Option<Token> = .None
+    imports: Vec<Token> = []
+    blocks: Vec<ScriptBlock> = []
+    // Indices point into this postorder arena, including every override.
+    // A missing `using` clause and `using []` have different meanings.
+    reasons: Vec<Reason> = []
+}
+
+// Inspect only the leading tokens. An import prefix is shared with term
+// files, including `derive` requests. Commit before lexing the first body.
+priv fn script_prefix(source: str) -> bool {
+    let pos = Cursor {}
+    loop {
+        pos.skip(source)
+        let word = pos.identifier(source)
+        if word == "prelude" { return true }
+        if word != "import" && word != "attach" { return false }
+        pos.skip(source)
+        let _ = pos.identifier(source)
+        pos.skip(source)
+        if pos.i == source.len { return false }
+        if word == "attach" { return source.byte(pos.i) == '{' }
+        if source.byte(pos.i) == ';' { pos.i += 1 }
+    }
+}
+
+priv fn Parser.identifier(mut p: Parser) -> Token fails { Diagnostic } {
+    let token = p.tokens[p.i]
+    if token.text == "" || token.text == "_" || !starts_name(token.text.byte(0)) {
+        fail problem(token.at,"syntax","expected an identifier")
+    }
+    p.i += 1
+    token.clone()
+}
+
+priv fn Parser.reference(mut p: Parser) -> Token fails { Diagnostic } {
+    let name = p.identifier()?
+    if p.eat(".") {
+        let member = p.identifier()?
+        name.text = qualified(name.text,member.text)
+    }
+    name
+}
+
+priv fn Parser.header_name(mut p: Parser) -> Token fails { Diagnostic } {
+    let name = p.identifier()?
+    if !p.eat(";") && !p.sees("") && p.at().line == name.at.line {
+        fail problem(p.at(),"syntax","expected a line break after `${name.text}`")
+    }
+    name
+}
+
+priv fn Parser.quoted(mut p: Parser) -> Token fails { Diagnostic } {
+    let token = p.tokens[p.i]
+    if !token.text.starts_with("`") || token.text.len == 2 {
+        fail problem(token.at,"syntax","expected a nonempty backtick selector")
+    }
+    let text = token.text[1..token.text.len-1].clone().replace("``","`")
+    p.i += 1
+    Token { at: token.at, text }
+}
+
+priv fn Parser.site(mut p: Parser) -> Site fails { Diagnostic } {
+    let side = p.identifier()?
+    if !(side.text is "ref" | "impl") { fail problem(side.at,"syntax","expected `ref` or `impl`") }
+    p.expect(".")?
+    let kind = p.identifier()?
+    if !(kind.text is "loop" | "bounds" | "read" | "expr" | "call") {
+        fail problem(kind.at,"syntax","expected `loop`, `bounds`, `read`, `expr` or `call`")
+    }
+    let quoted = p.quoted()?
+    let site = Site { side, kind, quoted }
+    if p.eat("within") { site.within = .Some(p.quoted()?) }
+    site
+}
+
+priv fn Parser.fields(mut p: Parser) -> Vec<Field> fails { Diagnostic } {
+    let fields: Vec<Field> = []
+    if !p.eat("{") { return fields }
+    let seen = Set.new<str>()
+    loop {
+        let name = p.identifier()?
+        if !seen.insert(name.text.clone()) { fail problem(name.at,"name","duplicate field `${name.text}`") }
+        p.expect(":")?
+        let at = p.at()
+        let text = p.tokens[p.i].text
+        if text == "" || !std.text.is_ascii_digit(text.byte(0)) || text.ends_with("_") || text.contains("__") ||
+           text.starts_with("0x") || text.starts_with("0X") {
+            fail problem(at,"syntax","expected a decimal natural literal")
+        }
+        let value = text.replace("_","").parse_u64() ?? fail problem(at,"limit","natural literal too large")
+        p.i += 1
+        fields.push(Field { name, at, value })
+        if !p.eat(",") || p.sees("}") { break }
+    }
+    p.expect("}")?
+    fields
+}
+
+priv fn Parser.reason(mut p: Parser, mut reasons: Vec<Reason>) -> u64 fails { Diagnostic } {
+    p.expect("by")?
+    if p.depth >= MAX_NESTING { fail problem(p.at(),"limit","reason nesting limit exceeded") }
+    p.depth += 1
+    defer { p.depth -= 1 }
+    let at = p.at()
+    if p.eat("?") {
+        let name = if p.at().offset == at.offset+1 && !p.sees(";") && !p.sees("") { p.identifier()?.text } else { "" }
+        reasons.push(.Hole(Token { at, text: name }))
+        return reasons.len()-1
+    }
+    let method = p.reference()?
+    let fields = p.fields()?
+    let using: Option<Vec<Token>> = .None
+    if p.eat("using") {
+        p.expect("[")?
+        let names: Vec<Token> = []
+        if !p.sees("]") {
+            names.push(p.reference()?)
+            while p.eat(",") { names.push(p.reference()?) }
+        }
+        p.expect("]")?
+        using = .Some(move names)
+    }
+    let overrides: Vec<Premise> = []
+    if p.eat("where") {
+        p.expect("{")?
+        let seen = Set.new<str>()
+        loop {
+            let name = p.identifier()?
+            if !seen.insert(name.text.clone()) { fail problem(name.at,"name","duplicate premise `${name.text}`") }
+            let reason = p.reason(mut reasons)?
+            p.expect(";")?
+            overrides.push(Premise { name, reason })
+            if p.eat("}") { break }
+        }
+    }
+    reasons.push(.Apply { method, fields, using, overrides })
+    reasons.len()-1
+}
+
+fn script_at(source: str, origin: Position, limit: u64) -> Option<Script> fails { Diagnostic } {
+    if source.len > MAX_BYTES { fail problem(origin,"limit","oversized proof attachment") }
+    if !script_prefix(source) { return .None }
+    let p = Parser { tokens: scan_tokens(source,origin,limit,.Script)? }
+    let file = Script {}
+    if p.eat("prelude") { file.prelude = .Some(p.header_name()?) }
+    let imports = Set.new<str>()
+    while p.eat("import") {
+        let name = p.header_name()?
+        if !imports.insert(name.text.clone()) { fail problem(name.at,"import","duplicate direct import `${name.text}`") }
+        file.imports.push(move name)
+    }
+    let roles = Set.new<str>()
+    if p.sees("") { fail problem(p.at(),"syntax","expected an attachment") }
+    while !p.sees("") {
+        p.expect("attach")?
+        let role = p.identifier()?
+        if !roles.insert(role.text.clone()) { fail problem(role.at,"name","duplicate attachment `${role.text}`") }
+        p.expect("{")?
+        let summaries: Vec<Summary> = []
+        let names = Set.new<str>()
+        while p.eat("summarize") {
+            let site = p.site()?
+            p.expect("as")?
+            let name = p.identifier()?
+            if !names.insert(name.text.clone()) { fail problem(name.at,"name","duplicate summary `${name.text}`") }
+            let reason = p.reason(mut file.reasons)?
+            p.expect(";")?
+            summaries.push(Summary { site, name, reason })
+        }
+        p.expect("finish")?
+        let finish = p.reason(mut file.reasons)?
+        p.expect(";")?
+        p.expect("}")?
+        file.blocks.push(ScriptBlock { role, summaries, finish })
+    }
+    .Some(move file)
+}
+
+/// `None` selects the term grammar. A malformed declarative file always
+/// returns its own diagnostic, even before its imports have been resolved.
+pub fn parse_script(source: str) -> Option<Script> fails { Diagnostic } {
+    script_at(source,Position {},MAX_TOKENS)?
+}

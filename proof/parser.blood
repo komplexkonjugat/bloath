@@ -13,16 +13,16 @@ struct Parser {
     declarations: u64 = oath.surface.MAX_DECLARATIONS
 }
 
-priv fn Parser.at(p: Parser) -> Position { p.tokens[p.i].at }
-priv fn Parser.sees(p: Parser, text: str) -> bool { p.tokens[p.i].text == text }
+fn Parser.at(p: Parser) -> Position { p.tokens[p.i].at }
+fn Parser.sees(p: Parser, text: str) -> bool { p.tokens[p.i].text == text }
 
-priv fn Parser.eat(mut p: Parser, text: str) -> bool {
+fn Parser.eat(mut p: Parser, text: str) -> bool {
     if !p.sees(text) { return false }
     p.i += 1
     true
 }
 
-priv fn Parser.expect(mut p: Parser, text: str) fails { Diagnostic } {
+fn Parser.expect(mut p: Parser, text: str) fails { Diagnostic } {
     if !p.eat(text) {
         let found = if p.sees("") { "end of file" } else { "`${p.tokens[p.i].text}`" }
         fail problem(p.at(), "syntax", "expected `$text`, found $found")
