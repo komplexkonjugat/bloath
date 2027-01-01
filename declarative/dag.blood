@@ -1,0 +1,141 @@
+namespace oath.declarative
+
+/// Children are earlier arena indices. Variable, relation and provider
+/// numbers are literals. Fold binds its variable only in the step body.
+@derive(Copy)
+pub enum Expr {
+    Nil
+    Var(u16)
+    Fork(u32,u32)
+    Left(u32)
+    Right(u32)
+    Select(u32,u32,u32)
+    Fold(u32,u32,u32,u16)
+    Top
+    Bottom
+    Equal(u32,u32)
+    Both(u32,u32)
+    Either(u32,u32)
+    Implies(u32,u32)
+    All(u32,u16)
+    Exists(u32,u16)
+    Provider(u32,u16)
+    Relation(u32,u16)
+    ExistsRelation(u32,u16)
+}
+
+@derive(Copy, Eq, Hash)
+struct Node {
+    op: u8
+    a: u32 = 0
+    b: u32 = 0
+    c: u32 = 0
+    index: u16 = 0
+}
+
+priv fn Expr.node(x: Expr) -> Node {
+    match x {
+        .Nil => Node { op: 0 }
+        .Var(index) => Node { op: 1, index }
+        .Fork(a,b) => Node { op: 2, a, b }
+        .Left(a) => Node { op: 3, a }
+        .Right(a) => Node { op: 4, a }
+        .Select(a,b,c) => Node { op: 5, a, b, c }
+        .Fold(a,b,c,index) => Node { op: 6, a, b, c, index }
+        .Top => Node { op: 7 }
+        .Bottom => Node { op: 8 }
+        .Equal(a,b) => Node { op: 9, a, b }
+        .Both(a,b) => Node { op: 10, a, b }
+        .Either(a,b) => Node { op: 11, a, b }
+        .Implies(a,b) => Node { op: 12, a, b }
+        .All(a,index) => Node { op: 13, a, index }
+        .Exists(a,index) => Node { op: 14, a, index }
+        .Provider(a,index) => Node { op: 15, a, index }
+        .Relation(a,index) => Node { op: 18, a, index }
+        .ExistsRelation(a,index) => Node { op: 19, a, index }
+    }
+}
+
+fn arity(op: u8) -> u8 {
+    match op {
+        0 | 1 | 7 | 8 => 0
+        2 | 9 | 10 | 11 | 12 => 2
+        5 | 6 => 3
+        _ => 1
+    }
+}
+
+pub struct Dag {
+    nodes: Vec<Node> = []
+    vars: Vec<u64> = []
+    priv ids: Map<Node,u32> = Map.new()
+}
+
+pub fn Dag.new() -> Dag { Dag {} }
+
+/// Invalid edges propagate an out-of-range reference. They can never
+/// become valid by appending more nodes. Each job has its own row limit.
+pub const INVALID: u32 = 0xffffffff
+
+pub fn Dag.add(mut d: Dag, expr: Expr) -> u32 {
+    let n = expr.node()
+    if d.ids.get_cloned(n) is .Some(i) { return i }
+    let size = d.nodes.len()
+    let k = arity(n.op)
+    if size >= INVALID.to_u64() || (n.index >= 64 && n.op != 15) ||
+       (k >= 1 && n.a.to_u64() >= size) || (k >= 2 && n.b.to_u64() >= size) ||
+       (k >= 3 && n.c.to_u64() >= size) { return INVALID }
+    let free = 0u64
+    if n.op == 1 { free = 1u64 << n.index.to_u64() }
+    if k >= 1 { free |= d.vars[n.a.to_u64()] }
+    if k >= 2 { free |= d.vars[n.b.to_u64()] }
+    if k >= 3 {
+        let body = d.vars[n.c.to_u64()]
+        if n.op == 6 { body &= ~(1u64 << n.index.to_u64()) }
+        free |= body
+    }
+    if n.op is 13 | 14 { free &= ~(1u64 << n.index.to_u64()) }
+    d.ids.insert(n,size.to_u32())
+    d.nodes.push(n)
+    d.vars.push(free)
+    size.to_u32()
+}
+
+/// A separate local numbering per frame, extended only in the private
+/// suffix during proof emission. Visit children in syntax order, so arena
+/// allocation order and unreachable expressions cannot affect the wire.
+struct Layout {
+    ids: Map<u32,u16> = Map.new()
+    order: Vec<u32> = []
+    rows: Vec<oath_kernel.WireRow> = []
+}
+
+fn Layout.local(mut l: Layout, d: Dag, root: u32) -> Option<u16> {
+    if root.to_u64() >= d.nodes.len() { return .None }
+    if l.ids.get_cloned(root) is .Some(i) { return .Some(i) }
+    let stack: Vec<(u32,bool)> = [(root,false)]
+    while stack.len() > 0 {
+        let (id,ready) = stack.pop() ?? return .None
+        if l.ids.contains(id) { continue }
+        let n = d.nodes[id.to_u64()]
+        let k = arity(n.op)
+        if !ready && k > 0 {
+            if stack.len() >= 3*oath_kernel.CAP { return .None }
+            stack.push((id,true))
+            if k >= 3 { stack.push((n.c,false)) }
+            if k >= 2 { stack.push((n.b,false)) }
+            stack.push((n.a,false))
+            continue
+        }
+        if l.rows.len() >= oath_kernel.CAP { return .None }
+        let r = oath_kernel.WireRow { op: n.op }
+        if n.op == 1 { r.a = n.index }
+        if k >= 1 { r.a = l.ids.get_cloned(n.a) ?? return .None; r.b = n.index }
+        if k >= 2 { r.b = l.ids.get_cloned(n.b) ?? return .None }
+        if k >= 3 { r.c = l.ids.get_cloned(n.c) ?? return .None; r.d = n.index }
+        l.ids.insert(id,l.rows.len().to_u16())
+        l.order.push(id)
+        l.rows.push(r)
+    }
+    l.ids.get_cloned(root)
+}
