@@ -48,7 +48,7 @@ jobs:
             case "$path" in
               # The archive embeds OFFLINE.md and replay checks the golden goals.
               docs/OFFLINE.md|docs/goals/*|lake*|*/lake*) full_ci ;;
-              README.md|DESIGN.md|LICENSE|.gitignore|kernel/RULES.md|lean/README.md) ;;
+              README.md|DESIGN.md|.gitignore|kernel/RULES.md|lean/README.md) ;;
               docs/*.md|editors/*.md) ;;
               release-examples/*/README.md) [[ "$path" =~ ^release-examples/([^/]+/){1,2}README\.md$ ]] || full_ci ;;
               editors/vim/ftdetect/*.vim|editors/vim/ftplugin/*.vim|editors/vim/syntax/*.vim) ;;
