@@ -20,7 +20,7 @@ priv fn live_compare(root: str, native: str, web: str, ok: bool)
 {
     let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath")?
     let lean = std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("${test_root()}/lean/.lake/build/bin/oath-replay")?
-    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/e2ev")?
+    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath-e2ev")?
     assert lean != blood
     let json = ""
     let output = "$root/checked"

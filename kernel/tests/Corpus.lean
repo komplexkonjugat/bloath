@@ -1,10 +1,10 @@
 import Lean.Data.Json
-import Oath.GraphFrame
+import Oath.BIR.KernelWire
 import OathKernel.Codec
 import OathKernel.Dependent.Graph
 
 /- From lean/:
-   lake build OathKernel Oath.GraphFrame
+   lake build OathKernel Oath.BIR.KernelWire
    lake env lean -s65536 --run ../kernel/tests/Corpus.lean /path/to/bloath
 
    Use a Blood 0.0.28 installation with its sealed store and bridge files.
@@ -153,8 +153,9 @@ private def check (dir : System.FilePath) (name : String) (linked : Bool) : IO U
   let bytes := fun ext => do pure (← IO.FS.readBinFile (file ext)).data.toList
   let args := if linked then #[name,"linked"] else #[name]
   let report ← IO.ofExcept (Lean.Json.parse (← invoke dir (dir / "bin/corpus").toString args))
-  let (a,b) ← Oath.Frame.graphFiles (file "oks") (file "okp")
-  let g ← IO.ofExcept (Oath.Frame.decodeGraph a b)
+  let some g := Oath.BIR.KernelWire.decodeOKS1 (← bytes "oks") | throw (IO.userError s!"{name}: invalid OKS1")
+  let some rawOkp := Oath.BIR.KernelWire.openOKP1 (← bytes "okp") | throw (IO.userError s!"{name}: invalid OKP1")
+  let some _ := Oath.BIR.KernelWire.expandStreams workCap rawOkp | throw (IO.userError s!"{name}: invalid compact streams")
   let x := (← bytes "pin",← bytes "payload")
   let d := (← bytes "d.pin",← bytes "d.payload")
   let some r := Dependent.replay g workCap x.1 x.2 | throw (IO.userError s!"{name}: Lean refused")
