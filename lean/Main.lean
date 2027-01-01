@@ -5,6 +5,7 @@ import Oath.X64.Replay.Validate
 import Oath.Wasm.Replay.Validate
 import OathKernel.Cert
 import OathKernel.Codec
+import OathKernel.Replay
 
 open Oath
 
@@ -562,9 +563,20 @@ def run (args : List String) : IO UInt32 := do
 
 end WasmReplay
 
+private def native (action : IO UInt32) : IO UInt32 := do
+  try action
+  catch e =>
+    IO.eprintln s!"REJECTED (native replay): {e}"
+    return 1
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--native-okp1" :: rest => return ← native (OathKernel.Replay.CLI.certificate false rest)
+    | "--native-okc1" :: rest => return ← native (OathKernel.Replay.CLI.certificate true rest)
+    | "--native-ocv" :: rest => return ← native (OathKernel.Replay.CLI.counter rest)
+    | "--native-wasm" :: rest => return ← native (OathKernel.Replay.CLI.ground true rest)
+    | "--native-x64" :: rest => return ← native (OathKernel.Replay.CLI.ground false rest)
     | "--native-ground" :: rest => return ← NativeReplay.run rest
     | "--wasm-ground" :: rest => return ← WasmReplay.run rest
     | "--ocv" :: rest =>
@@ -613,6 +625,10 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "       oath-replay PIN.pin PROOF.pay [--fuel N] (0 ≤ N ≤ 16000000)"
     IO.eprintln "       oath-replay --compact PIN.pin COMPACT.1 COMPACT.2 [--fuel N] (0 ≤ N ≤ 16000000)"
     IO.eprintln "       oath-replay --okc CERT.okc"
+    IO.eprintln "       oath-replay {--native-okp1|--native-okc1} STATEMENTS.oks PROOF [[--scalar|--views|--point] --expect-oath HASH] [--fuel N]"
+    IO.eprintln "       oath-replay {--native-okp1|--native-okc1} STATEMENTS.oks PROOF --reference REF.bir IMPL.bir --reference-entry PKG:NAME --entry PKG:NAME --domain L:H --witness N --expect-oath HASH [--fuel N]"
+    IO.eprintln "       oath-replay --native-ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON {--contract|--scalar EXPECTED|--views EXPECTED} [--fuel N] (EXPECTED = N or trap)"
+    IO.eprintln "       oath-replay {--native-wasm|--native-x64} PIN_DIR BUNDLE_DIR [--structural] [--cached] [--fuel N]"
     IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON --contract"
     IO.eprintln "       oath-replay --native-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
