@@ -272,7 +272,8 @@ All four papers link directly to their reproducible Lean 4.37.1 formalization ([
 
 ## Roadmap
 
-- **0.10.0:** Algebraic data types, byte views, `char`, three outcomes for `fails` (return, failure, or trap), unified typed `pin` and equivalence across multi-argument and compound signatures, and path-sensitive guard and control-flow proof automation.
-- **0.11.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut` borrowing, checked callee summaries, and zero-`.proof` automatic equivalence tactics.
-- **0.12.0:** Contracted `std` library summaries, collection contracts, concrete generics, and closures.
-- **0.13.0:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.
+- **0.10.0:** Redesigned declarative `.proof` language and interactive proof-feedback protocol (Blood-native expressions, proof holes, step-level failure diagnostics, and incremental goal checking compiling to the unchanged 620-line kernel; exact scope TBD pending research).
+- **0.11.0:** Algebraic data types, byte views, `char`, three outcomes for `fails` (return, failure, or trap), unified typed `pin` and equivalence across multi-argument and compound signatures, and path-sensitive guard and control-flow proof automation.
+- **0.12.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut` borrowing, checked callee summaries, and zero-`.proof` automatic equivalence tactics.
+- **0.13.0:** Contracted `std` library summaries, collection contracts, concrete generics, and closures.
+- **0.14.0:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.

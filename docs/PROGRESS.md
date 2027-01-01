@@ -739,14 +739,18 @@ are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 
 ## Roadmap
 
-- **0.10.0:** Algebraic data types, byte views, `char` and three outcomes
+- **0.10.0:** Redesigned declarative `.proof` language and interactive
+  proof-feedback protocol (Blood-native expressions, proof holes,
+  step-level failure diagnostics and incremental goal checking compiling
+  to the unchanged 620-line kernel; exact scope TBD pending research).
+- **0.11.0:** Algebraic data types, byte views, `char` and three outcomes
   for `fails` (return, failure or trap). Extend typed `pin` and equivalence
   to multiple arguments and compound signatures, and automate path-sensitive
   guard and control-flow proofs.
-- **0.11.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut`
+- **0.12.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut`
   borrowing, checked callee summaries and automatic equivalence tactics
   that require no `.proof` file.
-- **0.12.0:** Contract summaries for `std`, collection contracts, concrete
+- **0.13.0:** Contract summaries for `std`, collection contracts, concrete
   generics and closures.
-- **0.13.0:** First-order algebraic effects (`needs`/`provide`) and scoped
+- **0.14.0:** First-order algebraic effects (`needs`/`provide`) and scoped
   `CONDITIONAL` verification at FFI and OS boundaries.
