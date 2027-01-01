@@ -33,22 +33,23 @@ jobs:
       - name: Identify documentation changes and check Markdown
         if: github.event_name == 'pull_request'
         id: paths
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          full_ci() { echo 'docs_only=false' >> "$GITHUB_OUTPUT"; exit 0; }
+          # Only a PR merge has a tested base in this depth-two checkout.
+          git rev-parse --verify -q HEAD^2 >/dev/null || full_ci
           # Inspect both paths of a rename, including deletions and unusual names.
-          git diff --no-renames --name-only -z "$BASE" HEAD -- > "$RUNNER_TEMP/paths"
+          git diff --no-renames --name-only -z HEAD^1 HEAD -- > "$RUNNER_TEMP/paths" || full_ci
           mapfile -d '' -t paths < "$RUNNER_TEMP/paths"
-          if [[ ${#paths[@]} == 0 ]]; then exit 0; fi
+          if [[ ${#paths[@]} == 0 ]]; then full_ci; fi
           for path in "${paths[@]}"; do
             case "$path" in
-              *.blood|*.lean|*.proof|*.oath|*.lock|*.patch|*.yml|*.yaml|lake*|*/lake*) exit 0 ;;
+              *.blood|*.lean|*.proof|*.oath|*.lock|*.patch|*.yml|*.yaml|lake*|*/lake*) full_ci ;;
               *.md|docs/*|editors/*|.gitignore) ;;
-              *) exit 0 ;;
+              *) full_ci ;;
             esac
           done
 
-          git diff --check "$BASE" HEAD --
+          git diff --check HEAD^1 HEAD --
           for path in "${paths[@]}"; do
             [[ "$path" == *.md && -f "$path" && ! -L "$path" ]] || continue
             printf 'Checking Markdown: %q\n' "$path"
