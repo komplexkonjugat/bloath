@@ -1,0 +1,344 @@
+import run
+import iteration
+import order
+import addition
+import product
+import words
+
+// A result predicate is either an exact natural or a table addressed
+// by the entire result tree. A nonzero test is a failed obligation.
+fn equal_to(n) = fork(run.yes,n);
+fn miss(p,v) = select(left(p),run.neg(product.apply(right(p),v,nil)),iteration.all(order.le(v,right(p)),
+    order.le(right(p),v)));
+fn problem(p,t0) = iteration.all(iteration.flag_issue(run.normal(t0)),miss(p,run.value(t0)));
+pred Returns(p,t0) = problem(p,t0)==nil;
+
+lemma normal(slot,inner,outer,frame,p,t0)
+requires ok: Returns(p,t0);
+ensures run.normal(t0) == run.yes; {
+    have bad: iteration.flag_issue(run.normal(t0)) == nil
+        by iteration.first_ok {a:iteration.flag_issue(run.normal(t0)),b:miss(p,run.value(t0))};
+    finish by iteration.flag_ok {b:run.normal(t0)};
+}
+
+lemma post(slot,inner,outer,frame,p,t0)
+requires ok: Returns(p,t0);
+ensures miss(p,run.value(t0)) == nil; {
+    finish by iteration.second_ok {a:iteration.flag_issue(run.normal(t0)),b:miss(p,run.value(t0))};
+}
+
+lemma valid(slot,inner,outer,frame,p,t0)
+requires h: run.normal(t0) == run.yes;
+requires q: miss(p,run.value(t0)) == nil;
+ensures Returns(p,t0); {
+    rewrite q forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma exact_post(slot,inner,outer,frame,n,v)
+ensures miss(equal_to(n),v) == iteration.all(order.le(v,n),order.le(n,v)); {
+    have p: right(equal_to(n)) == n by compute;
+    have q: miss(equal_to(n),v) == iteration.all(order.le(v,right(equal_to(n))),order.le(right(equal_to(n)),v))
+        by compute;
+    rewrite q forward at lhs;
+    rewrite p forward at lhs;
+    finish by refl;
+}
+
+lemma post_equal(slot,inner,outer,frame,n,t0)
+requires ok: Returns(equal_to(n),t0);
+ensures words.nat(run.value(t0)) == words.nat(n); {
+    have a: iteration.all(order.le(run.value(t0),n),order.le(n,run.value(t0))) == nil by {
+        rewrite exact_post {v:run.value(t0)} backward at lhs;
+        finish by post {p:equal_to(n)};
+    };
+    have p: order.Le(run.value(t0),n) by iteration.first_ok {a:order.le(run.value(t0),n),b:order.le(n,run.value(t0))};
+    have q: order.Le(n,run.value(t0)) by iteration.second_ok {a:order.le(run.value(t0),n),b:order.le(n,run.value(t0))};
+    finish by order.le_antisym {a:run.value(t0),b:n};
+}
+
+lemma returned(slot,inner,outer,frame,n)
+ensures Returns(equal_to(n),run.returned(n)); {
+    have a: run.value(run.returned(n)) == n by compute;
+    have b: miss(equal_to(n),run.value(run.returned(n))) == nil by {
+        rewrite a forward at lhs;
+        rewrite exact_post {v:n} forward at lhs;
+        rewrite order.le_refl {a:n} forward at lhs;
+        finish by compute;
+    };
+    finish by valid {p:equal_to(n),t0:run.returned(n)};
+}
+
+lemma visit_guard(slot,inner,outer,frame,p,c,t0)
+requires h: c == run.yes;
+requires ok: Returns(p,t0);
+ensures Returns(p,run.guard(c,t0)); {
+    have e: run.guard(c,t0) == t0 by {
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    rewrite e forward at lhs;
+    finish by ok;
+}
+
+lemma branch_issue(slot,inner,outer,frame,p,c,y,n)
+ensures problem(p,run.branch(c,y,n)) == select(c,problem(p,n),problem(p,y)); {
+    induction c {
+        nil => {
+            have a: run.branch(nil,y,n) == n by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have a: run.branch(c,y,n) == y by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma visit_branch(slot,inner,outer,frame,p,c,y,n)
+requires yes: select(c,nil,problem(p,y)) == nil;
+requires no: select(c,problem(p,n),nil) == nil;
+ensures Returns(p,run.branch(c,y,n)); {
+    rewrite branch_issue forward at lhs;
+    finish by run.decide {a:problem(p,y),b:problem(p,n),z:nil};
+}
+
+// A finite run carries its witness openly: fork(fuel, run(fuel)).
+// Only the chosen observation and, for exclusion, the zero-fuel
+// observation are used. Neither the invariant nor the rank is exposed.
+fn trace(k,t0) = fork(k,t0);
+pred Finite(p,r) = Returns(p,right(r));
+pred Terminates(d,p,r) = select(d,nil,problem(p,right(r)))==nil;
+pred Exact(d,p,r,zero) = Terminates(d,p,r)&&select(d,run.excluded(zero),run.yes)==run.yes;
+pred Live(d,r) = run.Admitted(d,right(r));
+pred EqualRuns(a,b) = run.normal(right(a))==run.yes&&run.normal(right(b))==run.yes&&words.nat(run.value(right(a)))==words.nat(run.value(right(b)));
+
+lemma observe(slot,inner,outer,frame,k,t0)
+ensures right(trace(k,t0)) == t0; { finish by compute; }
+
+lemma finite_intro(slot,inner,outer,frame,p,k,t0)
+requires ok: Returns(p,t0);
+ensures Finite(p,trace(k,t0)); {
+    rewrite observe forward at lhs;
+    finish by ok;
+}
+
+lemma loop_live(slot,inner,outer,frame,d,p,r)
+requires ok: Terminates(d,p,r);
+requires h: d == run.yes;
+ensures Live(d,r); {
+    have e: select(d,nil,problem(p,right(r))) == problem(p,right(r)) by {
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    have q: Returns(p,right(r)) by {
+        rewrite e backward at lhs;
+        finish by ok;
+    };
+    have t: run.normal(right(r)) == run.yes by normal {t0:right(r)};
+    finish by congr using [h,t];
+}
+
+lemma constant_run(slot,inner,outer,frame,p,t0)
+requires h: Returns(p,t0);
+ensures Finite(p,trace(nil,t0)); { finish by finite_intro {k:nil}; }
+
+lemma substitute(slot,inner,outer,frame,n,a,b)
+requires x: Finite(equal_to(n),a);
+requires y: Finite(equal_to(n),b);
+ensures EqualRuns(a,b); {
+    have lft: run.normal(right(a)) == run.yes by normal {p:equal_to(n),t0:right(a)};
+    have rgt: run.normal(right(b)) == run.yes by normal {p:equal_to(n),t0:right(b)};
+    rewrite post_equal {t0:right(a)} forward at goal;
+    rewrite post_equal {t0:right(b)} forward at goal;
+    finish by congr using [lft,rgt];
+}
+
+// Unfold a step on the full continuation table. The empty initial
+// table faults everywhere, including at the empty address. Nonempty
+// tables carry an explicit root so a fault is distinct from exclusion.
+fn resume_at(more,s) = select(more,run.fault,product.apply(right(more),s,nil));
+fn Step(body,s,more) = resume_at(iteration.Step(body,more),s);
+fn visits(slot,inner,body,fuel,s) = resume_at(iteration.visits(slot,inner,body,fuel),s);
+
+lemma no_visits(slot,inner,outer,frame,body,s)
+ensures visits(slot,inner,body,nil,s) == run.fault; { finish by compute; }
+
+fn chain(slot,inner,body,fuel) = iteration.visits(slot,inner,body,fuel);
+
+lemma chain_next(slot,inner,outer,label,body,fuel)
+ensures chain(slot,inner,body,fork(label,fuel)) == iteration.Step(body,chain(slot,inner,body,fuel)); {
+    have prev: right(right(fork(fork(label,fuel),fork(chain(slot,inner,body,label),chain(slot,inner,body,fuel)))))
+        == chain(slot,inner,body,fuel) by compute;
+    have expand: chain(slot,inner,body,fork(label,fuel)) == iteration.Step(body,right(right(fork(fork(label,fuel),
+        fork(chain(slot,inner,body,label),chain(slot,inner,body,fuel)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma chain_zero(slot,inner,outer,body)
+ensures chain(slot,inner,body,nil) == nil; { finish by compute; }
+
+lemma unroll(slot,inner,outer,frame,body,s,label,k)
+ensures visits(slot,inner,body,fork(label,k),s) == Step(body,s,chain(slot,inner,body,k)); {
+    rewrite chain_next {fuel:k} forward at lhs;
+    finish by refl;
+}
+
+// For each invariant state, Resume checks every smaller rank. A
+// progress certificate checks the implication at every continuation
+// used by the unfolding. No reachable edge is taken on trust.
+fn entry(s,inv,m) = fork(s,fork(inv,m));
+fn check_at(p,more,k,e) = select(left(right(e)),select(order.lt(right(right(e)),k),problem(p,resume_at(more,left(e))),
+    nil),nil);
+fn Resume(slot,inner,outer,states,p,more,k) = fold(states,nil,cell,iteration.all(check_at(p,more,k,left(left(cell))),
+    right(right(cell))));
+
+lemma Resume_next(slot,inner,outer,frame,label,states,p,more,k)
+ensures Resume(slot,inner,outer,fork(label,states),p,more,k) == iteration.all(check_at(p,more,k,label),Resume(slot,
+    inner,outer,states,p,more,k)); {
+    have prev: right(right(fork(fork(label,states),fork(Resume(slot,inner,outer,label,p,more,k),Resume(slot,inner,
+        outer,states,p,more,k))))) == Resume(slot,inner,outer,states,p,more,k) by compute;
+    have hd: left(left(fork(fork(label,states),fork(Resume(slot,inner,outer,label,p,more,k),Resume(slot,inner,outer,
+        states,p,more,k))))) == label by compute;
+    have expand: Resume(slot,inner,outer,fork(label,states),p,more,k) == iteration.all(check_at(p,more,k,
+        left(left(fork(fork(label,states),fork(Resume(slot,inner,outer,label,p,more,k),Resume(slot,inner,outer,states,
+        p,more,k)))))),right(right(fork(fork(label,states),fork(Resume(slot,inner,outer,label,p,more,k),Resume(slot,
+        inner,outer,states,p,more,k)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite hd forward at lhs;
+    finish by refl;
+}
+
+lemma Resume_zero(slot,inner,outer,frame,p,more,k)
+ensures Resume(slot,inner,outer,nil,p,more,k) == nil; { finish by compute; }
+
+fn level(slot,inner,outer,states,p,body,f) = Resume(slot,inner,outer,states,p,chain(slot,inner,body,f),f);
+fn Progress(slot,inner,outer,frame,states,p,body,fuel) = fold(fuel,nil,cell,iteration.extend(right(right(cell)),
+    level(slot,inner,outer,states,p,body,right(left(cell))),level(slot,inner,outer,states,p,body,
+    fork(left(left(cell)),right(left(cell))))));
+
+lemma Progress_next(slot,inner,outer,frame,depth,label,states,p,body,fuel)
+ensures Progress(slot,inner,outer,frame,states,p,body,fork(label,fuel)) == iteration.extend(Progress(slot,inner,outer,
+    frame,states,p,body,fuel),level(slot,inner,outer,states,p,body,fuel),level(slot,inner,outer,states,p,body,
+    fork(label,fuel))); {
+    have idx: right(left(fork(fork(label,fuel),fork(Progress(slot,inner,outer,frame,states,p,body,label),
+        Progress(slot,inner,outer,frame,states,p,body,fuel))))) == fuel by compute;
+    have prev: right(right(fork(fork(label,fuel),fork(Progress(slot,inner,outer,frame,states,p,body,label),
+        Progress(slot,inner,outer,frame,states,p,body,fuel))))) == Progress(slot,inner,outer,frame,states,p,body,
+        fuel) by compute;
+    have hd: left(left(fork(fork(label,fuel),fork(Progress(slot,inner,outer,frame,states,p,body,label),Progress(slot,
+        inner,outer,frame,states,p,body,fuel))))) == label by compute;
+    have expand: Progress(slot,inner,outer,frame,states,p,body,fork(label,fuel))
+        == iteration.extend(right(right(fork(fork(label,fuel),fork(Progress(slot,inner,outer,frame,states,p,body,
+        label),Progress(slot,inner,outer,frame,states,p,body,fuel))))),level(slot,inner,outer,states,p,body,
+        right(left(fork(fork(label,fuel),fork(Progress(slot,inner,outer,frame,states,p,body,label),Progress(slot,
+        inner,outer,frame,states,p,body,fuel)))))),level(slot,inner,outer,states,p,body,
+        fork(left(left(fork(fork(label,fuel),fork(Progress(slot,inner,outer,frame,states,p,body,label),Progress(slot,
+        inner,outer,frame,states,p,body,fuel))))),right(left(fork(fork(label,fuel),fork(Progress(slot,inner,outer,
+        frame,states,p,body,label),Progress(slot,inner,outer,frame,states,p,body,fuel)))))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite hd forward at lhs;
+    finish by refl;
+}
+
+lemma Progress_zero(slot,inner,outer,frame,depth,states,p,body)
+ensures Progress(slot,inner,outer,frame,states,p,body,nil) == nil; { finish by compute; }
+
+lemma rank_base(slot,inner,outer,frame,depth,states,p,more)
+ensures Resume(slot,inner,outer,states,p,more,nil) == nil; {
+    induction states {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite Resume_next {label:tag,states:j,k:nil} forward at lhs;
+            rewrite j_ih forward at lhs;
+            have u: order.lt(right(right(tag)),nil) == words.inc(right(right(tag))) by compute;
+            rewrite u forward at lhs;
+            have a: select(words.inc(right(right(tag))),problem(p,resume_at(more,left(tag))),nil) == nil by compute;
+            rewrite a forward at lhs;
+            rewrite order.constant_select {x:left(right(tag)),y:nil} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma levels(slot,inner,outer,frame,depth,states,p,body,fuel)
+ensures select(Progress(slot,inner,outer,frame,states,p,body,fuel),level(slot,inner,outer,states,p,body,fuel),nil)
+    == nil; {
+    induction fuel {
+        nil => {
+            rewrite rank_base {more:chain(slot,inner,body,nil)} forward at lhs;
+            finish by order.constant_select {x:Progress(slot,inner,outer,frame,states,p,body,nil),y:nil};
+        }
+        fork(tag,j) => {
+            rewrite Progress_next {label:tag,fuel:j} forward at lhs;
+            rewrite iteration.extend_guard {a:Progress(slot,inner,outer,frame,states,p,body,j),b:level(slot,inner,
+                outer,states,p,body,j),c:level(slot,inner,outer,states,p,body,fuel)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma reached(slot,inner,outer,frame,depth,states,p,body,fuel)
+requires ok: Progress(slot,inner,outer,frame,states,p,body,fuel) == nil;
+ensures level(slot,inner,outer,states,p,body,fuel) == nil; {
+    have a: select(Progress(slot,inner,outer,frame,states,p,body,fuel),level(slot,inner,outer,states,p,body,fuel),
+        nil) == level(slot,inner,outer,states,p,body,fuel) by {
+        rewrite ok forward at lhs;
+        finish by compute;
+    };
+    rewrite a backward at lhs;
+    finish by levels;
+}
+
+lemma head_check(slot,inner,outer,frame,depth,p,more,k,s,inv,m)
+requires active: inv == nil;
+requires fit: order.Le(m,k);
+ensures check_at(p,more,words.inc(k),entry(s,inv,m)) == problem(p,resume_at(more,s)); {
+    have a: left(entry(s,inv,m)) == s by compute;
+    have b: left(right(entry(s,inv,m))) == nil by {
+        rewrite active forward at lhs;
+        finish by compute;
+    };
+    have c: right(right(entry(s,inv,m))) == m by compute;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    rewrite a forward at lhs;
+    rewrite words.drop {x:m,y:k} forward at lhs;
+    rewrite fit forward at lhs;
+    finish by compute;
+}
+
+lemma loop_bound(slot,inner,outer,frame,depth,states,p,body,k,s,inv,m)
+requires ok: Progress(slot,inner,outer,frame,fork(entry(s,inv,m),states),p,body,words.inc(k)) == nil;
+requires active: inv == nil;
+requires fit: order.Le(m,k);
+ensures Returns(p,visits(slot,inner,body,words.inc(k),s)); {
+    have a: level(slot,inner,outer,fork(entry(s,inv,m),states),p,body,words.inc(k)) == nil
+        by reached {states:fork(entry(s,inv,m),states),fuel:words.inc(k)};
+    have b: iteration.all(check_at(p,chain(slot,inner,body,words.inc(k)),words.inc(k),entry(s,inv,m)),Resume(slot,
+        inner,outer,states,p,chain(slot,inner,body,words.inc(k)),words.inc(k))) == nil by {
+        rewrite Resume_next {label:entry(s,inv,m),more:chain(slot,inner,body,words.inc(k)),
+            k:words.inc(k)} backward at lhs;
+        finish by a;
+    };
+    rewrite head_check {more:chain(slot,inner,body,words.inc(k))} backward at lhs;
+    finish by iteration.first_ok {a:check_at(p,chain(slot,inner,body,words.inc(k)),words.inc(k),entry(s,inv,m)),
+        b:Resume(slot,inner,outer,states,p,chain(slot,inner,body,words.inc(k)),words.inc(k))};
+}
+
+lemma loop_total(slot,inner,outer,frame,depth,states,p,body,s,inv,m)
+requires ok: Progress(slot,inner,outer,frame,fork(entry(s,inv,m),states),p,body,words.inc(m)) == nil;
+requires active: inv == nil;
+ensures Finite(p,trace(words.inc(m),visits(slot,inner,body,words.inc(m),s))); {
+    have v: Returns(p,visits(slot,inner,body,words.inc(m),s)) by loop_bound {k:m} where { fit by order.le_refl {a:m}; };
+    finish by finite_intro {k:words.inc(m),t0:visits(slot,inner,body,words.inc(m),s)};
+}
