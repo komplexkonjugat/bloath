@@ -14,6 +14,9 @@ priv const RECORD: u64 = 68
 priv const OPTIONAL: u64 = 69
 priv const I32: u64 = 70
 priv const PAIR: u64 = 71
+priv const TEXT: u64 = 72
+
+priv fn byte_view(ty: u64) -> bool { ty == VIEW || ty == TEXT }
 
 priv fn scalar_bits(ty: u64) -> u64 {
     if ty == I32 { 32 } else if ty == I64 { 64 } else { ty }
@@ -116,18 +119,26 @@ priv fn place(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Place fails {
 priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails { Refusal } {
     let regs = s.regs.view_of()
     let owner = 0u64
+    let loan = 0u64
     let destination = 0u64
     let source = 0u64
     let owned = Place { slot: 0, ty: 0 }
     if bounded(mut r, d, 2)? == 1 {
         owner = byte(mut r, d)?
-        require(r, d, owner >= 1 && owner <= 3, "unsupported ownership")?
+        require(r, d, owner <= 3, "unsupported ownership")?
         destination = bounded(mut r, d, regs.len)?
         want(mut r, d, 0)?
         if owner == 3 { source = bounded(mut r, d, regs.len)? }
         else {
             owned = place(mut r, d, types, s)?
             source = owned.slot
+            // Read of the immutable string parameter, with an explicit
+            // loan. Reserve owner zero for absence of an ownership row.
+            if owner == 0 {
+                owner = 4
+                loan = uint(mut r,d)?
+                require(r,d,owned.ty == TEXT && source == 0 && owned.kind == 0 && loan > 0,"string borrow")?
+            }
         }
     }
     optional_id(mut r, d)?
@@ -144,12 +155,16 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails 
         require(r, d, owner == 0 && row.dst >= s.args.len() && p.ty == regs[row.x] &&
             (p.kind == 0 || s.slots[p.slot] == ARRAY), "invalid store")?
     } else {
-        if !(op is 0 | 1 | 3 | 5 | 6 | 25 | 26 | 28 | 34 | 37 | 64) { fail problem(d, .Bir, at, "unsupported BIR opcode") }
+        if !(op is 0 | 1 | 3 | 5 | 6 | 25 | 26 | 28 | 34 | 37 | 40 | 43 | 48 | 64) {
+            fail problem(d, .Bir, at, "unsupported BIR opcode")
+        }
         row.dst = bounded(mut r, d, regs.len)?
         let width = regs[row.dst]
         if op is 34 | 37 | 3 {
-            let expected = if op == 34 { 2u64 } else if op == 37 { 1u64 } else { 3u64 }
+            let expected = if op == 34 && width == TEXT { 4u64 } else if op == 34 { 2u64 }
+                else if op == 37 { 1u64 } else { 3u64 }
             require(r, d, owner == expected && destination == row.dst, "ownership destination")?
+            row.tag = loan
             if op == 34 {
                 let p = place(mut r, d, types, s)?
                 require(r, d, p == owned, "ownership projection")?
@@ -169,6 +184,19 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails 
                 row.x = bounded(mut r, d, s.slots.len())?
                 want(mut r, d, 0)?
                 require(r, d, s.slots[row.x] == VIEW && width == 64, "slice length")?
+            } else if op is 40 | 43 | 48 {
+                // StrLen, StrByte and LoadLe operate on registers, unlike
+                // the slice-length and indexed-place operations above.
+                if op == 48 { row.tag = bounded(mut r,d,2)? }
+                row.x = bounded(mut r,d,regs.len)?
+                let result = if op == 40 { 64u64 } else if op == 43 { 8u64 } else { 32u64 << row.tag }
+                require(r,d,width == result && regs[row.x] == (if op == 48 { VIEW } else { TEXT }),
+                    "view load type")?
+                if op != 40 {
+                    row.y = bounded(mut r,d,regs.len)?
+                    row.bounds = bounded(mut r,d,2)?
+                    require(r,d,regs[row.y] == 64,"view index type")?
+                }
             } else if op == 25 {
                 let ty = types[bounded(mut r,d,types.len)?]
                 count_is(mut r,d,2)?
@@ -283,8 +311,24 @@ priv fn read_effects(mut r: Reader, d: [u8], s: Subject) fails { Refusal } {
     count_is(mut r, d, s.slots.len())?
     zeros(mut r, d, s.slots.len())?
     count_is(mut r, d, s.regs.len())?
-    zeros(mut r, d, s.regs.len())?
-    want(mut r, d, if s.input == VIEW { 2 } else { 0 })?
+    let loans = Vec.filled(s.regs.len(),0u64)
+    let next = 1u64
+    for b in s.blocks {
+        for i in b.rows {
+            if i.op != 34 || s.regs[i.dst] != TEXT { continue }
+            require(r,d,i.tag == next && loans[i.dst] == 0,"string loan order")?
+            loans[i.dst] = next
+            next += 1
+        }
+    }
+    for i in 0..s.regs.len() {
+        if s.regs[i] == TEXT {
+            require(r,d,loans[i] != 0,"missing string loan")?
+            want(mut r,d,2)?
+            count_is(mut r,d,loans[i])?
+        } else { want(mut r,d,0)? }
+    }
+    count_is(mut r,d,if byte_view(s.input) { next+1 } else { 0 })?
     zeros(mut r, d, 3)?
     count_is(mut r, d, s.blocks.len())?
     for b in s.blocks {
@@ -306,7 +350,8 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
     want(mut r, d, 178)?
     want(mut r, d, 1)?
     let nr = bounded(mut r, d, 4097)?
-    zeros(mut r, d, nr * 2)?
+    let flags = r.at
+    let _ = advance(mut r,d,nr*2)?
     let ns = bounded(mut r, d, 513)?
     zeros(mut r, d, ns * 2)?
     let lengths = counted(mut r, d, nr, ns)?
@@ -322,7 +367,8 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
     s.input = s.args[0]
     s.output = types[bounded(mut r, d, types.len)?]
     require(r, d, (s.args.all(|ty| integer(ty)) && integer(s.output)) ||
-        (argc == 1 && s.input == VIEW && s.output == 1) ||
+        (argc == 1 && byte_view(s.input) && (s.output is 1 | 16 | 32 | 64) &&
+            (s.input != TEXT || s.symbol == "")) ||
         (argc == 1 && s.input == PAIR && s.output == 64 && s.symbol == "") ||
         (argc == 2 && s.input == RECORD && s.args[1] == 1 && s.output == 8) ||
         (argc == 2 && s.input == 8 && s.args[1] == 8 && s.output == OPTIONAL), "unsupported ABI")?
@@ -332,15 +378,20 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
         let _ = text(mut r, d)?
         let width = types[bounded(mut r, d, types.len)?]
         let kind = bounded(mut r, d, 5)?
-        let expected = if width is RECORD | VIEW | PAIR { 4u64 } else { 2u64 }
+        let expected = if width is RECORD | VIEW | PAIR | TEXT { 4u64 } else { 2u64 }
         require(r, d, (i < argc && kind == expected && width == s.args[i]) ||
-            (i >= argc && kind < 2 && width != RECORD && width != VIEW), "slot kind")?
+            (i >= argc && kind < 2 && width != RECORD && !byte_view(width)), "slot kind")?
         optional_id(mut r, d)?
         zeros(mut r, d, 2)?
         s.slots.push(width)
     }
     count_is(mut r, d, nr)?
-    for _ in 0..nr { s.regs.push(types[bounded(mut r, d, types.len)?]) }
+    for i in 0..nr {
+        let ty = types[bounded(mut r,d,types.len)?]
+        require(r,d,d[flags+2*i] == (if ty == TEXT { 1 } else { 0 }) && d[flags+2*i+1] == 0,
+            "register ownership flags")?
+        s.regs.push(ty)
+    }
     count_is(mut r, d, lengths.len())?
     for i in 0..lengths.len() {
         count_is(mut r, d, i)?
@@ -421,7 +472,7 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
     let n = bounded(mut r, d, 10)?
     let types: Vec<u64> = []
     for _ in 0..n {
-        let kind = bounded(mut r, d, 8)?
+        let kind = bounded(mut r, d, 9)?
         let width = kind
         if kind == 2 {
             let scalar = bounded(mut r, d, 8)?
@@ -444,7 +495,8 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
                 s.extent = bounded(mut r, d, 1048577)?
                 require(r, d, s.extent > 0, "empty fixed array")?
             }
-        } else { require(r, d, kind <= 1, "unsupported type")? }
+        } else if kind == 8 { width = TEXT }
+        else { require(r, d, kind <= 1, "unsupported type")? }
         for t in types { require(r, d, t != width, "duplicate type")? }
         types.push(width)
     }

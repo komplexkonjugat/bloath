@@ -93,7 +93,8 @@ priv fn split_contract(d: [u8], x: Native) -> Region fails { Refusal } {
 }
 
 priv fn borrow_layout(d: [u8], x: Native, s: Subject) -> Region fails { Refusal } {
-    let view = s.input == VIEW
+    let view = byte_view(s.input)
+    let wide = view && s.output != 1
     let p = x.entry.file
     let n = x.ops.len()
     if n <= 66 && view || n <= 56 { fail problem(d, .X64, p, "short borrowed frame") }
@@ -114,7 +115,16 @@ priv fn borrow_layout(d: [u8], x: Native, s: Subject) -> Region fails { Refusal 
     transfer(d, x, 25, 36, 4)?
     transfer(d, x, 35, n-10, IMM)?
     let start = x.ops[36].at
-    if view {
+    if wide {
+        // (RDX,RSI) is the spilled (ptr,len). R14 holds the previous
+        // jump-buffer link until the body saves it in RCX.
+        pattern(d,start,[0x48,0x8b,0x55,0xd0,0x48,0x8b,0x75,0xc8,0x48,0x89,0xf0,0x48,0xc1,0xe8,48])?
+        transfer(d,x,40,n-2,5)?
+        pattern(d,x.ops[41].at,[0x48,0x89,0xd0,0x48,1,0xf0])?
+        transfer(d,x,43,n-2,2)?
+        pattern(d,x.ops[44].at,[0x48,0x85,0xf6,0x0f,0x94,0xc0,0x48,0x85,0xd2,0x0f,0x95,0xc1,8,0xc1])?
+        transfer(d,x,49,n-2,4)?
+    } else if view {
         // (RDI,R8) is the spilled (ptr,len). Reject length >= 2^48,
         // wrapping end addresses and a null nonempty view.
         pattern(d, start, [0x48,0x8b,0x7d,0xd0,0x4c,0x8b,0x45,0xc8,0x4c,0x89,0xc0,0x48,0xc1,0xe8,48])?
@@ -129,9 +139,16 @@ priv fn borrow_layout(d: [u8], x: Native, s: Subject) -> Region fails { Refusal 
     }
     let end = n-14
     let tail = x.ops[end].at
-    pattern(d, tail, [0x89,0xc3,0x4c,0x89,if view { 0x31 } else { 0x32 }])?
-    reset_call(d, x, tail+5)?
-    pattern(d, tail+10, [0x89,0xd8,0x48,0x81,0xc4,0x28,1,0,0,0x5b,0x41,0x5c,0x41,0x5d,0x41,0x5e,0x41,0x5f,0x5d,0xc3])?
+    if wide {
+        pattern(d,tail,[if s.output == 64 { 0x49 } else { 0x41 },0x89,0xc6,0x48,0x89,0x0b])?
+        reset_call(d,x,tail+6)?
+        pattern(d,tail+11,[if s.output == 64 { 0x4c } else { 0x44 },0x89,0xf0])?
+    } else {
+        pattern(d, tail, [0x89,0xc3,0x4c,0x89,if view { 0x31 } else { 0x32 }])?
+        reset_call(d, x, tail+5)?
+        pattern(d, tail+10, [0x89,0xd8])?
+    }
+    pattern(d,x.ops[n-10].at,[0x48,0x81,0xc4,0x28,1,0,0,0x5b,0x41,0x5c,0x41,0x5d,0x41,0x5e,0x41,0x5f,0x5d,0xc3])?
     let trap = x.ops[n-2].at
     let va = address(x, relative(d, trap, [0x48,0x8d,0x3d])?)
     let table = section(x.image, ".blood_blame")?
@@ -143,7 +160,7 @@ priv fn borrow_layout(d: [u8], x: Native, s: Subject) -> Region fails { Refusal 
         fail problem(d, .X64, at, "view trap name")
     }
     trap_service(d, x, trap+7, 9, "assertion_failed")?
-    Region { first: if view { 50 } else { 40 }, end, wrapper: if view { .Slice } else { .Record } }
+    Region { first: if view { 50 } else { 40 }, end, wrapper: if wide { .WideSlice } else if view { .Slice } else { .Record } }
 }
 
 // Service entry saves runtime state in a disjoint 96-byte stack record.

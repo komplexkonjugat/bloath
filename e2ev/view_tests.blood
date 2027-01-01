@@ -1,0 +1,113 @@
+namespace e2ev
+
+// Two unedited v33 Library links (Blood 0.0.30). Select the named entry
+// in package oath_input, namespace example, with link_bir_named, Refuse
+// gaps and OmitImplicit runtime roots, then write_envelope. These read-only
+// entries have no callees. The safety plan producer does not export them.
+//
+// @oath
+// pub fn view_le(file: [u8]) -> u64 { if file.len() >= 4 { std.bytes.load_u32_le(file, 0).to_u64() } else { 0 } }
+priv fn little_subject() -> Vec<u8> {
+    fixture_hex([
+        "4249520121187838365f36342d756e6b6e6f776e2d6c696e75782d676e7502000000000001187838365f36342d756e6b",
+        "6e6f776e2d6c696e75782d676e750100d6bee7a5f2eaedd7da01a7bbcfaeabf8989f1bcce5a9dbd294cb9853a8edaba8",
+        "8bb3f3ed610600020007010203010202000000000000000100019303b2010b0000000000000000000000000000000000",
+        "000000000002000000000500020100030000000000000000000000000002010002000000000000000101010002010005",
+        "000000000000000000000000000000000000000101010002010000000105010000000101000000000000000001066c6f",
+        "63616c30000200030200066c6f63616c30020401000000010574656d703103010000000b020303040302050303030305",
+        "0002623003000102400100000000000104000202030400000001010503031a0102000001030203000001026231020001",
+        "090008020300000000010923010008000000040002026232050102050000000107220500000000000108000402030000",
+        "000001063006000504010000000105060705030106000000010523010007000000040003026233000001000402623401",
+        "01010900010001002509010000030901000000000000000000ff000001010200000b0000000000000000000000020000",
+        "000503000000000000000200000200000000000100050000000000000000000000010000000100010000010009010000",
+        "01001a6f6174685f696e7075743a6578616d706c652e766965775f6c65000100000000"
+    ])
+}
+
+// @oath
+// pub fn text_byte(text: str) -> u16 { if text.len() < 2 { return 0 }; (text.byte(0).to_u16() << 8) | text.byte(1).to_u16() }
+priv fn string_subject() -> Vec<u8> {
+    fixture_hex([
+        "4249520121187838365f36342d756e6b6e6f776e2d6c696e75782d676e7502000000000001187838365f36342d756e6b",
+        "6e6f776e2d6c696e75782d676e750100978cb3bcc1e187e502e7a4cabb8c8d9ff264c3f38e9af0e2efb259aadec0b9c2",
+        "abe5d9130600080201010203020000000000000000010001c904b2011301000000000000000000000000000000010000",
+        "000000000000000000010000000000000000000200000000050002010004000000000100010000000000000000000000",
+        "00020100020000000000000001010100020100010000000000020100000001050c000000010100000000000000000001",
+        "08010800000000000000000000000000000000000000000000010e010e00000000000000000000000000000000000106",
+        "6c6f63616c30000100020200066c6f63616c30010401000000010574656d703100010000001301040403020000040105",
+        "020202040105020200050002623004010000000000010104220000000000000103280100000000010500020203020000",
+        "000102050304170102000001030203000001026231020001080005000000000108230100050000000400020262320100",
+        "01070004020100000003040106000302623300000100040262340c010106000100010825060100000100080000000201",
+        "0d22080000000000010e0007020300000000010c2b09080701000000010b060a05020109000000010f000b0201080000",
+        "00010a050c02200a0b000001000e000000030112220e00000000000113000d02030100000001112b0f0e0d0100000001",
+        "1006100502010f00000001090511020a0c100000031101090000000000000000ff000001010200001302010000000000",
+        "000002020000000000020300000000050000000504000000000000000000020000020000000000010001000001000401",
+        "00000001000c00000000000000000000000000000000000000000000000001001101000001001c6f6174685f696e7075",
+        "743a6578616d706c652e746578745f62797465000100000000"
+    ])
+}
+
+// Compile the actual std.bytes readers. Blood 0.0.30 implements LoadBe
+// via load_u16_le(...).swap_bytes(); there is no separate BIR opcode.
+priv fn compile_reader(root: str, name: str, web: bool) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Refusal }
+{
+    let dir = "$root/$name-export"
+    std.sys.Fs.make_dir_all(dir)?
+    let manifest = "Package { name: \"oath_input\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$name\"] } }\n"
+    let body = if name == "view_le" {
+        "u64 { if file.len() >= 4 { std.bytes.load_u32_le(file, 0).to_u64() } else { 0 } }"
+    } else { "u16 { if file.len() < 2 { return 0 }; std.bytes.load_u16_be(file, 0) }" }
+    let src = "namespace example\n@export(\"$name\")\npub fn $name(file: [u8]) -> $body\n"
+    std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
+    std.sys.Fs.write_atomic("$dir/entry.blood",std.bytes.of_str(src))?
+    let exe = std.sys.which("blood",.BinaryOnly) ?? fail ground_error("missing test compiler")
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd,dir)
+    let target = if web { WEB } else { LINUX }
+    let cpu = if web { "generic" } else { "x86-64-v3" }
+    let output = if web { "$dir/entry.wasm" } else { "$dir/entry.so" }
+    cmd.args = ["build","--release","--emit","cdylib","--lto",if web { "thin" } else { "off" },
+        "--target",target.clone(),"-o",output.clone()]
+    let env: Vec<str> = ["BLOOD_DB=$root/$name-db","BLOOD_CPU=$cpu","BLOOD_OFFLINE=1","TMPDIR=$root"]
+    for key in ["PATH","HOME","BLOOD_CACHE_DIR","BLOOD_STD_STORE","BLOOD_CC","BLOOD_WASM_LD","BLOOD_OBJ_CACHE"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    cmd.env = .Some(move env)
+    run_producer(cmd)?
+    std.sys.Fs.read(output)?
+}
+
+@timeout(ms: 120000)
+test "borrowed byte and string views bind the load extent and byte order" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-view")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for ext in ["so","wasm"] {
+        let web = ext == "wasm"
+        let dir = compile_pair(temp.path(),"u16_at",ext)?
+        checked_image(web,"u16_at",std.sys.Fs.read("$dir/0-optimized.bir")?,std.sys.Fs.read("$dir/optimized.$ext")?)?
+        for name in ["text_byte","view_le"] {
+            let big = name == "text_byte"
+            let bir = if big { string_subject() } else { little_subject() }
+            let image = compile_reader(temp.path(),name,web)?
+            checked_image(web,name,bir,image)?
+            let extent = if big { 2u8 } else { 4u8 }
+            if web {
+                let w = decode_wasm(image,name)?
+                let ops = w.functions[w.entry].ops
+                assert ops[24].imm == extent.to_u64() && ops[28].code == (if big { 47 } else { 53 })
+                changed_target(web,name,bir,image,ops[24].at+1,extent)?
+                changed_target(web,name,bir,image,ops[28].at+2,1)?
+                if big { changed_target(web,name,bir,image,ops[30].at+1,1)? }
+            } else {
+                let x = decode_x64(image,name)?
+                let load = x.ops[if big { 55 } else { 53 }]
+                assert x.ops[50].imm == extent.to_u64() && load.kind == (if big { XKind.LoadBe } else { XKind.Load })
+                changed_target(web,name,bir,image,x.ops[50].at+3,extent)?
+                changed_target(web,name,bir,image,load.at+(if big { 3 } else { 1 }),1)?
+            }
+        }
+    }
+}

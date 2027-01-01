@@ -103,7 +103,7 @@ priv fn web_region(mut g: Dag, s: Subject, w: Wasm) -> WebRegion fails { Refusal
     let body = w.functions[w.entry]
     let ops = body.ops
     let sig = w.types[w.indices[w.entry]]
-    if s.output != OPTIONAL && s.input != VIEW && s.input != RECORD {
+    if s.output != OPTIONAL && !byte_view(s.input) && s.input != RECORD {
         let args: Vec<u64> = []
         for ty in scalar_params(s) { args.push(if scalar_bits(ty) == 64 { 64 } else { 32 }) }
         if sig.args != args || sig.result != std.num.max(32u64,scalar_bits(s.output)) {
@@ -111,10 +111,12 @@ priv fn web_region(mut g: Dag, s: Subject, w: Wasm) -> WebRegion fails { Refusal
         }
         return WebRegion { first: 0, end: ops.len() }
     }
-    if sig.args != [32u64,32] || sig.result != 32 { fail stop(g, "Wasm aggregate ABI") }
+    if sig.args != [32u64,32] || sig.result != (if s.output == 64 { 64 } else { 32 }) {
+        fail stop(g, "Wasm aggregate ABI")
+    }
     if s.output == OPTIONAL { return web_option(mut g, w)? }
     if !w.memory_export { fail stop(g, "borrowed memory not exported") }
-    let view = s.input == VIEW
+    let view = byte_view(s.input)
     if ops.len() < 17 { fail stop(g, "short borrowed wrapper") }
     let end = ops.len() - (if view { 11u64 } else { 6u64 })
     let first = if view {
@@ -146,8 +148,16 @@ priv fn web_load(mut g: Dag, s: Subject, ops: [WasmOp], mut state: WebState) fai
     g.at = load.at
     g.op = load.code
     // Both operands are u32 only after confirming the load opcode.
-    if s.input == VIEW && load.code == 45 {
-        state.stack.push(resize(slice_byte(mut g, state.path, state.locals[1], offset + load.imm)?, 32))
+    if byte_view(s.input) {
+        let width = match load.code {
+            45 | 49 => 8u64, 47 | 51 => 16, 40 | 53 => 32, 41 => 64,
+            _ => fail stop(g,"unmodeled view load")
+        }
+        // LLVM can reuse the length local after the guard. Memory safety
+        // always refers to the original length, independent of local.tee.
+        let length = argument(mut g,31)?
+        let value = view_word(mut g,state.path,length,offset+load.imm,width,false)?
+        state.stack.push(resize(value,if load.code is 40 | 45 | 47 { 32 } else { 64 }))
     } else if s.input == RECORD && load.code == 41 {
         state.stack.push(record_word(mut g, s.fields, offset + load.imm)?)
     } else { fail stop(g, "unmodeled pointer use") }

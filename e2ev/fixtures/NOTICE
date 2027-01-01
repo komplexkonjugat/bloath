@@ -36,7 +36,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 packed_nibble: Coobyk/bzapfast at 8101be4, blood/src/wa_binary.blood:493-513
 Public visibility, copied HEX_8 constant and a local u16 export adapter.
+u16_at and text_byte: same revision, blood/src/mp4_demux.blood:944-949
+Offset zero, zero on truncation. Also projected over string bytes.
 Copyright (c) 2026 Carmine Paolino
+
+view_le: notes-supply/hyvel at a6eb7a3, blood/press/dictionary.blood:213
+The number reader specialized to offset zero.
+Copyright (c) 2026 Jonatan Jonasson and Hyvel contributors
 
 exit_code: coreyhaines31/blood-email-auth at 95643d0, src/checks.blood:61-65
 The exported record has only the three fields observed by this function.

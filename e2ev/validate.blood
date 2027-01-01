@@ -24,9 +24,12 @@ pub struct Receipt {
 
 priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
     let s = decode_bir(bir)?
-    // The logical Option and tuple entries have no direct C ABI. Check
-    // their export adapters against the whole selected Library function.
-    let adapted = (s.output == OPTIONAL || s.input == PAIR) && s.symbol == "" && s.abi == 2 && s.platform == LINUX &&
+    // Check an explicit C export adapter against the entire logical
+    // Library entry. String byte reads quantify over all byte strings;
+    // the validator needs no assumption about UTF-8 beyond the caller ABI.
+    let logical = s.output == OPTIONAL || s.input == PAIR || s.input == TEXT ||
+        (s.input == VIEW && s.blocks.any(|b| b.rows.any(|i| i.op == 48)))
+    let adapted = logical && s.symbol == "" && s.abi == 2 && s.platform == LINUX &&
         symbol != "" && !symbol.contains(".") && s.name.ends_with(".$symbol")
     if !adapted && (s.symbol == "" || s.symbol != symbol || s.output == OPTIONAL) {
         fail problem(bir, .Bir, s.export_at, "export mismatch")
@@ -49,13 +52,13 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
             return native_checked(artifact, decode_x64(artifact, symbol)?, s, increment)?
         }
     }
-    let source = source_meaning(mut g, s)?
+    let source = source_meaning(mut g, s, route == .Wasm32)?
     if route == .Wasm32 {
         let w = decode_wasm(artifact, symbol)?
         return web_compare(mut g, source, s, artifact, w)?
     }
     let x = decode_x64(artifact, symbol)?
-    let layout = if s.input == VIEW || s.input == RECORD { borrow_layout(artifact, x, s)? }
+    let layout = if byte_view(s.input) || s.input == RECORD { borrow_layout(artifact, x, s)? }
         else if s.output == OPTIONAL { option_layout_x64(artifact, x)? }
         else { native_layout(artifact, x)? }
     native_compare(mut g, source, s, artifact, x, layout)?

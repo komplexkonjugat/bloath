@@ -1,7 +1,7 @@
 namespace e2ev
 
 @derive(Copy, Eq)
-priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Inline64, Guarded, Contract, Thin32, Thin64, Slice, Record, OptionByte }
+priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Inline64, Guarded, Contract, Thin32, Thin64, Slice, WideSlice, Record, OptionByte }
 
 @derive(Copy)
 priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
@@ -24,9 +24,9 @@ priv fn put(g: Dag, mut cpu: NativeState, dst: u64, word: Word) fails { Refusal 
         (cpu.optional && dst == 3) { fail stop(g, "write to reserved register") }
     if dst == cpu.object { cpu.object = IMM }
     if cpu.saved_buffer == dst { cpu.saved_buffer = IMM }
-    if word.bits.len() == 8 {
+    if word.bits.len() is 8 | 16 {
         let prior = reg(g, cpu, dst, 64)?
-        for i in 0..8 { prior.bits[i] = word.bits[i] }
+        for i in 0..word.bits.len() { prior.bits[i] = word.bits[i] }
         cpu.regs[dst] = move prior
     } else { cpu.regs[dst] = resize(word, 64) }
 }
@@ -88,6 +88,13 @@ priv fn effective_address(mut g: Dag, cpu: NativeState, i: XOp) -> Word fails { 
 
 priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) fails { Refusal } {
     if i.kind == .Nop { return }
+    if wrapper == .WideSlice && (i.kind is .Load | .LoadBe) {
+        if cpu.object >= IMM || i.src != cpu.object || i.aux != IMM { fail stop(g,"view word base") }
+        let length = argument(mut g,48)?
+        let value = view_word(mut g,cpu.path,length,i.imm,i.width,i.kind == .LoadBe)?
+        put(g,mut cpu,i.dst,value)?
+        return
+    }
     if i.kind is .MemoryCmp | .LoadByte {
         if cpu.object >= IMM || i.src != cpu.object || i.aux != IMM { fail stop(g, "unproved memory base") }
         let word = if wrapper == .Slice {
@@ -118,7 +125,7 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
         put(g, mut cpu, i.dst, input)?
         return
     }
-    let restore = if wrapper == .Slice { 1u64 } else if wrapper == .Record { 2u64 } else { 7u64 }
+    let restore = if wrapper is .Slice | .WideSlice { 1u64 } else if wrapper == .Record { 2u64 } else { 7u64 }
     if i.kind == .Mov && i.src == cpu.saved_buffer && i.src != IMM && i.width == 64 && i.dst == restore {
         cpu.saved_buffer = restore
         cpu.regs[restore] = Word { bits: [] }
@@ -224,7 +231,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
     g.stage = .Compare
     g.at = x.entry.file
     g.op = d[g.at].to_u64()
-    let borrowed = layout.wrapper is .Slice | .Record
+    let borrowed = layout.wrapper is .Slice | .WideSlice | .Record
     let narrow = borrowed || layout.wrapper == .OptionByte
     let word32 = layout.wrapper is .Inline32 | .Reset32 | .Thin32
     let contract = layout.wrapper is .Contract | .Thin32 | .Thin64
@@ -241,7 +248,11 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
         if borrowed {
             start.saved_buffer = 3
             start.fields = s.fields
-            if layout.wrapper == .Slice {
+            if layout.wrapper == .WideSlice {
+                start.saved_buffer = 14
+                start.object = 2
+                start.regs[6] = resize(argument(mut g,48)?,64)
+            } else if layout.wrapper == .Slice {
                 start.object = 7
                 start.regs[8] = resize(argument(mut g, 48)?, 64)
             } else {
@@ -296,7 +307,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
                 }
                 cpu.path = edge.no
             } else {
-                if (layout.wrapper is .Leaf | .Thin32 | .Thin64) && (i.dst == 3 || (i.kind == .Mulx && i.aux == 3)) {
+                if (layout.wrapper is .Leaf | .Thin32 | .Thin64 | .WideSlice) && (i.dst == 3 || (i.kind == .Mulx && i.aux == 3)) {
                     fail stop(g, "callee-save clobber")
                 }
                 let origin = operands(cpu, i)
@@ -307,10 +318,11 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
         }
         if cpu.pc == layout.end {
             if layout.wrapper == .Contract && cpu.saved_buffer != 7 { fail stop(g, "jump buffer not restored") }
-            if borrowed && cpu.saved_buffer != (if layout.wrapper == .Slice { 1 } else { 2 }) {
+            if borrowed && cpu.saved_buffer != (if layout.wrapper == .Record { 2 } else { 1 }) {
                 fail stop(g, "borrowed frame restoration")
             }
-            let width = if borrowed { 8u64 } else if narrow { 16u64 } else if word32 { 32u64 } else { 64u64 }
+            let width = if layout.wrapper == .WideSlice { s.output }
+                else if borrowed { 8u64 } else if narrow { 16u64 } else if word32 { 32u64 } else { 64u64 }
             let in_rax = narrow || (layout.wrapper is .Leaf | .Inline32 | .Inline64 | .Thin32)
             let value = reg(g, cpu, if in_rax { 0 } else if layout.wrapper == .Thin64 { 1 } else { 3 }, width)?
             if layout.wrapper == .Thin32 {
