@@ -104,8 +104,11 @@ priv fn web_region(mut g: Dag, s: Subject, w: Wasm) -> WebRegion fails { Refusal
     let ops = body.ops
     let sig = w.types[w.indices[w.entry]]
     if s.output != OPTIONAL && s.input != VIEW && s.input != RECORD {
-        let width = if s.input == 64 { 64u64 } else { 32u64 }
-        if sig.args != [width] || sig.result != s.output { fail stop(g, "Wasm signature mismatch") }
+        let args: Vec<u64> = []
+        for ty in s.args { args.push(if scalar_bits(ty) == 64 { 64 } else { 32 }) }
+        if sig.args != args || sig.result != std.num.max(32u64,scalar_bits(s.output)) {
+            fail stop(g, "Wasm signature mismatch")
+        }
         return WebRegion { first: 0, end: ops.len() }
     }
     if sig.args != [32u64,32] || sig.result != 32 { fail stop(g, "Wasm aggregate ABI") }

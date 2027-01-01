@@ -186,8 +186,8 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
         return
     }
     cpu.flags = false
-    let result = if i.kind is .Shl | .Shr {
-        shift(mut g, left, src, i.kind == .Shl, if i.width == 64 { 64 } else { 32 })?
+    let result = if i.kind is .Shl | .Shr | .Sar {
+        shift(mut g, left, src, i.kind == .Shl, if i.width == 64 { 64 } else { 32 }, i.kind == .Sar)?
     } else if i.kind == .Inc { binary(mut g, 0, left, literal(1, i.width), cpu.path, false)? }
     else {
         let tag = match i.kind {
@@ -204,7 +204,7 @@ priv fn operands(cpu: NativeState, i: XOp) -> u64 {
     if i.src < 16 { at = earlier(at, cpu.regs[i.src].origin) }
     if i.kind == .Mulx { at = earlier(at, cpu.regs[2].origin) }
     if (i.kind is .Lea | .Shrx | .Shlx) && i.aux < 16 { at = earlier(at, cpu.regs[i.aux].origin) }
-    if i.dst < 16 && (i.kind is .Add | .Sub | .And | .Or | .Xor | .Mul | .Shl | .Shr | .Inc | .Cmov) {
+    if i.dst < 16 && (i.kind is .Add | .Sub | .And | .Or | .Xor | .Mul | .Shl | .Shr | .Sar | .Inc | .Cmov) {
         at = earlier(at, cpu.regs[i.dst].origin)
     }
     at
@@ -218,8 +218,8 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
     let narrow = borrowed || layout.wrapper == .OptionByte
     let word32 = layout.wrapper is .Inline32 | .Reset32
     if word32 {
-        if s.input != 32 || s.output != 32 { fail stop(g, "SysV u32 signature") }
-    } else if s.output != 64 && !narrow { fail stop(g, "SysV result width") }
+        if scalar_bits(s.output) != 32 { fail stop(g, "SysV 32-bit signature") }
+    } else if scalar_bits(s.output) != 64 && !narrow { fail stop(g, "SysV result width") }
     let start = NativeState { pc: layout.first, regs: Vec.filled(16, Word { bits: [] }) }
     if narrow {
         // Partial-register writes leave unrelated high bits unconstrained.
@@ -243,7 +243,12 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
     } else if layout.wrapper == .Contract { start.saved_buffer = 3 }
     else if layout.wrapper is .Guarded | .Inline32 { start.regs[3] = resize(argument(mut g, 32)?, 64) }
     else if layout.wrapper == .Inline64 { start.regs[3] = argument(mut g, 64)? }
-    else { start.regs[7] = argument(mut g, 64)? }
+    else {
+        // SysV integer registers in declaration order. Upper bits of a
+        // narrow argument are independent variables on the machine side.
+        let params = [7u64,6,2,1,8,9]
+        for i in 0..s.args.len() { start.regs[params[i]] = input_bits(mut g,64*i,64)? }
+    }
     let work: Vec<NativeState> = [move start]
     let visited = Vec.filled(x.ops.len(), false)
     let complete = 0u64

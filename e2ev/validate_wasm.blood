@@ -15,7 +15,7 @@ priv fn wasm_tag(g: Dag, code: u64) -> u64 fails { Refusal } {
     if code >= 106 && code <= 138 {
         return match (code - 106) % 18 {
             0 => 0, 1 => 1, 2 => 2, 4 => 3, 6 => 4, 7 => AND, 8 => OR, 9 => XOR,
-            10 => 12, 12 => 13, _ => fail stop(g, "signed or unsupported arithmetic")
+            10 => 12, 11 => 14, 12 => 13, _ => fail stop(g, "unsupported arithmetic")
         }
     }
     fail stop(g, "unmodeled Wasm instruction")
@@ -162,8 +162,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], w: Wasm) -
     if borrowed {
         start.locals[1] = resize(argument(mut g, if s.input == VIEW { 31 } else { 1 })?, 32)
     } else {
-        start.locals[0] = argument(mut g, body.locals[0])?
-        if s.output == OPTIONAL { start.locals[1] = input_bits(mut g, 64, 32)? }
+        for i in 0..s.args.len() { start.locals[i] = input_bits(mut g, 64*i, body.locals[i])? }
     }
     let work: Vec<WebState> = [move start]
     let visits = Vec.filled(body.ops.len(), false)

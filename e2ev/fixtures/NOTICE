@@ -51,6 +51,17 @@ Both use checked shifts. xor_order preserves the original operand order;
 xorshift_next commutes the XOR operands to match LLVM evaluation order.
 Copyright (c) 2026 ks250206
 
+shift: two-parameter Wasm replay shift from this repository.
+pack_signed: jfalava/jxl.blood at 24d086a, jxl/bits.blood:54
+Copyright (c) 2026 Jorge Fernando Álava
+
+zigzag: nicosuave/iceblood at 8d16cc6, pkg/parquet/make.blood:172
+The exported value is the argument of put_uvarint in ThriftMaker.number.
+Copyright (c) 2026 Nico Ritschel
+
+masked and full_mask: D9theCoder/blood-dm at 3a4b341, ints.blood:102
+The shift count is restricted to five and six bits respectively.
+
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

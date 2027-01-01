@@ -35,7 +35,8 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
         fail problem(bir, .Bir, 5, "target mismatch")
     }
     let g = new_dag()
-    if s.output == I64 {
+    if s.output == I64 && (s.extent > 0 || s.blocks.any(|b| b.rows.any(|i| i.op == 5 && i.tag <= 7))) {
+        if s.args.len() != 1 { fail problem(bir,.Bir,s.export_at,"loop arity") }
         if s.extent > 0 {
             let packed = packed_loop(mut g, s)?
             g.stage = .Compare

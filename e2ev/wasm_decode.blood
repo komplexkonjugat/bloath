@@ -158,6 +158,12 @@ priv fn wasm_value(mut r: Reader, d: [u8], w: Wasm, locals: [u64], l: Label,
         let _ = consume(mut stack, l, width, i)?
         if op != 69 && op != 80 { let _ = consume(mut stack, l, width, i)? }
         stack.push(32)
+    } else if op is 116 | 117 | 118 | 134 | 135 | 136 {
+        // Both the shifted word and the count have the result type.
+        let width = if op < 134 { 32u64 } else { 64u64 }
+        let _ = consume(mut stack,l,width,i)?
+        let _ = consume(mut stack,l,width,i)?
+        stack.push(width)
     } else if op >= 103 && op <= 138 {
         let width = if op < 121 { 32u64 } else { 64u64 }
         let _ = consume(mut stack, l, width, i)?

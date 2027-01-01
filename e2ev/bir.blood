@@ -12,6 +12,13 @@ priv const VIEW: u64 = 66
 priv const ARRAY: u64 = 67
 priv const RECORD: u64 = 68
 priv const OPTIONAL: u64 = 69
+priv const I32: u64 = 70
+
+priv fn scalar_bits(ty: u64) -> u64 {
+    if ty == I32 { 32 } else if ty == I64 { 64 } else { ty }
+}
+
+priv fn integer(ty: u64) -> bool { ty is 8 | 16 | 32 | 64 | I32 | I64 }
 
 @derive(Copy)
 priv struct Row {
@@ -186,14 +193,14 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails 
                 } else {
                     want(mut r, d, 2)?
                     let scalar = bounded(mut r, d, 8)?
-                    require(r, d, (scalar == 7 && width == I64) ||
+                    require(r, d, (scalar == 7 && width == I64) || (scalar == 6 && width == I32) ||
                         (scalar < 4 && (8u64 << scalar) == width), "literal type")?
                     row.x = leb(mut r, d, 64, false)?
-                    require(r, d, width == I64 || row.x <= mask(width), "literal width")?
+                    require(r, d, row.x <= mask(scalar_bits(width)), "literal width")?
                 }
             } else {
                 let ty = types[bounded(mut r, d, types.len)?]
-                require(r, d, ty >= 8 && ty <= I64, "expected integer")?
+                require(r, d, integer(ty), "expected integer")?
                 if op == 6 {
                     let target = types[bounded(mut r, d, types.len)?]
                     require(r, d, target == width, "cast result type")?
@@ -202,9 +209,9 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails 
                 row.x = bounded(mut r, d, regs.len)?
                 require(r, d, regs[row.x] == ty, "operand width")?
                 if op == 6 {
-                    require(r, d, width >= 8 && width <= I64 && ((row.tag == 1 && ty < width && ty < 64) ||
-                        (row.tag == 2 && ty > width && ty <= 64) || (row.tag == 9 &&
-                        (ty == width || (ty == I64 && width == 64)))), "invalid cast")?
+                    require(r, d, integer(width) && ((row.tag == 1 && ty < scalar_bits(width) && ty < 64) ||
+                        (row.tag == 2 && ty > width && ty <= 64) ||
+                        (row.tag == 9 && scalar_bits(ty) == scalar_bits(width))), "invalid cast")?
                 } else {
                     row.y = bounded(mut r, d, regs.len)?
                     let tag = row.tag
@@ -295,7 +302,7 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
     zeros(mut r, d, ns * 2)?
     let lengths = counted(mut r, d, nr, ns)?
     zeros(mut r, d, 7)?
-    let argc = bounded(mut r, d, 3)?
+    let argc = bounded(mut r, d, 7)?
     require(r, d, argc > 0 && argc <= ns, "argument count")?
     for j in 0..argc {
         let _ = text(mut r, d)?
@@ -305,7 +312,7 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
     }
     s.input = s.args[0]
     s.output = types[bounded(mut r, d, types.len)?]
-    require(r, d, (argc == 1 && s.input >= 8 && s.input <= I64 && s.output >= 8 && s.output <= I64) ||
+    require(r, d, (s.args.all(|ty| integer(ty)) && integer(s.output)) ||
         (argc == 1 && s.input == VIEW && s.output == 1) ||
         (argc == 2 && s.input == RECORD && s.args[1] == 1 && s.output == 8) ||
         (argc == 2 && s.input == 8 && s.args[1] == 8 && s.output == OPTIONAL), "unsupported ABI")?
@@ -408,8 +415,9 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
         let width = kind
         if kind == 2 {
             let scalar = bounded(mut r, d, 8)?
-            require(r, d, scalar < 4 || scalar == 7, "unsupported scalar")?
-            if scalar == 7 { s.signed = true; width = I64 } else { width = 8u64 << scalar }
+            require(r, d, scalar < 4 || scalar >= 6, "unsupported scalar")?
+            if scalar >= 6 { s.signed = true; width = if scalar == 7 { I64 } else { I32 } }
+            else { width = 8u64 << scalar }
         } else if kind is 3 | 4 {
             count_is(mut r, d, 1)?
             width = if kind == 3 { RECORD } else { OPTIONAL }

@@ -40,11 +40,12 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
-    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
+    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
+        "shift" | "pack_signed" | "zigzag" | "masked" | "full_mask" {
         let manifest = "Package { name: \"example\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
-        if example != "exit_code" {
+        if example is "is_gif" | "packed_nibble" | "run_start" | "xorshift_next" | "xor_order" {
             cmd.args = ["goals",".",symbol.clone(),"--safety","--plan-out","$root/$example-plan"]
             run_producer(cmd)?
         }

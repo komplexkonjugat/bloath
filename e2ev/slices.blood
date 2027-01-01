@@ -45,13 +45,12 @@ priv fn projection(mut g: Dag, state: SourceState, s: Subject, row: Row) -> Word
 }
 
 priv fn abi_inputs(mut g: Dag, mut state: SourceState, s: Subject) fails { Refusal } {
-    if s.signed || s.extent != 0 { fail stop(g, "requires a checked arithmetic or loop relation") }
+    if s.extent != 0 { fail stop(g, "requires a loop relation") }
     if s.input == VIEW {
         state.slots[0] = resize(argument(mut g, if s.platform == WEB { 31 } else { 48 })?, 64)
     } else if s.input == RECORD {
         state.slots[1] = argument(mut g, 1)?
     } else {
-        state.slots[0] = argument(mut g, s.input)?
-        if s.output == OPTIONAL { state.slots[1] = input_bits(mut g, 64, 8)? }
+        for i in 0..s.args.len() { state.slots[i] = input_bits(mut g, 64*i, scalar_bits(s.args[i]))? }
     }
 }
