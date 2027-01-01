@@ -1,0 +1,156 @@
+namespace oath_native_math
+
+// Count the public mathematical names independently of the transparent
+// helpers. Multiplication has one definition; its former infix spelling
+// is already a built-in operation on mathematical literals.
+priv fn batch_b() -> Vec<Batch> {
+    [
+        Batch { name: "product", definitions: "mul",
+            laws: "zero_mul mul_zero one_mul mul_succ_left add_swap add_four mul_succ mul_comm mul_one
+                   add_mul mul_add mul_assoc mul_swap times_mono mul_mono times_strict times_cancel_le times_cancel",
+            helpers: 8, closure: "addition bits logic order product" },
+        Batch { name: "digits", definitions: "",
+            laws: "sum00 sum10 sum01 bit0_next sum11 carry00 carry01 carry10 carry11 inc0 inc1 carry_left carry_right
+                   product_top product0 product1 product_flip lt01_same lt10 lt00 lt01 lt11 pos0 pos1 pow2_succ_bit0
+                   pow2_pos bound0 bound1 bound_fits below_next digit_eq digit_lt digit_bound_at",
+            helpers: 2, closure: "addition bits logic order product capacity digits" },
+        Batch { name: "polynomial", definitions: "",
+            laws: "agree combine collect_add collect_mul insert_add insert_mul distribute reverse_mul",
+            closure: "addition bits logic order product polynomial" },
+        Batch { name: "euclidean", definitions: "pair_advance pair_reset",
+            laws: "divmod_eq digit_bound divmod_unique div_exact rem_exact",
+            helpers: 23, closure: "addition bits logic order product euclidean" },
+        Batch { name: "squares", definitions: "squares",
+            laws: "squares_next cubic_step six_squares squares_quotient squares_remainder",
+            helpers: 5, closure: "addition bits logic order product squares" },
+        Batch { name: "machine_bounds", definitions: "",
+            laws: "million_word successor_at_max double_at_max odd_at_max first_product full_product
+                   numerator_below_max six_times_answer", closure: "machine_bounds" },
+        Batch { name: "compute", definitions: "", laws: "numerator_at_max squares_million squares_five exact_at_max",
+            helpers: 5, closure: "addition bits logic order product squares machine_bounds compute", export: true },
+        Batch { name: "run", definitions: "neg equal_bool bit Run normal excluded value returned denied fault
+                                        branch guard Total Admitted",
+            laws: "neg_true neg_false both_false_left both_false_right equal_bool_refl same_symm live complete exclude",
+            helpers: 2, closure: "logic addition order run" },
+        Batch { name: "bridge", definitions: "Correct AnyValue Mean",
+            laws: "any_value mean_intro done rejected safe_guard take_yes take_no decide_path admission
+                   zero_fits one_fits word_bound double_width sum_bound double_sum below_fits wraps_or_rises",
+            helpers: 2, closure: "logic addition order run capacity halves unsigned bridge" },
+        Batch { name: "execution", definitions: "either",
+            laws: "either_left either_right either_false yes_path no_path split_path guarded impossible_path",
+            helpers: 1, closure: "logic addition order run execution", export: true },
+        Batch { name: "iteration", definitions: "Step visits Resume Progress no_flags prepend Skipped FirstHit u64_bits",
+            laws: "loop_total initial index_bound scan_end scan_hit from_neg from_not_neg skip_more less_remaining
+                   decrease index_increment scan_total",
+            helpers: 12, closure: "logic addition order run capacity halves unsigned iteration", export: true },
+        Batch { name: "machine", definitions: "I64NatBool I64Nat OnDomain",
+            laws: "i64_bound i64_below on_live on_guard on_return",
+            helpers: 2, closure: "logic addition order run capacity machine" },
+        Batch { name: "parity", definitions: "half even",
+            laws: "two_times split_half halves_le half_limit half_smaller nonzero even_index odd_index",
+            helpers: 2, closure: "addition bits logic order product euclidean run parity", export: true },
+        Batch { name: "recurrence", definitions: "Series Doubled",
+            laws: "ascending advance_series increasing advance_even advance_odd advance_double double_step
+                   cancel_sum double_order double_even double_odd",
+            helpers: 9, closure: "addition logic order bits product recurrence", export: true },
+        Batch { name: "primes",
+            definitions: "any_from_two Found composite prime prime_count Divisor Composite Prime",
+            laws: "find_witness find_member order_pair factor_row sorted_factors below_product factor_square
+                   square_lower include_factors composite_true prime_true is_prime prime_false factor_passed
+                   exact_factor factor_exact factor_product skip_composite multiple_gap adjacent_multiples
+                   prime_step count_prime count_composite count_bound count_start",
+            helpers: 43, closure: "addition logic order bits product euclidean primes", export: true }
+    ]
+}
+
+@timeout(secs: 180)
+test "native arithmetic and machine libraries replay every declaration with no residuals" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-native-arithmetic")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let batch = batch_b()
+    let all = batch_a()
+    let offset = all.len()
+    all.append_move(batch.clone())
+    let sources = project(all)?
+    let definitions = 0u64
+    let laws = 0u64
+    let auxiliary = 0u64
+    let lemmas = 0u64
+    let exports = 0u64
+    assert batch.len() == 15
+    for i in 0..batch.len() {
+        let spec = batch[i]
+        let file = sources.project[offset+i]
+        let lib = sources.load(file)?
+        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+        let root = lib.units[lib.units.len()-1].file
+        let defs = [d.name.text.clone() for d in root.definitions]
+        let names = [l.name.text.clone() for l in root.lemmas]
+        let required = std.text.split_whitespace(spec.laws)
+        let functions = std.text.split_whitespace(spec.definitions)
+        assert functions.all(|name| defs.contains(name))
+        assert names.len() == required.len()+spec.helpers && required.all(|name| names.contains(name))
+        definitions += functions.len()
+        laws += required.len()
+        auxiliary += defs.len()-functions.len()
+        lemmas += names.len()
+        let roots: Vec<str> = []
+        for u in lib.units {
+            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+        }
+        let actual = subject(lib)
+        let request = oath.declarative.Request {
+            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+        }
+        let result = oath.declarative.check(file,request)?
+        assert closed(result,roots)
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
+        let bill = result.bill ?? fail std.Malformed { at: i }
+        let ticks = bill.ticks
+        let pin = a.statements.view_of()
+        let body = a.evidence.view_of()
+        assert body[..4] == std.bytes.of_str("OKC1").view_of()
+        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
+        assert statement.expected == actual
+        // Every declaration has a checked goal above. The exported graph
+        // keeps all local lemmas and precisely the imports their proofs use.
+        let modules = statement.modules
+        assert modules.len() > 0 && modules.len() <= lib.units.len()
+        assert modules[modules.len()-1].frames.len() == names.len()
+        let frames = 0u64
+        for m in modules {
+            for f in m.frames {
+                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+                frames += 1
+            }
+        }
+        assert frames >= names.len() && frames <= roots.len()
+        let job = statement.job() ?? fail std.Malformed { at: i }
+        let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
+        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+            ?? fail std.Malformed { at: i }
+        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) == .Accepted([])
+        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+        if !spec.export { continue }
+        exports += 1
+        let path = "$dir/${spec.name}"
+        std.sys.Fs.write_atomic("$path.oks",pin)?
+        std.sys.Fs.write_atomic("$path.okc",body)?
+        let saved = std.sys.Fs.read("$path.okc")?
+        assert saved == a.evidence
+        let altered = std.sys.Fs.read("$path.oks")?
+        assert altered == a.statements
+        altered[altered.len()-33] ^= 1
+        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
+        assert refuses_damage(pin,actual,ticks,saved,.OKC1)
+    }
+    assert definitions == 46 && laws == 176 && exports == 6
+    assert auxiliary == 88 && lemmas == 292
+}
