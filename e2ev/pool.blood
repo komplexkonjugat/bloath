@@ -1,0 +1,167 @@
+/// OKB1 detached evidence. Each bundle covers one architecture in the
+/// consumer's order. Numbers are little endian. There are no filenames,
+/// grants or trusted verdicts in the transport.
+///
+///   "OKB1" arch:u8 count:u16 entry* SHA256(all preceding bytes)
+///   entry = SHA256(OKS1) frames:u16 descriptor* witness*
+///   descriptor = id:u32 [SHA256(public frame) on first use]
+///   witness = id:u32 [count:u16, count fixed kernel rows on first use]
+///
+/// Public bytes are reconstructed from the independent consumer pins.
+/// Descriptors and witnesses have separate first-use dictionaries: two
+/// different statements can reuse the same proof instructions. Every
+/// occurrence is charged again and checked in its own kernel job.
+namespace e2ev
+
+priv const POOL_ENTRIES: u64 = 64
+priv const POOL_EXPANSION: u64 = 64*1024*1024
+
+priv struct Pool {
+    entries: Set<Vec<u8>> = Set.new()
+    descriptors: Map<Vec<u8>,u64> = Map.new()
+    witnesses: Map<Vec<u8>,u64> = Map.new()
+    frames: Vec<Vec<u8>> = []
+    left: u64 = POOL_EXPANSION
+}
+
+priv fn pool_hash(bytes: [u8]) -> Vec<u8> { [b for b in std.crypto.sha256(bytes)] }
+
+priv fn pool_header(web: bool, n: u64) -> Vec<u8> fails { Refusal } {
+    if n == 0 || n > POOL_ENTRIES { fail ground_error("pool entry count") }
+    let header = std.bytes.of_str("OKB1")
+    header.push(if web { 2 } else { 3 })
+    header.push_u16_le(n.to_u16())
+    header
+}
+
+// Walk only a checked, fixed G03 public stream. A frame includes all
+// local rows, the reuse bitmap, global IDs and qualified grant sources.
+// The entry commitment also covers module order and dependencies.
+priv fn Pool.descriptor_path(mut pool: Pool, p: GroundPin, pin: [u8]) -> (u64,Vec<u8>) fails { Refusal } {
+    let bad = ground_error("pool descriptor path")
+    let out = pool_hash(p.statements.view_of())
+    if !pool.entries.insert(out.clone()) || pin.len < 4 || pin[0] != 71 || pin[1] != 3 { fail bad }
+    let ids: Vec<u8> = []
+    let count = 0u64
+    let at = 4u64
+    for _ in 0..little(pin,2,2) {
+        if !span(pin.len,at,4) { fail bad }
+        let n = little(pin,at+2,2)
+        at += 4+2*little(pin,at,2)
+        count += n
+        if count > oath_kernel.FRAME_CAP { fail bad }
+        for _ in 0..n {
+            if !span(pin.len,at,8) { fail bad }
+            let u = little(pin,at+2,2)
+            let bitmap = at+8+13*little(pin,at,2)
+            let end = bitmap+(u+7)/8+2*little(pin,at+4,2)
+            if end > pin.len { fail bad }
+            for i in 0..u { end += 4*((pin[bitmap+i/8].to_u64() >> (i%8)) & 1) }
+            if end > pin.len { fail bad }
+            let key = pool_hash(pin[at..end])
+            if pool.descriptors.get_cloned(key) is .Some(id) { ids.push_u32_le(id.to_u32()) }
+            else {
+                let id = pool.descriptors.len()
+                ids.push_u32_le(id.to_u32())
+                ids.append_copy(key)
+                pool.descriptors.insert(move key,id)
+            }
+            at = end
+        }
+    }
+    if at != pin.len || count == 0 { fail bad }
+    out.push_u16_le(count.to_u16())
+    out.append_move(move ids)
+    (count,move out)
+}
+
+priv fn Pool.charge(mut pool: Pool, bytes: u64) fails { Refusal } {
+    if bytes > pool.left { fail ground_error("pool expansion limit") }
+    pool.left -= bytes
+}
+
+priv fn pool_frame(mut r: Reader, bytes: [u8]) -> Vec<u8> fails { Refusal } {
+    let start = advance(mut r,bytes,2)?
+    let n = little(bytes,start,2)
+    if n < 2 || n >= oath_kernel.CAP { fail ground_error("pooled row count") }
+    let _ = advance(mut r,bytes,13*n)?
+    bytes[start..r.at].to_vec()
+}
+
+// The producer verifies the complete original evidence, including the
+// OKC1 descriptor, before discarding the redundant transport envelope.
+fn Pool.pack(mut pool: Pool, mut out: Vec<u8>, p: GroundPin, image: [u8], evidence: [u8])
+    fails { Refusal }
+{
+    let budget = oath_kernel.WORK_CAP
+    let _ = p.verify(image,evidence,budget)?
+    let bad = ground_error("pool evidence")
+    let pair = if evidence[..4] == std.bytes.of_str("OKP1").view_of() {
+        oath.declarative.decode_proof(evidence,budget) ?? fail bad
+    } else {
+        let c = oath_kernel.decode_cert(evidence) ?? fail bad
+        oath_kernel.expand_graph(budget,c.compact.pin.view_of(),c.compact.proof.view_of()) ?? fail bad
+    }
+    pool.charge(pair.pin.len()+pair.proof.len())?
+    let (n,path) = pool.descriptor_path(p,pair.pin)?
+    out.append_move(move path)
+    let r = Reader { stage: .Compare, end: pair.proof.len() }
+    for _ in 0..n {
+        let frame = pool_frame(mut r,pair.proof)?
+        let key = pool_hash(frame.view_of())
+        if pool.witnesses.get_cloned(key) is .Some(id) {
+            if pool.frames[id] != frame { fail bad }
+            out.push_u32_le(id.to_u32())
+        } else {
+            let id = pool.frames.len()
+            out.push_u32_le(id.to_u32())
+            out.append_copy(frame)
+            pool.frames.push(move frame)
+            pool.witnesses.insert(move key,id)
+        }
+        if out.len()+32 > oath_kernel.BYTE_CAP { fail ground_error("pool byte limit") }
+    }
+    finish(r,pair.proof)?
+}
+
+priv fn open_pool(bytes: [u8], web: bool, n: u64) -> Reader fails { Refusal } {
+    let header = pool_header(web,n)?
+    if bytes.len < header.len()+32 || bytes.len > oath_kernel.BYTE_CAP ||
+        bytes[..header.len()] != header.view_of() ||
+        bytes[bytes.len-32..] != std.crypto.sha256(bytes[..bytes.len-32]) { fail ground_error("pool envelope") }
+    Reader { stage: .Compare, at: header.len(), end: bytes.len-32 }
+}
+
+fn Pool.replay(mut pool: Pool, mut r: Reader, bytes: [u8], p: GroundPin, image: [u8], budget: u64)
+    -> u64 fails { Refusal }
+{
+    let (job,actual) = p.native_job(image,budget)?
+    let pin = job.consumer_pin.view_of()
+    let (n,path) = pool.descriptor_path(p,pin)?
+    let start = advance(mut r,bytes,path.len())?
+    if bytes[start..r.at] != path.view_of() { fail ground_error("pool entry mismatch") }
+    let size = 0u64
+    let steps: Vec<u64> = []
+    for _ in 0..n {
+        let at = advance(mut r,bytes,4)?
+        let id = little(bytes,at,4)
+        if id > pool.frames.len() { fail ground_error("pool forward reference") }
+        if id == pool.frames.len() {
+            let frame = pool_frame(mut r,bytes)?
+            let key = pool_hash(frame.view_of())
+            if pool.witnesses.contains(key) { fail ground_error("duplicate pool frame") }
+            pool.witnesses.insert(move key,id)
+            pool.frames.push(move frame)
+        }
+        size += pool.frames[id].len()
+        if size+pin.len > oath_kernel.BYTE_CAP { fail ground_error("expanded proof size") }
+        steps.push(id)
+    }
+    pool.charge(size+pin.len)?
+    let proof = Vec.with_capacity_u8(size)
+    for id in steps { proof.append_copy(pool.frames[id]) }
+    if oath_kernel.check_job(job,actual,budget,pin,proof.view_of(),|_leaf| false) != .Accepted([]) {
+        fail ground_error("pooled proof replay")
+    }
+    ground_translation(p,image)?
+}

@@ -51,7 +51,11 @@ pub fn GroundPin.binding(p: GroundPin) -> oath_kernel.PublicFrame fails { Refusa
     oath_kernel.visit_frame(64,words) ?? fail ground_error("native binding")
 }
 
-pub fn GroundPin.verify(p: GroundPin, image: [u8], evidence: [u8], budget: u64) -> u64 fails { Refusal } {
+// Shared by the standalone and pooled readers. The job and its root
+// always come from the consumer, including on a repeated frame lookup.
+fn GroundPin.native_job(p: GroundPin, image: [u8], budget: u64)
+    -> (oath_kernel.Job,oath_kernel.Subject) fails { Refusal }
+{
     if budget > oath_kernel.WORK_CAP || image.len > (if p.web { 4194304 } else { 16777216 }) ||
         p.digest.view_of() != std.crypto.sha256(image) { fail ground_error("delivered image digest") }
     let actual = p.subject()?
@@ -61,6 +65,11 @@ pub fn GroundPin.verify(p: GroundPin, image: [u8], evidence: [u8], budget: u64) 
     let job = statement.job() ?? fail bad
     let root = oath_kernel.encode_job(actual,[oath_kernel.PublicModule { frames: [p.binding()?] }]) ?? fail bad
     if job.root != root.root { fail bad }
+    (move job,move actual)
+}
+
+pub fn GroundPin.verify(p: GroundPin, image: [u8], evidence: [u8], budget: u64) -> u64 fails { Refusal } {
+    let (job,actual) = p.native_job(image,budget)?
     let refused = ground_error("native proof replay")
     if evidence.len < 4 { fail refused }
     if evidence[..4] == std.bytes.of_str("OKP1").view_of() {

@@ -288,8 +288,41 @@ priv fn native_delivery(dir: str, web: bool) -> (Vec<u8>,Vec<u8>) needs { std.sy
     (move image,move bytes)
 }
 
+// Packing accepts ordinary native bundles. Replay takes only the pool
+// and the ordered (consumer pin directory, physical image file) pairs.
+priv fn ground_pool(args: [str], profile: str, web: bool) -> str needs { std.sys.Fs } fails { Refusal } {
+    if args.len < 5 || args.len % 2 == 0 { fail ground_error("expected FILE (PIN_DIR DELIVERY)+") }
+    let n = (args.len-3)/2
+    let pack = args[1] == "--pack-pool"
+    let bytes = if pack { pool_header(web,n)? } else { read_ground(args[2],oath_kernel.BYTE_CAP)? }
+    let r = if pack { Reader { stage: .Compare, end: 0 } } else { open_pool(bytes,web,n)? }
+    let pool = Pool {}
+    let size = 0u64
+    for i in 0..n {
+        let p = read_native_pin(args[3+2*i],profile,web)?
+        let delivery = args[4+2*i]
+        if pack {
+            let (image,evidence) = native_delivery(delivery,web)?
+            size += evidence.len()
+            pool.pack(mut bytes,p,image,evidence)?
+        } else {
+            let image = read_ground(delivery,ground_limit(if web { "entry.wasm" } else { "entry.so" }))?
+            let _ = pool.replay(mut r,bytes,p,image,oath_kernel.WORK_CAP)?
+        }
+    }
+    if pack {
+        let sum = std.crypto.sha256(bytes.view_of())
+        bytes.push_bytes(sum)
+        std.sys.Fs.write_atomic(args[2],bytes) ?? fail ground_error("cannot write pool")
+        return "CHECKED $profile packed entries=$n evidence=$size pooled=${bytes.len()}\n"
+    }
+    finish(r,bytes)?
+    "CHECKED $profile pooled entries=$n frames=${pool.frames.len()}\n"
+}
+
 priv fn ground_check(args: [str], profile: str, web: bool) -> str needs { std.sys.Fs } fails { Refusal } {
     if args.len < 3 { fail ground_error("expected PIN_DIR BUNDLE_DIR") }
+    if args[1] is "--pack-pool" | "--pool" { return ground_pool(args,profile,web)? }
     let cached = args.len > 3 && args[3] == "--cached"
     let at = if cached { 4u64 } else { 3u64 }
     let mode = if cached { "cached" } else { "fresh" }
