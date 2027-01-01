@@ -1,7 +1,7 @@
 import Oath.BIR.Generic.Observation
 import Oath.BIR.Claims
 import Oath.BIR.ImmutableRoots
-import Oath.BIR.Validate
+import Oath.BIR.Manifest
 
 /- Independent OCV1, OCV2 and OCV3 adapters. Reading the envelope gives
    untrusted data. The consumer supplies the point, source binding, entry,

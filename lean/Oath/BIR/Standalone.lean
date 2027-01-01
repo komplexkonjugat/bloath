@@ -1,4 +1,4 @@
-import Oath.BIR.Validate
+import Oath.BIR.Manifest
 import Oath.BIR.Counter
 
 /- File adapters for consumer-selected contracts, ordered comparisons
