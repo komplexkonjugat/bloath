@@ -1,0 +1,170 @@
+/// Registers and slots contain indices of immutable values. Branches
+/// copy only those indices. A local field update constructs a new product,
+/// so neither the incoming value nor another path can change under a read.
+namespace oath
+
+priv fn Boundary.fields(b: Boundary, frame: Frame, types: Vec<u32>, regs: Vec<u32>) -> Vec<u64>
+    fails { Problem }
+{
+    let bad = Problem { why: "aggregate field mismatch" }
+    if types.len() != regs.len() { fail bad }
+    let fields: Vec<u64> = []
+    for i in 0..regs.len() {
+        let id = read(frame.regs,regs[i])?
+        if b.values[id].ty != types[i] { fail bad }
+        fields.push(id)
+    }
+    fields
+}
+
+priv fn Boundary.field(b: Boundary, base: u64, index: u64) -> u64 fails { Problem } {
+    let bad = Problem { why: "invalid native projection" }
+    let .Product(fields) = b.values[base].data else { fail bad }
+    fields.get_cloned(index) ?? fail bad
+}
+
+priv fn Boundary.payload(mut b: Boundary, base: u64, tag: u32, index: u64, mut checks: Vec<NativeGuard>)
+    -> u64 fails { Problem }
+{
+    let bad = Problem { why: "invalid variant field" }
+    let .Tagged { bits, arms } = b.values[base].data else { fail bad }
+    let id = for arm in arms {
+        if arm.tag == tag.to_u64() { break arm.fields.get_cloned(index) ?? fail bad }
+    } else { fail bad }
+    let actual = bits.clone()
+    let expected = b.d.digits(tag.to_u64(),actual.len())
+    let pass = b.same(actual,expected)
+    // Even an ExtractEnumField reached through the default edge must
+    // establish its discriminant before the payload is observable.
+    checks.push(NativeGuard { pass, kind: .AssertionFailed })
+    id
+}
+
+priv fn Boundary.load(mut b: Boundary, frame: Frame, place: compiler.BirPlace, mut checks: Vec<NativeGuard>)
+    -> u64 fails { Problem }
+{
+    let id = read(frame.slots,place.root)?
+    let bad = Problem { why: "unsupported native place" }
+    for projection in place.projections {
+        let ty = match projection {
+            .Field { field_idx, field_ty } => {
+                id = b.field(id,field_idx)?
+                field_ty
+            }
+            .Variant { variant_idx, field_idx, field_ty } => {
+                id = b.payload(id,variant_idx,field_idx,mut checks)?
+                field_ty
+            }
+            _ => fail bad
+        }
+        if b.values[id].ty != ty { fail bad }
+    }
+    id
+}
+
+priv fn Boundary.store(mut b: Boundary, f: compiler.BirFunction, mut frame: Frame, place: compiler.BirPlace,
+                      src: u32) fails { Problem } {
+    let bad = Problem { why: "unsupported native store" }
+    let s = f.slots.get_cloned(place.root.to_u64()) ?? fail bad
+    if !(s.kind is .Local | .Temp) { fail bad }
+    let id = read(frame.regs,src)?
+    if place.projections.len() != 0 {
+        if place.projections.len() != 1 { fail bad }
+        let .Field { field_idx, field_ty } = place.projections[0] else { fail bad }
+        let old = read(frame.slots,place.root)?
+        let prev = b.field(old,field_idx)?
+        if field_ty != b.values[id].ty || field_ty != b.values[prev].ty { fail bad }
+        let .Product(fields) = b.values[old].data else { fail bad }
+        let next = fields.clone()
+        next[field_idx] = id
+        id = b.value(s.ty,.Product(move next))?
+    }
+    if s.ty != b.values[id].ty { fail bad }
+    frame.slots[place.root.to_u64()] = .Some(id)
+}
+
+fn Boundary.instruction(mut b: Boundary, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst,
+                        mut checks: Vec<NativeGuard>) fails { Problem } {
+    let f = m.functions[0].function
+    let bad = Problem { why: "invalid native ${compiler.bir_op_name(inst.op)}" }
+    match inst.op {
+        .StorePlace { place, src } => return b.store(f,mut frame,place,src)?
+        .DropSlot { slot } => {
+            if slot.to_u64() >= frame.slots.len() { fail bad }
+            if inst.ownership is .Some(row) {
+                let .Drop { access: .Root { at }, .. } = row else { fail bad }
+                if at.root != slot || at.projections.len() != 0 { fail bad }
+            }
+            frame.slots[slot.to_u64()] = .None
+            return
+        }
+        // A failure trace annotates the return. The ResultOf constructor
+        // below, including its payload, determines the actual exit.
+        .TraceFail => return
+        _ => ()
+    }
+    let (.Some(dst),.None) = compiler.op_defs(inst.op) else { fail bad }
+    let ty = f.reg_types.get_cloned(dst.to_u64()) ?? fail bad
+    let id = match inst.op {
+        .Copy { src, .. } => {
+            let .Some(.CopyReg { dst: d, src: .Inspect { reg } }) = inst.ownership else { fail bad }
+            if d != dst || reg != src { fail bad }
+            read(frame.regs,src)?
+        }
+        .TakeSlot { slot, .. } => {
+            let .Some(.Take { dst: d, access: .Root { at } }) = inst.ownership else { fail bad }
+            if d != dst || at.root != slot || at.projections.len() != 0 { fail bad }
+            let old = read(frame.slots,slot)?
+            frame.slots[slot.to_u64()] = .None
+            old
+        }
+        .LoadPlace { place, .. } => {
+            let .Some(.Read { dst: d, access: .Root { at }, .. } | .Copy { dst: d, access: .Root { at } }) =
+                inst.ownership else { fail bad }
+            if d != dst || at != place { fail bad }
+            b.load(frame,place,mut checks)?
+        }
+        _ if inst.ownership is .Some => fail bad
+        .MakeStruct { struct_hash, fields, .. } => {
+            if m.types[ty.to_u64()] != (compiler.BirTypeNode.Struct { def: struct_hash }) { fail bad }
+            let ids = b.fields(frame,product_types(m,ty)?,fields)?
+            b.value(ty,.Product(move ids))?
+        }
+        .MakeTuple { ty: tuple, elems, .. } => {
+            if tuple != ty || !(m.types[ty.to_u64()] is .Tuple) { fail bad }
+            let ids = b.fields(frame,product_types(m,ty)?,elems)?
+            b.value(ty,.Product(move ids))?
+        }
+        .ExtractField { base, base_ty, field_idx, .. } => {
+            let parent = read(frame.regs,base)?
+            if b.values[parent].ty != base_ty { fail bad }
+            b.field(parent,field_idx)?
+        }
+        .MakeEnum { enum_hash, variant_idx, fields, .. } => {
+            let e = native_enum(m,ty)?
+            let tag = variant_idx.to_u64()
+            if enum_hash != e.def || tag >= e.variants.len() { fail bad }
+            let types = [field.ty for field in e.variants[tag].fields]
+            let arm = NativeArm { tag, fields: b.fields(frame,types,fields)? }
+            let bits = b.d.digits(tag,compiler.bit_width(compiler.enum_tag_reg_scalar(e)))
+            b.value(ty,.Tagged { bits, arms: [move arm] })?
+        }
+        .ExtractEnumTag { src, enum_hash, .. } => {
+            let base = read(frame.regs,src)?
+            let e = native_enum(m,b.values[base].ty)?
+            if e.def != enum_hash || m.types[ty.to_u64()] !=
+               (compiler.BirTypeNode.Scalar { scalar: compiler.enum_tag_reg_scalar(e) }) { fail bad }
+            let .Tagged { bits, .. } = b.values[base].data else { fail bad }
+            let tag = bits.clone()
+            b.value(ty,.Digits(move tag))?
+        }
+        .ExtractEnumField { src, enum_hash, variant_idx, field_idx, .. } => {
+            let base = read(frame.regs,src)?
+            if native_enum(m,b.values[base].ty)?.def != enum_hash { fail bad }
+            b.payload(base,variant_idx,field_idx,mut checks)?
+        }
+        _ => b.scalar(m,frame,ty,inst.op,mut checks)?
+    }
+    if b.values[id].ty != ty { fail bad }
+    frame.regs[dst.to_u64()] = .Some(id)
+}

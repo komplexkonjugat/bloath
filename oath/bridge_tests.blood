@@ -28,7 +28,7 @@ fn repack(mut p: Program) fails { std.Malformed } {
     let wire = compiler.decode_version(bytes.view_of(),compiler.WIRE_VERSION)?
     p.module = move wire.module
     p.bir = blood.digest("oath.bir.v1",bytes.view_of())
-    p.key = subject_key(p.target,p.image,p.library,p.sources,p.bir)
+    p.key = subject_key(p.target,p.image,p.library,p.sources,p.bir,p.nominals)
 }
 
 /// Give the attacker the new full subject and a matching certificate.
