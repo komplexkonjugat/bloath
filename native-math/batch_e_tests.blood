@@ -1,0 +1,180 @@
+namespace oath_native_math
+
+// The original names and the extra native declarations are counted
+// separately. The closure order is part of the consumer's subject.
+priv fn batch_e() -> Vec<SortingModule> {
+    let mid = "addition foundations logic order capacity height sequences halves midpoint"
+    let reference = "$mid merge insertion permutation linear"
+    let bounds = "$reference binary boundary unique search"
+    let index = "addition foundations logic order sequences merge insertion permutation carry mergesort
+                 unique sorting capacity height halves midpoint linear binary boundary search slice index"
+    [
+        SortingModule { name: "midpoint",
+            definitions: "Focus focus before pivot after unfocus back walk middle Sizes predecessor Decreases Fits",
+            laws: "halves_smaller left_fits right_fits left_covers walk_rebuild middle_rebuild zero_succ
+                   walk_sizes middle_sizes middle_decreases middle_fits",
+            extra_defs: 6, extra_laws: 21, closure: mid },
+        SortingModule { name: "linear", definitions: "Down linear take drop Partition",
+            laws: "up_failure linear_yes linear_no drop_empty take_drop take_length fail_tail extend_partition
+                   linear_partition left_chain right_sorted to_pivot linear_left linear_right",
+            extra_defs: 14, extra_laws: 41, closure: reference.clone() },
+        SortingModule { name: "binary",
+            definitions: "Probe probe Answer done rank events comparisons descend offset charge follow visit
+                          search_at binary ValidProbe Trace Executes",
+            laws: "comparison_step probe_valid descend_fits visit_executes search_executes binary_safe
+                   comparison_height binary_log left_path exact_left_cost",
+            extra_defs: 17, extra_laws: 57, closure: "$reference binary" },
+        SortingModule { name: "boundary", definitions: "",
+            laws: "descend_sorted linear_split trace_linear binary_linear binary_partition partition_rank",
+            extra_defs: 2, extra_laws: 18, closure: "$reference binary boundary" },
+        SortingModule { name: "search",
+            definitions: "below through lower_search upper_search lower_bound upper_bound linear_lower linear_upper positive",
+            laws: "below_down through_down lower_reference upper_reference lower_partition upper_partition
+                   all_map lower_before lower_after upper_before upper_after lower_safe upper_safe lower_log
+                   upper_log lower_sharp upper_sharp",
+            extra_defs: 3, extra_laws: 13, closure: bounds.clone(), export: true },
+        SortingModule { name: "slice", definitions: "slice equal_range",
+            laws: "linear_order bounds_order different no_lower linear_slice slice_partition range_bucket",
+            extra_defs: 2, extra_laws: 15, closure: "$bounds slice" },
+        SortingModule { name: "access", definitions: "At Gap lower_gap upper_gap",
+            laws: "drop_prefix pivot_access all_here at_before at_all at_after lower_at upper_at
+                   in_range trace_range binary_range lower_valid upper_valid",
+            extra_defs: 2, extra_laws: 19, closure: "$bounds access" },
+        SortingModule { name: "probes", definitions: "identity_key repeated",
+            laws: "lower_tie upper_tie two_comparisons one_comparison no_comparison",
+            extra_defs: 3, closure: "$bounds access probes" },
+        SortingModule { name: "counter_search",
+            definitions: "lower_inclusive lower_prefix upper_strict upper_suffix early_hit first_equal retry
+                          retried strict_step one_based empty_gap short_bound measured comparison_bound hide_cost honest_count",
+            laws: "repeated_sorted actual_lower_prefix refute_lower_prefix actual_upper_suffix refute_upper_suffix
+                   actual_first_equal refute_first_equal actual_strict_step refute_strict_step same_interval
+                   actual_empty_gap refute_empty_gap actual_comparison_bound refute_comparison_bound bad_ceiling
+                   actual_honest_count refute_honest_count refute_hidden_trace",
+            closure: "$bounds access probes counter_search", export: true },
+        SortingModule { name: "index", definitions: "Index index_of build_index insertion_index lookup",
+            laws: "lookup_stable lookup_build_index lookup_insertion index_substitution",
+            extra_laws: 3, closure: index.clone(), export: true },
+        SortingModule { name: "counter_index", definitions: "omit_last fixed rows truncated all_matches",
+            laws: "actual_all_matches refute_all_matches", extra_defs: 2, closure: "$index counter_index", export: true },
+        SortingModule { name: "examples", definitions: "Record row field records expected_rows",
+            laws: "duplicates duplicates_insertion missing empty_index",
+            extra_defs: 5, extra_laws: 1, closure: "$index examples", export: true }
+    ]
+}
+
+// Change a bit in the last byte of the compact proof. After repairing
+// the checksum, require a decodable envelope and a refused derivation.
+priv fn search_damage(pin: [u8], actual: oath_kernel.Subject, ticks: u64, body: Vec<u8>) -> bool {
+    if body.len() <= 33 { return false }
+    let bad = body.clone()
+    bad[bad.len()-33] ^= 1
+    if oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),.OKC1) { return false }
+    bad.truncate(bad.len()-32)
+    let sum = std.crypto.sha256(bad.view_of())
+    bad.push_bytes(sum)
+    oath_kernel.decode_cert(bad.view_of()) is .Some &&
+        !oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),.OKC1)
+}
+
+// Check each dependency as a root, since reachable grant packing can
+// omit individual imported proofs. OATH_NATIVE_MATH_OUT retains the
+// five standalone certificates and their independent statement pins.
+@timeout(secs: 240)
+test "native search checks all declarations and replays complete paths" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-native-search")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let names = std.text.split_whitespace("addition foundations logic order capacity height sequences halves
+                                           merge insertion permutation unique carry mergesort sorting")
+    let offset = names.len()
+    let batch = batch_e()
+    assert batch.len() == 12 && offset == 15
+    for spec in batch { names.push(spec.name.clone()) }
+    let sources = sorting_sources(names)?
+    let definitions = 0u64
+    let laws = 0u64
+    let native_defs = 0u64
+    let native_laws = 0u64
+    let declarations = 0u64
+    let exports = 0u64
+    for i in 0..sources.project.len() {
+        let file = sources.project[i]
+        let lib = sources.load(file)?
+        let root = lib.units[lib.units.len()-1].file
+        let export = false
+        if i >= offset {
+            let spec = batch[i-offset]
+            assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+            let defs = [d.name.text.clone() for d in root.definitions]
+            let lemmas = [l.name.text.clone() for l in root.lemmas]
+            let expected = std.text.split_whitespace(spec.definitions)
+            let required = std.text.split_whitespace(spec.laws)
+            assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
+            assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
+            definitions += expected.len()
+            laws += required.len()
+            native_defs += defs.len()
+            native_laws += lemmas.len()
+            export = spec.export
+        }
+        let roots: Vec<str> = []
+        for u in lib.units {
+            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+        }
+        let actual = subject(lib)
+        let request = oath.declarative.Request {
+            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+        }
+        let result = oath.declarative.check(file,request)?
+        for g in result.goals {
+            if g.status == .Proved || g.blocked.len() > 0 { continue }
+            std.sys.Stdio.write_err_bytes("${g.file}:${g.at.line}:${g.at.column} ${g.id} ${g.code}: ${g.detail}\n")?
+        }
+        assert closed(result,roots)
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
+        let bill = result.bill ?? fail std.Malformed { at: i }
+        let ticks = bill.ticks
+        let pin = a.statements.view_of()
+        let body = a.evidence.view_of()
+        assert ticks > 0 && pin[..6] == [79u8,75,83,1,78,1] && body[..4] == std.bytes.of_str("OKC1").view_of()
+        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
+        let modules = statement.modules
+        assert statement.expected == actual && modules.len() > 0 && modules.len() <= lib.units.len()
+        assert modules[modules.len()-1].frames.len() == root.lemmas.len()
+        let frames = 0u64
+        for m in modules {
+            for f in m.frames {
+                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+                frames += 1
+            }
+        }
+        assert root.lemmas.len() > 0 && frames >= root.lemmas.len() && frames <= roots.len()
+        declarations += root.lemmas.len()
+        let job = statement.job() ?? fail std.Malformed { at: i }
+        let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
+        assert cert.mask == 0
+        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+            ?? fail std.Malformed { at: i }
+        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) == .Accepted([])
+        std.sys.Stdio.write_err_bytes("${file.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+        if !export { continue }
+        exports += 1
+        let path = "$dir/${file.name}"
+        std.sys.Fs.write_atomic("$path.oks",pin)?
+        std.sys.Fs.write_atomic("$path.okc",body)?
+        let saved = std.sys.Fs.read("$path.okc")?
+        let other = std.sys.Fs.read("$path.oks")?
+        assert saved == a.evidence && other == a.statements
+        other[other.len()-33] ^= 1
+        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(other.view_of(),actual,ticks,saved.view_of(),.OKC1)
+        assert search_damage(pin,actual,ticks,saved)
+    }
+    assert definitions == 83 && laws == 111 && native_defs == 139 && native_laws == 299
+    assert declarations == 594 && exports == 5
+}
