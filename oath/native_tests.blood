@@ -1,0 +1,73 @@
+namespace oath
+
+// Inspect the exported request itself, past the parameter binders.
+// The component equations in earlier lemmas are checked separately.
+priv fn nontrivial(s: oath.declarative.Statement, looped: bool) -> bool {
+    let m = s.modules[s.modules.len()-1]
+    let f = m.frames[m.frames.len()-1]
+    let row = f.nodes[f.observation.to_u64()].row
+    while row.op == 13 { row = f.nodes[row.a.to_u64()].row }
+    if row.op == 12 { row = f.nodes[row.b.to_u64()].row }
+    row.op == 9 && row.a != row.b && (!looped || f.nodes.any(|n| n.row.op == 6)) &&
+        s.modules.all(|part| part.frames.all(|frame| frame.grants.all(|g| g.source > 0)))
+}
+
+priv fn linked_receipt(g: NativeGoal, wrong: NativeGoal, name: str, proof: str, mode: str, looped: bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
+{
+    let bad = Problem { why: "native proof or Replay failed for $name" }
+    for method in ["logic","refl"] {
+        let empty = g.check("attach entry { finish by $method; }",.OKP1) ?? fail bad
+        if empty.verdict != .Unknown || empty.goals.len() != 1 || empty.goals[0].status != .Unproved { fail bad }
+    }
+    let bug = wrong.check(proof,.OKP1) ?? fail bad
+    if bug.verdict != .Unknown { fail bad }
+    let statements: Vec<u8> = []
+    for (format,ext) in [(oath.declarative.Format.OKP1,"okp"),(.OKC1,"okc")] {
+        let report = match try g.check(proof,format) {
+            .Ok(s) => move s
+            .Err(e) => {
+                std.sys.Stdio.write_err_bytes("${e.code}: ${e.message}\n") ?? fail bad
+                fail bad
+            }
+        }
+        let .Proved(a) = report.verdict else {
+            std.sys.Stdio.write_err_bytes("${report.json_v2()}\n") ?? fail bad
+            fail bad
+        }
+        if statements.len() == 0 { statements = a.statements.clone() }
+        let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail bad
+        if statements != a.statements || !(s.expected.target is .Bir33) || s.expected.external_policy.len() != 0 ||
+           !nontrivial(s,looped) || !report.json_v2().contains("\"mode\":\"$mode\"") { fail bad }
+        let cost = report.bill ?? fail bad
+        if cost.ticks == 0 || !report.goals.all(|step| step.status == .Proved && step.certificate is .Some) ||
+           !(g.replay(a,format,cost.ticks) is .Proved) || g.replay(a,format,cost.ticks-1) != .Unknown ||
+           wrong.replay(a,format) != .Unknown { fail bad }
+        let foreign = a.clone()
+        foreign.statements[foreign.statements.len()-33] ^= 1
+        if g.replay(foreign,format) != .Unknown { fail bad }
+        let damaged = a.clone()
+        damaged.evidence[damaged.evidence.len()-33] ^= 1
+        if g.replay(damaged,format) != .Unknown { fail bad }
+        if std.sys.Env.var("OATH_NATIVE_OUT") is .Some(dir) {
+            std.sys.Fs.write_atomic("$dir/$name.oks",statements.view_of()) ?? fail bad
+            std.sys.Fs.write_atomic("$dir/$name.$ext",a.evidence.view_of()) ?? fail bad
+            std.sys.Stdio.write_err_bytes("$name.$ext ${a.evidence.len()} bytes, ${cost.rows} rows, ${cost.ticks} ticks\n") ?? fail bad
+        }
+    }
+}
+
+test "native linked first checks the false prefix and all bounded exits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = std.sys.Fs.read_text("examples/first.blood")?
+    let p = compile(text,"example.first")?
+    let q = compile(text.replace("!xs[i]","xs[i]"),"example.first")?
+    let proof = "attach entry {
+        summarize impl.loop `while i < 8 && !xs[i]` as visit by recurrence;
+        finish by scan using [visit];
+    }"
+    let wrong = NativeGoal.First(move q)
+    assert wrong.check(proof.replace("!xs[i]","xs[i]"),.OKC1)?.verdict == .Unknown
+    linked_receipt(.First(move p),wrong,"first",proof,"contract",true)?
+}

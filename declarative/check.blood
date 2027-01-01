@@ -32,7 +32,7 @@ priv fn Checker.scope(mut c: Checker, unit: u64, name: str, params: Vec<Paramete
 
 // Give each declaration a closed identity independent of its private
 // proof. The consumer determines the role names and their order.
-priv fn Dag.identity(mut d: Dag, name: str) -> u32 {
+fn Dag.identity(mut d: Dag, name: str) -> u32 {
     let tree = d.add(.Nil)
     for i in 0..name.len {
         let byte = name.byte(name.len-1-i)
@@ -149,11 +149,13 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
             let claim = c.d.holds(v)
             c.extend(mut scope,h.name,h.text,claim)
         }
-        let target = match try c.d.expression(scope.env,role.claim,.Some(.Bool)) {
+        let target = if c.linked is .Some(ob) {
+            Task { name: "finish", at: a.role.at, need: role.claim.clone(), claim: ob.root, start: c.s.ticks }
+        } else { match try c.d.expression(scope.env,role.claim,.Some(.Bool)) {
             .Ok(v) => c.task("finish",a.role.at,role.claim,v)
             .Err(e) => Task { name: "finish", at: a.role.at, need: role.claim.clone(),
                               claim: INVALID, error: .Some(move e) }
-        }
+        } }
         let end = c.block(scope.clone(),a.body,move target)
         let _ = c.publish(scope,end)
     }
@@ -183,6 +185,12 @@ priv fn Checker.finish(mut c: Checker) {
 /// Check a complete source closure. A focused check may report local
 /// facts but cannot release a whole-target artifact.
 pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } {
+    check_in(source,request,Dag.new(),.None)?
+}
+
+fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<Obligation>)
+    -> Snapshot fails { Diagnostic }
+{
     let lib = request.sources.load(source)?
     let root = lib.units.len()-1
     let revision: Vec<u8> = []
@@ -221,7 +229,7 @@ pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } 
     }
     let out = Snapshot { name: source.name.clone(), revision: digest(revision.view_of()),
         focus: request.focus.clone(), format: request.format, attachment: request.roles.len() != 0 }
-    let c = Checker { lib, request: request.clone(), out }
+    let c = Checker { lib, request: request.clone(), out, d, linked }
     for i in 0..root+1 { c.library(i) }
     c.attachments(root)?
     let ids = Set.new<str>()

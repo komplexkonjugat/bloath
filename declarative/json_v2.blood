@@ -175,7 +175,7 @@ priv fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
 pub fn Snapshot.json_v2(s: Snapshot) -> str {
     let focus = s.focus is .Some
     let keep = if s.focus is .Some(id) { s.slice(id) } else { Set.new<str>() }
-    let target = TargetV2 { name: s.name.clone(), mode: if s.attachment { "reference" } else { "law" },
+    let target = TargetV2 { name: s.name.clone(), mode: if s.attachment { s.mode.clone() } else { "law" },
         stages: [("select","ok","declarative")], roots: if s.focus is .Some(id) { [id.clone()] } else { s.roots.clone() },
         search: SearchV2 { ticks: s.search, probe_ops: 0 } }
     let changed: Vec<str> = []

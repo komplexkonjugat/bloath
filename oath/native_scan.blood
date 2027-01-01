@@ -1,0 +1,41 @@
+namespace oath
+
+// The remaining suffix starts at the carried index. Check each way
+// of reaching the return, including the actual postcondition branches.
+priv fn scan_exit(t: Trace, start: u64, index: u64) -> bool {
+    let path = t.certificate.path
+    let .Branch { condition, other } = path[start].event else { return false }
+    let .Binary { op: .Le, x, y } = t.values[condition].expr else { return false }
+    let .Return(out) = path[start+1].event else { return false }
+    other == start+2 && path[other].event is .Trap { kind: .EnsuresViolation, .. } &&
+        x == index && out == index && t.values[y].expr is .Literal(n) && n == t.inputs
+}
+
+fn native_first(p: Program) -> oath.declarative.Linked fails { Problem } {
+    let t = native_trace(p)?
+    let bad = Problem { why: "expected a unit-stride bounded scan of immutable flags" }
+    let cert = t.certificate
+    let path = cert.path
+    if !t.flags() || t.inputs == 0 || t.inputs > 8 || t.result_width != 64 || path.len() != 12 ||
+       cert.cuts.len() != 1 || cert.cuts[0].cells.len() != 1 || cert.cuts[0].cells[0].width != 64 ||
+       cert.edges.len() != 2 || cert.edges.any(|e| e.state.len() != 1) ||
+       !(path[0].event is .Enter(0)) || !(path[5].event is .Back(1)) ||
+       !(t.values[cert.edges[0].state[0]].expr is .Literal(0)) { fail bad }
+    let .Branch { condition, other: 9 } = path[1].event else { fail bad }
+    let .Binary { op: .Lt, x: index, y: end } = t.values[condition].expr else { fail bad }
+    if !(t.values[index].expr is .Carried { step: 0, index: 0 }) ||
+       !(t.values[end].expr is .Literal(n) && n == t.inputs) { fail bad }
+    let .Guard { result: read, .. } = path[2].event else { fail bad }
+    let .Byte { array, index: at, write: .None, .. } = t.values[read].expr else { fail bad }
+    let .Branch { condition: flag, other: 6 } = path[3].event else { fail bad }
+    if at != index || !(t.values[array].expr is .Flags) ||
+       !(flag == read || (t.values[flag].expr is .Not(x) && x == read)) { fail bad }
+    let .Guard { result: next, .. } = path[4].event else { fail bad }
+    let .Binary { op: .IntAddChecked | .IntAddNoWrap, x: current, y: add } = t.values[next].expr else { fail bad }
+    if next != cert.edges[1].state[0] || index != current || !(t.values[add].expr is .Literal(1)) ||
+       !scan_exit(t,6,index) || !scan_exit(t,9,index) { fail bad }
+    let site = native_loop(p,t,.Impl)?
+    let d = oath.declarative.Dag.new()
+    let goal = d.scan(t.inputs,flag == read)
+    native_link(p,p,.Contract,"${t.inputs} flags","first true index, default ${t.inputs}",move d,move goal,.Some(site))?
+}

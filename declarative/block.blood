@@ -25,6 +25,9 @@ priv fn Checker.site_task(mut c: Checker, scope: Scope, name: str, site: Site) -
         .Ok(a) => move a
         .Err(e) => { bad.error = .Some(move e); return bad }
     }
+    if c.linked is .Some(ob) && ob.summary is .Some(claim) {
+        return Task { name: name.clone(), at, need: anchor.claim.clone(), claim, start: c.s.ticks }
+    }
     match try c.d.expression(scope.env,anchor.claim,.Some(.Bool)) {
         .Ok(v) => c.task(name,at,anchor.claim,v)
         .Err(e) => { bad.error = .Some(move e); move bad }

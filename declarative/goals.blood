@@ -109,6 +109,7 @@ pub struct Snapshot {
     pub search: u64 = 0
     pub format: Format
     pub attachment: bool
+    pub mode: str = "reference"
 }
 
 fn digest(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
@@ -187,6 +188,7 @@ struct Checker {
     proofs: Vec<Derivation> = []
     charged: u64 = 0
     cases: u64 = 0
+    linked: Option<Obligation> = .None
 }
 
 fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {

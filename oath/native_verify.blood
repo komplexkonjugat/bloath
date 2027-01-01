@@ -1,0 +1,98 @@
+/// Every Check and Replay starts at the selected executable image.
+/// The script supplies neither a statement nor a decoded trace.
+namespace oath
+
+pub enum NativeGoal {
+    First(Program)
+}
+
+fn native_trace(p: Program) -> Trace fails { Problem } {
+    let t = trace(p)?
+    let cert = t.certificate
+    if cert.subject != p.key || t.views || (cert.owned && !t.flags()) || cert.recursion is .Some ||
+       cert.cuts.len() > 1 || cert.steps.len() != cert.cuts.len() || t.result_signed ||
+       t.values.any(|v| v.signed || (v.bytes is .Some && !(v.expr is .Flags))) {
+        fail Problem { why: "expected unsigned BIR with at most one natural loop" }
+    }
+    t
+}
+
+// Require the source header to map to exactly the selected cut after
+// independent lowering and comparison of the entire linked frame.
+fn native_loop(p: Program, t: Trace, side: LoopSide) -> oath.declarative.Site fails { Problem } {
+    let bad = Problem { why: "unmapped or ambiguous native loop selector" }
+    if t.certificate.subject != p.key || t.certificate.cuts.len() != 1 { fail bad }
+    let src = p.sources[0]
+    let tree = blood.parse(src.text) ?? fail bad
+    let loops = [e.clone() for e in tree.exprs if e.kind is .While]
+    if tree.items.len() != 1 || loops.len() != 1 { fail bad }
+    let .While { body, .. } = loops[0].kind else { fail bad }
+    let span = loops[0].span
+    let end = tree.exprs[body.index()].span.lo
+    let header = src.text[span.lo.to_u64()..end.to_u64()].trim().clone()
+    let typed = loop_frame(src,tree) ?? fail bad
+    let (index,_) = typed.correspondence(p,span) ?? fail bad
+    if index != 0 { fail bad }
+    oath.declarative.Site { side: if side is .Ref { "ref" } else { "impl" }, kind: "loop",
+        quoted: oath.declarative.Token { text: move header } }
+}
+
+fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation: str,
+               move dag: oath.declarative.Dag, move obligation: oath.declarative.Obligation,
+               site: Option<oath.declarative.Site> = .None) -> oath.declarative.Linked fails { Problem } {
+    let bad = Problem { why: "incompatible linked program profiles or role" }
+    if p.platform != q.platform || p.image != q.image || p.library != q.library { fail bad }
+    let original = p.module.bytes.view_of().to_vec()
+    let candidate = q.module.bytes.view_of().to_vec()
+    let linked: Vec<Vec<u8>> = [blood.codec.pack((p.target.clone(),p.key)),blood.codec.pack((q.target.clone(),q.key))]
+    for leaf in q.leaves { linked.push(leaf.module.bytes.view_of().to_vec()) }
+    let subject = oath_kernel.Subject { target: .Bir33(std.bytes.of_str(p.platform)), entry: std.bytes.of_str(q.target),
+        linked, original, edits: [], candidate: candidate.clone(), released: move candidate,
+        domain: std.bytes.of_str(domain), observation: std.bytes.of_str(observation), external_policy: [] }
+    let inventory = RoleInventory { mode, names: ["entry"] }
+    let label = match inventory.mode {
+        .Contract => "contract"
+        .Reference => "reference"
+        .TotalCaller => "total_caller"
+        _ => fail bad
+    }
+    let role = oath.declarative.Role { name: inventory.names[0].clone(), claim: observation.clone() }
+    let params = p.sources[0].params
+    let types = p.module.functions[0].function.params
+    if types.len() != params.len() { fail bad }
+    for i in 0..params.len() {
+        let w = width(p.module,types[i].ty)?
+        let name = oath.declarative.Token { text: params[i].clone() }
+        role.params.push(oath.declarative.Parameter { name, sort: if w == 1 { "bool" } else { "u$w" } })
+    }
+    if site is .Some(selector) {
+        role.sites.push(oath.declarative.Anchor { selector: selector.clone(), claim: "base and step of ${selector.quoted.text}" })
+    }
+    oath.declarative.Linked { name: q.target.clone(), mode: label, subject, dag, role, obligation }
+}
+
+fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } {
+    match g {
+        .First(p) => native_first(p)?
+    }
+}
+
+pub fn NativeGoal.check(g: NativeGoal, proof: str, format: oath.declarative.Format,
+                        budget: u64 = oath_kernel.WORK_CAP) -> oath.declarative.Snapshot
+    fails { oath.declarative.Diagnostic }
+{
+    let job = match try g.lower() {
+        .Ok(l) => move l
+        .Err(p) => fail oath.declarative.Diagnostic { at: oath.declarative.Position {},
+            code: "reconstruct", message: p.why.clone() }
+    }
+    oath.declarative.Linked.check(move job,proof,format,budget)?
+}
+
+pub fn NativeGoal.replay(g: NativeGoal, artifact: oath.declarative.Artifact, format: oath.declarative.Format,
+                         budget: u64 = oath_kernel.WORK_CAP) -> oath.declarative.StrictVerdict {
+    let l = g.lower() ?? return .Unknown
+    let statement = l.statement() ?? return .Unknown
+    if !statement.replay(l.subject,budget,artifact,format) { return .Unknown }
+    .Proved(artifact.clone())
+}

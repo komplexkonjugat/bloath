@@ -1,0 +1,64 @@
+/// Standalone feasibility driver, entry oath.native.main. Build a
+/// matching library with `build --std-store DIR`, then set BLOOD_STD_STORE.
+/// The three emit operations write only the requested bytes to stdout.
+namespace oath.native
+
+priv const USAGE: str = "Usage: native (check|oks|okp|okc) GOAL FILE.proof
+       native replay GOAL FILE.oks FILE.(okp|okc)
+GOAL:  first TARGET SOURCE.blood\n"
+
+priv fn selected(mut tool: oath.Compiler, file: str, target: str, mode: oath.CheckoutMode) -> oath.Program
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { oath.Problem }
+{
+    let bad = oath.Problem { why: "cannot link marked entry $target in $file" }
+    let dir = blood.drive_core.scratch_work_dir("native-link") ?? fail bad
+    defer { std.os.remove_all(dir) ?? () }
+    let text = std.sys.Fs.read_text(file) ?? fail bad
+    let input = oath.standalone(text,dir)?
+    if !input.declared.any(|t| t.name == target && t.marked) { fail bad }
+    tool.checkout(input,"$dir/db",target,mode)?
+}
+
+priv fn run(args: Vec<str>) -> u8
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { oath.Problem, std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let bad = oath.Problem { why: USAGE }
+    if args.len() < 5 || !(args[0] is "check" | "oks" | "okp" | "okc" | "replay") { fail bad }
+    let file = 4u64
+    if args.len() != file + (if args[0] == "replay" { 2u64 } else { 1u64 }) { fail bad }
+    let dir = blood.drive_core.scratch_work_dir("native-check") ?? fail oath.Problem { why: "cannot open scratch directory" }
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = oath.Compiler.open(dir)?
+    let goal: oath.NativeGoal = match args[1] {
+        "first" => .First(selected(mut tool,args[3],args[2],.Report)?)
+        _ => fail bad
+    }
+    if args[0] == "replay" {
+        let art = oath.declarative.Artifact { statements: std.sys.Fs.read(args[file])?, evidence: std.sys.Fs.read(args[file+1])? }
+        let format = if args[file+1].ends_with(".okc") { oath.declarative.Format.OKC1 } else { oath.declarative.Format.OKP1 }
+        if !(goal.replay(art,format) is .Proved) { return 2 }
+        std.sys.Stdio.write_out("PROVED\n")?
+        return 0
+    }
+    let format = if args[0] == "okc" { oath.declarative.Format.OKC1 } else { oath.declarative.Format.OKP1 }
+    let out = goal.check(std.sys.Fs.read_text(args[file])?,format)?
+    if args[0] == "check" { std.sys.Stdio.write_out("${out.json_v2()}\n")? }
+    let .Proved(a) = out.verdict else { return 2 }
+    if args[0] == "oks" { std.sys.Stdio.write_out(a.statements.view_of())? }
+    if args[0] is "okp" | "okc" { std.sys.Stdio.write_out(a.evidence.view_of())? }
+    0
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    let args = std.os.args()
+    if args.len() == 3 && args[0] == "build" && args[1] == "--std-store" { return blood.drive.cli_entry(args) }
+    let code = try { run(args)? } catch {
+        oath.Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n") ?? return 2; 2u8 }
+        oath.declarative.Diagnostic { message, .. } => { std.sys.Stdio.write_err_bytes("$message\n") ?? return 2; 2u8 }
+        std.sys.IoError { path, .. } => { std.sys.Stdio.write_err_bytes("I/O failure at $path\n") ?? return 2; 2u8 }
+        std.Malformed { .. } => { std.sys.Stdio.write_err_bytes("invalid proof text\n") ?? return 2; 2u8 }
+    }
+    if code != 0 { std.sys.Stdio.write_err_bytes("UNKNOWN\n") ?? return 2 }
+    code
+}

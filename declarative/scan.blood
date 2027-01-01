@@ -1,0 +1,160 @@
+/// For a linear immutable scan, the remaining array is the recursive
+/// argument. Nil is precisely i = length. Only the fork arm reads a
+/// flag, and advancing one cell increments the returned offset by one.
+namespace oath.declarative
+
+fn Dag.unary(mut d: Dag, n: u64) -> u32 {
+    let nil = d.add(.Nil)
+    let x = nil
+    for _ in 0..n { x = d.add(.Fork(nil,x)) }
+    x
+}
+
+fn Dag.previous_right(mut d: Dag, slot: u16) -> u32 {
+    let t = d.add(.Var(slot))
+    let p = d.add(.Right(t))
+    d.add(.Right(p))
+}
+
+fn Dag.current_head(mut d: Dag, slot: u16) -> u32 {
+    let t = d.add(.Var(slot))
+    let p = d.add(.Left(t))
+    d.add(.Left(p))
+}
+
+pub fn Dag.scan(mut d: Dag, n: u64, advance_on_true: bool) -> Obligation {
+    let z = d.add(.Nil)
+    let bits = [d.add(.Var(i.to_u16())) for i in 0..n]
+    let input = d.pack(bits)
+    let head = d.current_head(60)
+    let prev = d.previous_right(60)
+    let inc = d.add(.Fork(z,prev))
+    let step = d.add(if advance_on_true { .Select(head,z,inc) } else { .Select(head,inc,z) })
+    let actual = d.add(.Fold(input,z,step,60))
+    // Independent specification: take the least true index, default n.
+    let expected = d.unary(n)
+    for i in 0..n {
+        let j = n-1-i
+        let index = d.unary(j)
+        expected = d.add(.Select(bits[j],expected,index))
+    }
+    let root = d.add(.Equal(actual,expected))
+    let empty = d.add(.Fold(z,z,step,60))
+    let base = d.add(.Equal(empty,z))
+    let x = d.add(.Var(10))
+    let y = d.add(.Var(11))
+    let pair = d.add(.Fork(x,y))
+    let all = d.add(.Fold(pair,z,step,60))
+    let tail = d.add(.Fold(y,z,step,60))
+    let more = d.add(.Fork(z,tail))
+    let rhs = d.add(.Select(x,more,z))
+    let law = d.add(.Equal(all,rhs))
+    let general = d.add(.All(law,11))
+    let visit = d.add(.All(general,10))
+    Obligation { root, summary: .Some(d.add(.Both(base,visit))), fragment: .Scan(n) }
+}
+
+// Expose the head and recursive tail of a single fold step. The kernel
+// checks the full tuple substitution and both projection paths.
+fn Checker.uncons(mut c: Checker, id: u32) -> Option<u16> {
+    let top = c.d.add(.Top)
+    let p = c.reduce(top,id)
+    let rhs = c.conclusion(p).b
+    let .Unfold(tuple) = c.line(p).rule else { return .None }
+    let arg = c.d.add(.Var(63))
+    let proof = p
+    for left in [true,false] {
+        let a = c.d.add(if left { .Left(tuple) } else { .Right(tuple) })
+        let b = c.d.add(if left { .Left(a) } else { .Right(a) })
+        let body = c.d.replace(rhs,b,arg) ?? return .None
+        if body == rhs { continue }
+        let field = c.d.add(if left { .Left(arg) } else { .Right(arg) })
+        let one = c.reduce(top,a)
+        let lift = c.lift_eq(one,field)
+        let two = c.reduce(top,c.conclusion(lift).b)
+        let path = c.trans(lift,two)
+        let change = c.lift_eq(path,body)
+        proof = c.trans(proof,change)
+        rhs = c.conclusion(proof).b
+    }
+    if proof == 65535 { return .None }
+    .Some(proof)
+}
+
+fn Checker.scan_recurrence(mut c: Checker, claim: u32) -> Option<u16> {
+    let g = c.node(claim)
+    let top = c.d.add(.Top)
+    let base = c.reduce(top,c.node(g.a).a)
+    let inner = c.node(g.b).a
+    let eq = c.node(inner).a
+    let p = c.uncons(c.node(eq).a) ?? return .None
+    if c.line(p).claim != eq { return .None }
+    let q = c.s.fact(top,inner,.Generalize(p))
+    let r = c.s.fact(top,g.b,.Generalize(q))
+    .Some(c.join_facts(base,r))
+}
+
+fn Checker.instance(mut c: Checker, i: u16, arg: u32) -> u16 {
+    let all = c.conclusion(i)
+    let x = c.d.add(.Var(all.index))
+    let claim = c.d.replace(all.a,x,arg) ?? return 65535
+    c.s.fact(c.line(i).domain,claim,.Instantiate(i,arg))
+}
+
+// Lift the successor of a conditional through its two arms using
+// constructor induction on the flag and checked specialization.
+priv fn Checker.successor_law(mut c: Checker) -> Option<u16> {
+    let x = c.d.add(.Var(10))
+    let a = c.d.add(.Var(11))
+    let b = c.d.add(.Var(12))
+    let z = c.d.add(.Nil)
+    let choice = c.d.add(.Select(x,a,b))
+    let lhs = c.d.add(.Fork(z,choice))
+    let l = c.d.add(.Fork(z,a))
+    let r = c.d.add(.Fork(z,b))
+    let rhs = c.d.add(.Select(x,l,r))
+    let goal = c.d.add(.Equal(lhs,rhs))
+    c.constructors(goal,10)
+}
+
+priv fn Checker.push_successor(mut c: Checker, law: u16, id: u32, remaining: u64) -> Option<u16> {
+    let g = c.node(id)
+    let z = c.d.add(.Nil)
+    let top = c.d.add(.Top)
+    let next = c.d.add(.Fork(z,id))
+    if remaining == 0 { return .Some(c.eq(top,next,next,.Refl)) }
+    if g.op != 5 { return .None }
+    let step = c.specialize(law,10,g.a)
+    step = c.specialize(step,11,g.b)
+    step = c.specialize(step,12,g.c)
+    let tail = c.push_successor(law,g.b,remaining-1) ?? return .None
+    let v = c.d.add(.Var(63))
+    let inc = c.d.add(.Fork(z,g.c))
+    let ctx = c.d.add(.Select(g.a,v,inc))
+    let lift = c.lift_eq(tail,ctx)
+    .Some(c.trans(step,lift))
+}
+
+fn Checker.scan_result(mut c: Checker, goal: u32, n: u64, summary: u16) -> Option<u16> {
+    let law = c.successor_law() ?? return .None
+    let p = c.project_fact(summary,true)
+    let visit = c.project_fact(summary,false)
+    let z = c.d.add(.Nil)
+    let v = c.d.add(.Var(63))
+    let tail = z
+    for i in 0..n {
+        let bit = c.d.add(.Var((n-1-i).to_u16()))
+        let inst = c.instance(visit,bit)
+        let unroll = c.instance(inst,tail)
+        let inc = c.d.add(.Fork(z,v))
+        let a = c.lift_eq(p,inc)
+        let b = c.push_successor(law,c.conclusion(p).b,i) ?? return .None
+        let succ = c.trans(a,b)
+        let arm = c.d.add(.Select(bit,v,z))
+        let lift = c.lift_eq(succ,arm)
+        p = c.trans(unroll,lift)
+        tail = c.d.add(.Fork(bit,tail))
+    }
+    if c.line(p).claim != goal { return .None }
+    .Some(p)
+}
