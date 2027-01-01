@@ -109,7 +109,7 @@ private def invoke (cwd : System.FilePath) (cmd : String) (args : Array String)
   return r.stdout
 
 private def build (dir db : System.FilePath) : IO Unit := do
-  let _ ← invoke ".." "cp" #["-R","math","kernel","proof","proofcli","oath_kernel",dir.toString]
+  let _ ← invoke ".." "cp" #["-R","math","kernel","proof","proofcli",dir.toString]
   IO.FS.createDir (dir / "driver")
   IO.FS.createDir (dir / "bin")
   IO.FS.writeFile (dir / "workspace.blood") r#"

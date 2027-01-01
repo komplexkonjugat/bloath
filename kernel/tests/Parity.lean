@@ -322,9 +322,9 @@ private def produce (dir : System.FilePath) : IO Unit := do
   for name in ["varint_loop","varint_mask","varint_off","binary_search","binary_search_alt",
                "missing_bounds","first_diff","midpoint_u32","recede"] do
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture name)
-  let base : System.FilePath := "../oath_kernel"
-  for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","cert","encode","emit","visits","word","tests/word_tests",
+  let base : System.FilePath := "../kernel"
+  for file in #["core/check","core/compute","core/data","core/graph","core/job",
+                "core/rules","core/substitution","codec","cert","encode","emit","visits","word","tests/word_tests",
                 "tests/graph_samples_tests","tests/visit_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
