@@ -28,13 +28,13 @@ private def kernelUnit (name : String) (dir : Option String := none) : IO Unit :
 def main (args : List String) : IO Unit := do
   let opts := args.takeWhile (·.startsWith "--")
   let args := args.drop opts.length
-  unless opts.all (["--external","--comparator"].contains ·) && opts == opts.eraseDups &&
+  unless opts.all (["--keep-lake","--external","--comparator"].contains ·) && opts == opts.eraseDups &&
       args.length ≤ 2 && !(args.any (·.startsWith "-")) do
-    throw (IO.userError "usage: lean --run Verify.lean [--external] [--comparator] [PROOFS_DIR [BLOATH]]")
+    throw (IO.userError "usage: lean --run Verify.lean [--keep-lake] [--external] [--comparator] [PROOFS_DIR [BLOATH]]")
   unless Lean.versionString == "4.37.1" &&
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
-  run "lake" #["clean"]
+  unless opts.contains "--keep-lake" do run "lake" #["clean"]
   run "lake" #["build","Oath","OathKernel","OathKernel.Dependent.Bridge","Oath.BIR.KernelWire","Oath.BIR.Counting",
     "Oath.BIR.Validate","Checks.Views","Checks.Multisite","Checks.Scalars","Checks.Arrays",
     "Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
