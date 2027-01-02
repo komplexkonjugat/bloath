@@ -4,7 +4,9 @@ priv fn safety_cli(file: str, name: str, plan: Option<str> = .None) -> std.sys.O
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
 {
     let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
-    cmd.args = [if plan is .Some { "goals" } else { "prove" },file.clone(),"demo.$name","--safety","--json"]
+    // These local guard inventories include unmarked functions. Inspect
+    // them explicitly; production prove requires an @oath or pinned root.
+    cmd.args = ["goals",file.clone(),"demo.$name","--safety","--json"]
     if plan is .Some(dir) { cmd.args.append_move(["--plan-out",dir.clone()]) }
     std.sys.Process.run_status(cmd)?
 }

@@ -371,8 +371,8 @@ fn native_typed(p: Program, q: Program, pinned: bool = false) -> oath.declarativ
     job
 }
 
-fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
-    let _ = typed_signatures(p)?
+fn native_contract(p: Program, safety: bool = false, pin: Option<str> = .None) -> oath.declarative.Linked fails { Problem } {
+    let _ = typed_signatures(p,safety && pin is .Some)?
     let b = Boundary {}
     let entry = b.execute(p)?
     let observations = b.observe()
@@ -383,8 +383,17 @@ fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
     let thresholds = b.thresholds(p,observations[entry].trace,false)
     let goal = oath.declarative.Obligation { root, fragment: .Typed, thresholds }
     let exits = b.exit_classes()
-    let job = native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",
-        "admitted executions terminate without traps and satisfy contracts and invariants",move b.d,move goal)?
+    // The safe component includes instruction guards, explicit traps,
+    // nested calls and exit checks. Only the entry's own requires rejection
+    // excludes an otherwise well-typed input.
+    let claim = if safety { "local safety: admitted executions terminate without traps, bounds violations or checked overflow" }
+        else { "admitted executions terminate without traps and satisfy contracts and invariants" }
+    let job = native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",claim,move b.d,move goal)?
+    if safety {
+        job.mode = "safety"
+        job.obligation.bind_subject = true
+        if pin is .Some(hash) { job.subject.linked.push(std.bytes.of_str("pinned:$hash")) }
+    }
     job.exits = move exits
     job
 }

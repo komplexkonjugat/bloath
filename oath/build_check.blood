@@ -261,9 +261,8 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     true
 }
 
-priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
-                               prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
-    -> bool needs { std.sys.Fs } fails { Problem }
+priv fn BuildFunction.review(row: BuildFunction, sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle)
+    -> (Vec<u8>,Source,Option<SafetyProof>,SafetyReview) fails { Problem }
 {
     let i = prog.unit_by_id.get_cloned(row.id) ?? fail Problem { why: "missing safety unit" }
     let original = safety_link(prog,i)?
@@ -274,6 +273,14 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     if source.file != row.file { fail Problem { why: "safety entry source changed" } }
     let suggestion = propose_safety(original.view_of(),image,image.entry_frame)?
     let review = review_safety(original.view_of(),image,source,suggestion)?
+    (move original,move source,move suggestion,move review)
+}
+
+priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
+                               prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
+    -> bool needs { std.sys.Fs } fails { Problem }
+{
+    let (original,source,suggestion,review) = row.review(sites,prog)?
     let complete = review.complete() && !row.clauses
     if required && !complete {
         fail Problem { why: "incomplete @oath safety proof\n${review.render(pr.root)}" }
@@ -379,9 +386,8 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
                 let attachment = first_sibling(choices)?
                 inputs.siblings.push((move choices,attachment.clone()))
-                let native = inputs.native_attachment(attachment,pr.native_check)?
-                if pr.native_check || native is .Some {
-                    if pr.translation { fail Problem { why: "native attachments require a source build" } }
+                if !pr.translation {
+                    let native = inputs.native_attachment(attachment)?
                     let opts = LinkOptions { single_file: false, typed: true, unit: .Some(row.id) }
                     tool.native_imports(mut read.sites,prog,link,opts.unit)?
                     let p = link_program(prog,link,read.sites,name,tool.id.image,library,opts)?
@@ -400,6 +406,15 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                     // This proof concerns the original unit. Only a separate
                     // edit proof may authorize replacing any instruction.
                     continue
+                }
+                // Explicit translation capture has its own source and
+                // placement evidence. It cannot consume a native attachment.
+                if attachment is .Some(file) {
+                    let text = native_text(file) ?? fail Problem { why: "cannot read attachment $file" }
+                    if (try oath.declarative.parse(text)) is .Ok || !text.contains(":=") {
+                        fail Problem { why: "native attachments require a source build" }
+                    }
+                    inputs.pin(file,sha(text))?
                 }
                 let opts = LinkOptions { single_file: false, views: row.views, pin: target.pin is .Some, unit: .Some(row.id) }
                 let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
@@ -438,7 +453,15 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
             if complete && !verified { checked.checked += 1 }
             if required && !complete { fail Problem { why: "no supported safety proof or contract" } }
         } catch {
-            Problem { why, ground } => fail ground_problem(ground ?? .Source,"$name ($path): $why")
+            Problem { why, ground } => {
+                // Keep local open checks visible on an unsupported root.
+                // This diagnostic can neither recover nor authorize an edit.
+                if pr.explain && !pr.translation && root is .Some && !row.clauses &&
+                   (try row.review(read.sites,prog)) is .Ok((_,_,_,review)) && !review.complete() {
+                    why.push("\nincomplete @oath safety proof\n${review.render(pr.root)}")
+                }
+                fail ground_problem(ground ?? .Source,"$name ($path): $why")
+            }
             _ => ?
         }
     }

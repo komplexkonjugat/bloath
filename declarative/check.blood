@@ -59,6 +59,17 @@ priv fn Dag.lemma_identity(mut d: Dag, name: str) -> u32 {
     tree
 }
 
+// OKP1 carries only the graph pin and proof. Include the consumer's
+// descriptor digest in the public identity for subject-bound requests,
+// even if different images lower to the very same safety formula.
+fn Dag.entry_identity(mut d: Dag, name: str, subject: oath_kernel.Subject, bind_subject: bool) -> u32 {
+    let role = d.identity(name)
+    if !bind_subject { return role }
+    let bytes = descriptor(subject) ?? return INVALID
+    let binding = d.lemma_identity(digest(bytes.view_of()))
+    d.add(.Fork(role,binding))
+}
+
 priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference, identity: u32) -> Reference {
     let closed = Reference { name: scope.path.clone(), claim: INVALID, fact: .None, origin: result.origin }
     if result.origin is .Some(i) { c.out.roots.push(c.out.goals[i].id.clone()) }
@@ -77,8 +88,8 @@ priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference, identit
 }
 
 // A frame has its own fact numbers. Theorems cross frames only by grant.
-priv fn Checker.reset_frame(mut c: Checker) {
-    c.s = Search { ticks: c.s.ticks }
+fn Checker.reset_frame(mut c: Checker) {
+    c.s = Search { ticks: c.s.ticks, limit: std.num.min(c.request.search_limit,oath_kernel.WORK_CAP) }
 }
 
 priv fn Checker.invalid(mut c: Checker, unit: u64, name: str, e: Diagnostic) -> Reference {
@@ -184,7 +195,7 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
                               claim: INVALID, error: .Some(move e) }
         } }
         let end = c.block(scope.clone(),a.body,move target)
-        let identity = c.d.identity(scope.path)
+        let identity = c.d.entry_identity(scope.path,c.request.expected,c.linked is .Some(ob) && ob.bind_subject)
         let _ = c.publish(scope,end,identity)
     }
 }
@@ -258,6 +269,7 @@ fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<O
     let out = Snapshot { name: source.name.clone(), revision: digest(revision.view_of()),
         focus: request.focus.clone(), format: request.format, attachment: request.roles.len() != 0 }
     let c = Checker { lib, request: request.clone(), out, d, linked }
+    c.reset_frame()
     for i in 0..root { c.library(i) }
     let first = c.exports.len()
     c.library(root)

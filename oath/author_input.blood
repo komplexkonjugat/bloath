@@ -26,6 +26,7 @@ fn NativeGoal.program(g: NativeGoal) -> Program {
     match g {
         .Equivalent { candidate, .. } | .Typed { candidate, .. } => candidate.clone()
         .Pinned(pair) => pair.candidate.clone()
+        .Safety(target) => target.program.clone()
         .Contract(p) | .First(p) | .Midpoint(p) => p.clone()
     }
 }
@@ -122,20 +123,21 @@ fn AuthorInput.law_subject(a: AuthorInput) -> oath_kernel.Subject {
 }
 
 fn AuthorInput.check(a: AuthorInput, sources: oath.declarative.Sources, focus: Option<str>, format: oath.declarative.Format,
-                     deterministic: bool = false)
+                     deterministic: bool = false, search_limit: u64 = oath_kernel.WORK_CAP)
     -> oath.declarative.Snapshot fails { Problem, oath.declarative.Diagnostic }
 {
     let src = a.source
     let file = Option.Some(src.name.clone())
     if a.goal is .Some(g) {
         let job = g.lower()?
-        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources,deterministic)?
+        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources,
+                                                      deterministic,search_limit)?
         g.triage(mut snapshot,src.name)
         return snapshot
     }
     let subject = a.law_subject()
     let req = oath.declarative.Request { expected: subject.clone(), actual: subject, format, file,
-        sources: sources.clone(), focus: focus.clone(), deterministic }
+        sources: sources.clone(), focus: focus.clone(), deterministic, search_limit }
     oath.declarative.check(oath.declarative.Source { name: a.name.clone(), text: src.text.clone() },req)?
 }
 
@@ -215,6 +217,15 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
         return AuthorInput { source: oath.declarative.Source { name: file, text: "" }, name: name.clone(),
             display, goal: .Some(move g), authored: false }
     }
+    if r.safety {
+        let baseline = lock.baseline(mut tool,target,"$dir/lock",file)?
+        let pin: Option<str> = if baseline is .Some(b) { .Some(b.admitted.signature().oath_hash) } else { .None }
+        if r.expected is .Some && r.expected != pin { fail bad }
+        let goal = NativeGoal.Safety(SafetyTarget { program: move candidate, pin: pin.clone() })
+        let result = goal.attachment(goal.describe(r.op,pin)?,file,.None)?
+        result.lock = lock.checksum.clone()
+        return result
+    }
     let proof: Option<str> = if r.proof is .Some(p) { .Some(p.clone()) } else if r.path.ends_with(".proof") {
         .Some(r.path.clone())
     } else { sibling(file,candidate)? }
@@ -269,6 +280,6 @@ fn AuthorRequest.input(r: AuthorRequest) -> AuthorInput
     }
     let dir = blood.drive_core.scratch_work_dir("native-author") ?? fail Problem { why: "cannot create scratch directory" }
     defer { std.os.remove_all(dir) ?? () }
-    let tool = Compiler.open(dir)?
+    let tool = Compiler.open(dir,if r.op == "diagnose" { .ReadOnly } else { .ReadWrite })?
     r.link(mut tool,dir,path)?
 }

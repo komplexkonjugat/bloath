@@ -31,6 +31,7 @@ struct Capture {
     local_std: bool = false
     multi_package: bool = false
     declared: Vec<Target> = []
+    has_selected_marker: bool = false
     needs_services: Set<str> = Set.new()
     generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
@@ -306,7 +307,13 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
                 if blood.export_name_ok(symbol) && !capture.exports.contains(symbol) { capture.exports.push(symbol) }
             }
         }
-        let marked = try { blood.resolve.oath_marked(item)? } catch {
+        let marked = try {
+            // Malformed attributes are retained below for diagnostics. Only
+            // well-formed markers in the requested scope select verification.
+            let valid = blood.resolve.oath_marked(item)?
+            if valid && path.starts_with(capture.prefix) { capture.has_selected_marker = true }
+            valid
+        } catch {
             blood.Rejected { diags } => {
                 // This is a load error for the whole checkout. Keep collecting
                 // the requested names so their checks remain visible.

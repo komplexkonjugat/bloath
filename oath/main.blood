@@ -3,17 +3,21 @@ namespace oath
 const USAGE: str = "Bloath verification:
   bloath guide [overview|grammar|tactics|math|workflow] [--json]
   bloath diagnose [PATH] [FUNCTION] [--proof FILE.proof] [--json]
+  bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
   bloath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
   bloath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
+  bloath prove [PATH] FUNCTION --safety --out FILE.okp|FILE.okc [--json]
   bloath refute [PATH] [FUNCTION] [--counterexample N] [--out FILE.ocv | --replay FILE.ocv] [--json]
   bloath check [PATH] [FUNCTION] [--json]
   bloath replay PATH FUNCTION EVIDENCE [--dump] [--costs] [--json]
+  bloath replay [PATH] FUNCTION FILE.okp|FILE.okc --safety --budget 0 [--json]
   bloath oath FILE.oath [--costs] [--json]
 PATH is a Blood file, package or workspace (default: current directory).
 Member directories select local entries and use the enclosing workspace for dependencies.
 FUNCTION can be a unique short name or Type.method.
 diagnose inspects only @oath and pinned functions. It writes no proof, lock or cache.
+emit writes the selected linked BIR v33 Library image. No marker or proof is required.
 pin writes a reviewed reference snapshot to oath.lock. --hash-only leaves the file alone.
 prove and build automatically use pinned entries. check also accepts oath.lock or an oath manifest and emits no binary.
 --expect-oath HASH can additionally constrain the selected pin.
@@ -25,7 +29,8 @@ refute and prove --counterexample search automatically. An inconclusive search r
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
 Add --callee-proof FILE.proof or FILE.okp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
---safety inspects local checks. --assume names a zero-based input and inclusive bounds; conditional results never authorize edits.
+--safety checks local safety on admitted inputs. Replay safety certificates with --safety.
+--assume names a zero-based input and inclusive bounds; conditional results cannot emit certificates or authorize edits.
 --plan-out exports original.bir and an untrusted safety.plan, plus edited.bir for checked guards and inferred.plan for mixed entries.
 --proof overrides a sibling attachment for one target and bypasses cache reads.
 --budget bounds proof search (0 to 200000). --costs reports fuel, conversion, nodes and remaining budgets.
@@ -576,7 +581,7 @@ fn standalone_requests(opt: Options, root: str, lock: OathLock) -> Option<Vec<Op
     .Some(move requests)
 }
 
-fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn verify(request: Options, comparison: bool = false) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let opt = request.clone()
     try {
         let (root,prefix) = project_paths(opt.file)?
@@ -584,14 +589,16 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let lock = read_lock(root)?
         if standalone_requests(opt,root,lock)? is .Some(requests) {
             let reports: Vec<Report> = []
-            for selected in requests { reports.append_move(verify(selected)) }
+            for selected in requests { reports.append_move(verify(selected,comparison)) }
             return reports
         }
         let dir = blood.drive_core.scratch_work_dir("bloath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
-        let explicit = opt.optimization.explain || opt.ground.len() != 0
-        let targets = input.select(if explicit { .Edit } else { .Verify },lock,opt.target,opt.file)?
+        // Explicit equivalence and local plan inspection accept a named
+        // function. A verification request always needs a marker or pin.
+        let inspect = comparison || opt.inspect && opt.safety
+        let targets = input.select(if inspect { .Verify } else { .Edit },lock,opt.target,opt.file)?
         verify_capture(opt,input,targets,lock,dir)?
     } catch {
         Problem { why } => [Report { file: opt.file.clone(), target: opt.target.clone(), reason: why }]
@@ -640,17 +647,33 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    // Keep the original argument order for Blood. The verification parsers
+    // expect the verb first, including when a global flag precedes it.
+    if args.len() > 0 && (args[0] == "check" ||
+       args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check") {
+        let check: Vec<str> = ["check"]
+        let verb = false
+        for arg in args {
+            if !verb && arg == "check" { verb = true; continue }
+            check.push(arg.clone())
+        }
+        if author_route(check) {
+            if author_command(check) is .Some(code) { return code }
+        } else if check_command(check) is .Some(code) {
+            return code
+        }
+        return blood.drive.cli_entry(args)
+    }
+    if args.len() >= 3 && args[0] == "diagnose" && args[1] == "--json-version" && args[2] == "1" {
+        let request: Vec<str> = ["diagnose"]
+        for i in 3..args.len() { request.push(args[i].clone()) }
+        return diagnose_command(request)
+    }
     if author_command(args) is .Some(code) { return code }
     if args.len() > 0 && args[0] == "guide" { return guide_command(args) }
-    if args.len() > 0 && args[0] == "diagnose" { return diagnose_command(args) }
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
-    if args.len() > 0 && (args[0] == "check" ||
-       args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check") {
-        if check_command(args) is .Some(code) { return code }
-        return blood.drive.cli_entry(args)
-    }
     if args.len() > 0 && args[0] == "equiv" { return equiv_command(args) }
     if version_request(args) {
         std.sys.Stdio.write_out(version(args.len() == 2)) ?? return 2
@@ -678,8 +701,8 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     verification_command(opt)
 }
 
-fn verification_command(opt: Options) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
-    print_reports(opt,verify(opt))
+fn verification_command(opt: Options, comparison: bool = false) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    print_reports(opt,verify(opt,comparison))
 }
 
 fn print_reports(opt: Options, move reports: Vec<Report>) -> u8 needs { std.sys.Stdio } {

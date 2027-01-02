@@ -1,11 +1,25 @@
 namespace oath.declarative
 
+fn Goal.cert_failure(mut g: Goal, error: CertFailure) {
+    g.phase = if error is .Kernel { "kernel" } else { "lowering" }
+    let (code,detail) = match error {
+        .Close => ("frontend.close_fact","cannot close the local sequent")
+        .Seal => ("frontend.seal","cannot plan or pack the closed proof graph")
+        .Decode => ("frontend.decode_proof","cannot decode the packed local proof")
+        .Bill => ("frontend.bill","cannot compute the local graph reservation")
+        .Kernel => ("kernel.refused","the kernel refused the closed job")
+    }
+    g.code = code
+    g.detail = detail
+}
+
 // Keep the repair next to the stable code. No part of a suggestion is
 // interpreted as a hypothesis, a permission or a verdict.
 fn blame(code: str) -> str {
     match code {
-        "kernel.refused" | "internal.disagreement" => "kernel_reject"
+        "kernel.refused" => "kernel_reject"
         "method.limit" | "candidate.shape" | "dependency.open" => "tactic_incomplete"
+        "internal.disagreement" | "frontend.close_fact" | "frontend.seal" | "frontend.decode_proof" | "frontend.bill" |
         "reconstruct" | "link.profile" | "select.outside_cone" | "SiteUnmapped" => "frontend_lowering"
         _ => "script_error"
     }
@@ -31,6 +45,10 @@ fn repair(code: str) -> str {
         "SiteAmbiguous" => "Qualify the selector with within and a unique enclosing expression."
         "SiteMissing" | "SiteChanged" | "SiteUnmapped" => "Copy the current selector from bloath scaffold."
         "kernel.refused" | "internal.disagreement" => "Discard the rejected derivation and recheck from source."
+        "frontend.close_fact" => "Close the step using only its in-scope variables and hypotheses."
+        "frontend.seal" => "Extract a smaller lemma with fewer direct dependencies."
+        "frontend.decode_proof" => "Regenerate the packed proof from the current source."
+        "frontend.bill" => "Split the step so its proof fits the graph reservation."
         "select.outside_cone" => "Select an @oath function or an entry in oath.lock."
         "link.profile" => "Choose a supported capture target in bloath diagnose."
         "reconstruct" => "Compare the linked reference and implementation signatures."

@@ -13,7 +13,7 @@ test "native guide checks every positive cell, prelude name, command and flag" p
         assert r.op == args[0] && plain.contains("bloath ${std.text.join(args," ")}")
         let _ = commands.insert(r.op.clone())
     }
-    for name in ["diagnose","goals","scaffold","check","search","explain","try"] { assert commands.contains(name) }
+    for name in ["diagnose","goals","scaffold","check","search","explain","try","emit"] { assert commands.contains(name) }
     let examples = [row.write.clone() for row in json.habits]
     examples.push(json.example.clone())
     let lib = oath.math.native_catalog() ?? fail std.Malformed { at: 2 }

@@ -270,7 +270,7 @@ fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys
         std.sys.Stdio.write_out(EQUIV_USAGE) ?? return 2
         return 0
     }
-    if direct_options(args) is .Some(direct) { return verification_command(direct) }
+    if direct_options(args) is .Some(direct) { return verification_command(direct,true) }
     let opt = equiv_options(args) ?? {
         std.sys.Stdio.write_err_bytes(EQUIV_USAGE) ?? ()
         return 2

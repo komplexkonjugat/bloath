@@ -1,14 +1,16 @@
 namespace oath
 
 const AUTHOR_USAGE: str = "Native proof authoring:
-  bloath guide [--json-version 2]
+  bloath guide [--json]
+  bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath scaffold PATH [FUNCTION] [--reference REF]
   bloath diagnose|goals|check|explain PATH [FUNCTION] [--proof FILE] [--goal ID] [--json-version 2]
   bloath search PATH [FUNCTION] --goal ID [--limit N] [--json-version 2]
   bloath try PATH [FUNCTION] --goal ID --by METHOD [--json-version 2]
-  bloath prove PATH [FUNCTION] [--proof FILE] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] --json-version 2
-  bloath replay PATH [FUNCTION] FILE.okc [--proof FILE] [--budget 0] [--json-version 2]
-  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] --json-version 2
+  bloath prove PATH [FUNCTION] [--proof FILE | --safety] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] [--json]
+  bloath replay PATH [FUNCTION] FILE.okc|FILE.okp [--proof FILE | --safety] [--budget 0] [--json]
+  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] [--json]
+Native Check and Replay are the default. --native is optional. --json and --json-version 2 select the same protocol.
 PATH is a Blood source or package, or a headerless proof. Use --source PATH for a detached attachment.
 Select an @oath function or a pinned entry. --mode typed|contract|first|midpoint|u64 selects a linked profile.
 "
@@ -28,6 +30,12 @@ struct AuthorRequest {
     output: Option<str> = .None
     evidence: Option<str> = .None
     deterministic: bool = false
+    search_limit: u64 = oath_kernel.WORK_CAP
+    implicit_check: bool = false
+    whole_project: bool = false
+    safety: bool = false
+    costs: bool = false
+    dump: bool = false
     counter: bool = false
     limit: u64 = 20
     json: bool = false
@@ -35,16 +43,36 @@ struct AuthorRequest {
 
 fn author_route(args: Vec<str>) -> bool {
     if args.len() == 0 { return false }
-    if args[0] is "try" | "search" | "explain" | "scaffold" { return true }
+    if args[0] is "try" | "search" | "explain" | "scaffold" | "emit" { return true }
     if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay" | "refute") { return false }
-    args.contains("--json-version") || args.contains("--goal") || args.contains("--mode") ||
-        args.len() > 1 && args[1].ends_with(".proof") ||
-        args[0] is "check" | "goals" && (args.contains("--proof") || args.any(|a| a.ends_with(".proof"))) ||
-        args.any(|a| a.ends_with(".okc")) || args[0] == "check" && args.contains("--budget")
+    // Choose the consumer from explicit workflow options alone. A parser,
+    // link or proof failure must never retry with a different checker.
+    if args[0] == "diagnose" { return true }
+    if args.contains("--safety") && (args.contains("--out") || args.contains("--replay") || args[0] == "replay") {
+        return true
+    }
+    if args.contains("--native") || args.contains("--goal") || args.contains("--mode") ||
+       args.contains("--json-version") || args.len() > 1 && args[1].ends_with(".proof") { return true }
+    if args[0] == "check" && args.len() > 1 && args[1].ends_with(".oath") { return false }
+    if args[0] == "goals" && args.contains("--safety") { return false }
+    !args.any(|a| a is "--oath" | "--witness" | "--require-translation" | "--opt" | "--explain-opt" |
+        "--plan-out" | "--assume" | "--counterexample" | "--dump-obligations" | "--dump-callee" |
+        "--callee-proof" | "--emit-bir")
 }
 
 fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
     if !author_route(args) { return .None }
+    // Let Blood account for global flag operands. Only a stock invocation
+    // with at most one path can leave the choice of checker to discovery.
+    if args[0] == "check" && (try blood.drive.parse_args(args,"",.Compact)) is .Ok(inv) &&
+       inv.cmd is .Check { names } && names.len() <= 1 {
+        let path = names.get_cloned(0) ?? "."
+        if path != "" && !path.ends_with(".proof") && !path.ends_with(".oath") &&
+           (std.path.file_name_in(std.path.host_flavor(),path) ?? "") != "oath.lock" {
+            return .Some(AuthorRequest { op: "check", path, implicit_check: true,
+                                         whole_project: names.len() == 0, json: inv.format is .Json })
+        }
+    }
     let r = AuthorRequest { op: args[0].clone() }
     let flags = Set.new<str>()
     let paths: Vec<str> = []
@@ -56,12 +84,18 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if flag == "" { return .None }
         if !flag.starts_with("-") { paths.push(flag.clone()); continue }
         if !flags.insert(flag.clone()) { return .None }
-        if flag == "--json" && r.op is "check" | "goals" && !args.contains("--json-version") { r.json = true; continue }
+        if flag == "--json" { r.json = true; continue }
+        if flag == "--native" || r.op == "check" && flag is "--all-errors" | "--no-color" { continue }
+        if flag == "--costs" && r.op is "check" | "prove" | "replay" { r.costs = true; continue }
+        if flag == "--dump" && r.op is "prove" | "replay" { r.dump = true; continue }
+        if flag == "--safety" && r.op is "prove" | "replay" { r.safety = true; continue }
+        if r.op == "emit" && !(flag is "--out" | "--json-version") { return .None }
         let value = args.get_cloned(i) ?? return .None
         if value == "" || value.starts_with("--") { return .None }
         i += 1
         match flag {
             "--json-version" if value == "2" => r.json = true
+            "--out" if r.op == "emit" && value.ends_with(".bir") => r.output = .Some(move value)
             "--proof" => r.proof = .Some(move value)
             "--source" => source = .Some(move value)
             "--goal" => r.focus = .Some(move value)
@@ -71,6 +105,10 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
             "--expect-oath" if value.len == 64 => r.expected = .Some(move value)
             "--cache" if r.op is "prove" | "check" => r.cache = .Some(move value)
             "--budget" if value == "0" && r.op is "prove" | "check" | "replay" | "refute" => r.deterministic = true
+            "--budget" if r.op is "prove" | "check" | "refute" => {
+                r.search_limit = value.parse_u64() ?? return .None
+                if r.search_limit == 0 || r.search_limit > MAX_SEARCH { return .None }
+            }
             "--out" if r.op == "refute" && value.ends_with(".ocv") => r.output = .Some(move value)
             "--out" if r.op is "prove" | "check" && (value.ends_with(".okc") || value.ends_with(".oks") ||
                                                      value.ends_with(".okp")) => r.output = .Some(move value)
@@ -83,14 +121,23 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
             _ => return .None
         }
     }
+    if r.op == "emit" {
+        if paths.len() < 1 || paths.len() > 2 || r.output is .None { return .None }
+        r.function = paths.pop() ?? return .None
+    }
     if r.op == "replay" {
         if paths.len() < 2 { return .None }
         r.evidence = .Some(paths.pop() ?? return .None)
     }
+    if r.safety {
+        if r.proof is .Some || source is .Some || r.mode != "" || r.reference is .Some || r.focus is .Some ||
+           r.evidence is .Some(ev) && ev.ends_with(".ocv") || paths.any(|p| p.ends_with(".proof")) { return .None }
+    }
     r.counter = r.op == "refute" || r.evidence is .Some(e) && e.ends_with(".ocv")
     if r.evidence is .Some(path) {
         if !path.ends_with(".okc") && !path.ends_with(".okp") && !path.ends_with(".ocv") ||
-           r.counter && !path.ends_with(".ocv") || r.cache is .Some || r.output is .Some { return .None }
+           r.counter && !path.ends_with(".ocv") || r.cache is .Some || r.output is .Some ||
+           r.search_limit != oath_kernel.WORK_CAP { return .None }
         r.deterministic = true
     }
     if paths.len() > 2 || r.reference_fn is .Some && r.reference is .None ||
@@ -112,16 +159,21 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
 
 struct AuthorReport { text: str, code: u8 }
 
-fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display)
-    -> AuthorReport {
-    let open = s.goals.any(|g| g.path == "" && g.code != "")
-    let code = if open { 2u8 } else if r.op is "search" | "explain" | "scaffold" | "goals" | "diagnose" {
+fn AuthorRequest.exit_code(r: AuthorRequest, s: oath.declarative.Snapshot) -> u8 {
+    if s.goals.any(|g| g.path == "" && g.code != "") { 2u8 }
+    else if r.op is "search" | "explain" | "scaffold" | "goals" | "diagnose" {
         0u8
     } else if r.focus is .Some(id) {
         if s.unique_goal(id) is .Some(i) && s.goals[i].status == .Proved { 0u8 } else { 2u8 }
     } else if s.verdict is .Proved { 0u8 } else { 2u8 }
+}
+
+fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display)
+    -> AuthorReport {
+    let code = r.exit_code(s)
     if r.json { return AuthorReport { text: "${s.json_v2(view)}\n", code } }
     if r.op == "scaffold" && view.skeleton is .Some(text) { return AuthorReport { text: text.clone(), code } }
+    let open = s.goals.any(|g| g.path == "" && g.code != "")
     let text = ""
     if view.profile is .Some(p) {
         text.push("${s.name}  ${p.profile}  ${std.text.join(p.exits,", ")}\n")
@@ -143,15 +195,36 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
         if m.requires_import is .Some(name) { text.push("  import $name (${m.cost_preview.bytes} bytes)") }
         text.push("\n")
     }
+    if r.dump && view.skeleton is .Some(body) { text.push(body) }
+    if r.costs && s.bill is .Some(b) {
+        text.push("search: ${s.search} ticks; kernel: ${b.rows} rows, ${b.ticks} ticks\n")
+    }
     if r.focus is .None && r.op is "check" | "prove" | "replay" { text.push(if code == 0 { "PROVED\n" } else { "UNKNOWN\n" }) }
     AuthorReport { text, code }
 }
 
-fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
+fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
-    let a = r.input()?
-    if r.counter { return r.consumer_replay(a)? }
+    if r.op == "emit" {
+        let dir = blood.drive_core.scratch_work_dir("bloath-emit") ?? fail Problem { why: "cannot create scratch directory" }
+        defer { std.os.remove_all(dir) ?? () }
+        let tool = Compiler.open(dir)?
+        return .Some(r.emit(mut tool,dir)?)
+    }
+    let requests = r.requests()?
+    if requests.len() == 0 { return .None }
+    if requests.len() > 1 { return .Some(r.batch(requests)) }
+    let one = requests[0]
+    let a = one.input()?
+    if one.counter { return .Some(one.consumer_replay(a)?) }
+    let (s,view) = one.evaluate(move a)?
+    .Some(one.report(s,view))
+}
+
+fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declarative.Snapshot,oath.declarative.Display)
+    needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic }
+{
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
     let s = r.verify(a,inputs.sources)?
     if r.json && r.op is "check" | "goals" && !r.deterministic &&
@@ -186,7 +259,7 @@ fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
             a.display.matches = move hits
         }
     }
-    r.report(s,a.display)
+    (move s,move a.display)
 }
 
 fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> AuthorReport {
@@ -199,18 +272,22 @@ pub fn author_command(args: Vec<str>) -> Option<u8>
 {
     if native_guide(args) is .Some(code) { return .Some(code) }
     if !author_route(args) { return .None }
+    if args.len() == 2 && args[1] is "--help" | "-h" {
+        std.sys.Stdio.write_out("$AUTHOR_USAGE\n$USAGE$OPT_USAGE") ?? return .Some(2)
+        return .Some(0)
+    }
     let r = author_request(args) ?? {
-        if args.contains("--json-version") && args.contains("2") {
+        if args.contains("--json") || args.contains("--json-version") && args.contains("2") {
             let invalid = AuthorRequest { op: args[0].clone(), json: true,
                 focus: if args.contains("--goal") { .Some("") } else { .None } }
             let failure = invalid.failure(author_error("usage","invalid arguments for ${args[0]}"))
             std.sys.Stdio.write_out(failure.text) ?? ()
             return .Some(2)
         }
-        std.sys.Stdio.write_err_bytes(AUTHOR_USAGE) ?? ()
+        std.sys.Stdio.write_err_bytes("UNKNOWN  invalid arguments for ${args[0]}\n$AUTHOR_USAGE") ?? ()
         return .Some(2)
     }
-    let out = try { r.run()? } catch {
+    let out = try { r.run()? ?? return .None } catch {
         Problem { why } => r.failure(author_error("reconstruct",why))
         oath.declarative.Diagnostic { at, code, message } => r.failure(oath.declarative.Diagnostic { at, code, message })
     }

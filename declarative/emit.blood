@@ -199,11 +199,12 @@ pub fn Plan.emit(plan: Plan, d: Dag, proofs: Vec<Derivation>) -> Option<Vec<Vec<
 }
 
 fn Plan.prove(plan: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
-              proofs: Vec<Derivation>) -> Option<Vec<u8>> {
-    let rows = plan.emit(d,proofs) ?? return .None
-    let proof = oath_kernel.encode_payloads(rows) ?? return .None
-    let job = plan.statement.job() ?? return .None
-    if oath_kernel.check_job(job,actual,budget,job.consumer_pin.view_of(),proof.view_of(),
-                             |_leaf| false) != .Accepted([]) { return .None }
-    .Some(move proof)
+              proofs: Vec<Derivation>) -> Vec<u8> fails { CertFailure } {
+    let rows = plan.emit(d,proofs) ?? fail CertFailure.Seal
+    let proof = oath_kernel.encode_payloads(rows) ?? fail CertFailure.Seal
+    let job = plan.statement.job() ?? fail CertFailure.Seal
+    let checked = oath_kernel.check_job(job,actual,budget,job.consumer_pin.view_of(),proof.view_of(),|_leaf| false)
+    if checked is .Refused { fail CertFailure.Kernel }
+    if checked != .Accepted([]) { fail CertFailure.Seal }
+    move proof
 }

@@ -9,6 +9,7 @@ pub struct Obligation {
     pub summary: Option<u32> = .None
     pub thresholds: Option<Thresholds> = .None
     pub fragment: Fragment
+    pub bind_subject: bool = false
 }
 
 pub struct Linked {
@@ -29,7 +30,8 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
     for j in 0..role.params.len() {
         claim = l.dag.add(.All(claim,(role.params.len()-1-j).to_u16()))
     }
-    let identity = l.dag.identity("${l.name}/${role.name}")
+    let identity = l.dag.entry_identity("${l.name}/${role.name}",l.subject,l.obligation.bind_subject)
+    if identity == INVALID { return .None }
     let domain = l.dag.add(.Top)
     let decl = Declaration { identity, domain, claim }
     let declarations: Vec<Declaration> = []
@@ -47,12 +49,13 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
 }
 
 pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64, file: Option<str> = .None,
-                    focus: Option<str> = .None, sources: Sources = Sources {}, deterministic: bool = false)
+                    focus: Option<str> = .None, sources: Sources = Sources {}, deterministic: bool = false,
+                    search_limit: u64 = oath_kernel.WORK_CAP)
     -> Snapshot fails { Diagnostic } {
     let statement = l.statement() ?? fail problem(Position {},"role","invalid lowered program")
     let source = Source { name: l.name.clone(), text: text.clone() }
     let r = Request { expected: l.subject.clone(), actual: l.subject.clone(), roles: [move l.role], format, budget,
-                      file: file.clone(), focus: focus.clone(), sources: sources.clone(), deterministic }
+                       file: file.clone(), focus: focus.clone(), sources: sources.clone(), deterministic, search_limit }
     let result = check_in(source,r,move l.dag,.Some(move l.obligation))?
     result.mode = move l.mode
     if result.verdict is .Proved(a) && !statement.replay(l.subject,budget,a,format) {

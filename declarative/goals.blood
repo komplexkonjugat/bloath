@@ -28,6 +28,7 @@ pub struct Request {
     pub focus: Option<str> = .None
     // Search policy is independent of the positive kernel reservation.
     pub deterministic: bool = false
+    pub search_limit: u64 = oath_kernel.WORK_CAP
     /// CLI locations are independent of the consumer's declaration identity.
     pub file: Option<str> = .None
 }
@@ -286,20 +287,25 @@ fn Checker.close_fact(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Op
     .Some(Export { unit: scope.unit, decl, proof })
 }
 
-priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Option<(Bill,str)> {
+// Preserve the stage across packing. Only Plan.prove observes a refusal
+// from check_job; failing to construct or read a job is a frontend error.
+@derive(Copy)
+enum CertFailure { Close, Seal, Decode, Bill, Kernel }
+
+priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> (Bill,str) fails { CertFailure } {
     let size = c.d.nodes.len()
     let first = c.exports.len()
     defer { c.exports.truncate(first); c.d.rewind(size) }
-    let local = c.close_fact(scope,claim,fact) ?? return .None
+    let local = c.close_fact(scope,claim,fact) ?? fail CertFailure.Close
     c.exports.push(move local)
     // Replay this sequent and its complete grant closure in a fresh job.
     // The temporary frame never becomes available to another step.
-    let a = c.seal(first,.OKP1) ?? return .None
-    let streams = decode_proof(a.evidence.view_of(),c.request.budget) ?? return .None
-    let charge = bill(streams,c.request.budget) ?? return .None
+    let a = c.seal(first,.OKP1)?
+    let streams = decode_proof(a.evidence.view_of(),c.request.budget) ?? fail CertFailure.Decode
+    let charge = bill(streams,c.request.budget) ?? fail CertFailure.Bill
     charge.oks = a.statements.len()
     charge.okp = a.evidence.len()
-    .Some((charge,digest(a.evidence.view_of())))
+    (charge,digest(a.evidence.view_of()))
 }
 
 /// Only accepted facts enter the context. Keep failed references as
@@ -374,13 +380,16 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         g.status = .Hole
         if h.text != "" { g.hole = .Some(h.text.clone()) }
     } else if candidate is .Some(i) {
-        g.phase = "kernel"
-        if c.certify(scope,t.claim,i) is .Some((charge,hash)) {
-            g.status = .Proved
-            g.bill = .Some(charge)
-            g.certificate = .Some(move hash)
-            accepted = .Some(i)
-        } else { g.code = "kernel.refused" }
+        match try c.certify(scope,t.claim,i) {
+            .Ok((charge,hash)) => {
+                g.phase = "kernel"
+                g.status = .Proved
+                g.bill = .Some(charge)
+                g.certificate = .Some(move hash)
+                accepted = .Some(i)
+            }
+            .Err(e) => g.cert_failure(e)
+        }
     } else {
         g.phase = "search"
         g.code = "method.limit"
