@@ -36,3 +36,54 @@ test "native packed compares unaligned standard loads to checked byte assembly i
         refuse_goal(.Contract(move truncated),a)?
     }
 }
+
+// mineiro/leech git.blood:92, be, specialized to a four-byte field.
+// The loop consumes a byte per visit. Its replacement reads the same
+// bytes through the remaining window and advances the cursor only once.
+@timeout(secs: 120)
+test "native packed aligns a byte cursor loop with one big-endian read from its tail" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "git.be"
+    let header = "namespace git
+        @oath fn be(d: [u8], at: u64) -> (u32,u64)
+        requires at <= d.len() && d.len() - at >= 4"
+    let looped = "$header {
+        let word: u32 = 0
+        for i in 0..4u64 {
+            word = (word << 8) | d[at + i].to_u32()
+        }
+        (word,at + 4)
+    }"
+    let packed = "$header {
+        let tail = d[at..d.len()]
+        (std.bytes.load_u32_be(tail,0),at + 4)
+    }"
+    let p = boundary_program(looped,name)?
+    let q = boundary_program(packed,name)?
+    let a = goal_receipt(.Typed { reference: p.clone(), candidate: q.clone() },"cursor",true)?
+    let _ = goal_receipt(.Contract(p.clone()),"cursor_loop",true)?
+    let _ = goal_receipt(.Contract(q.clone()),"cursor_load")?
+    refuse_boundary(p,boundary_program(packed.replace("at + 4","at + 3"),name)?,a)?
+    let short = boundary_program(looped.replace(">= 4",">= 3"),name)?
+    refuse_boundary(short,short,a)?
+    refuse_goal(.Contract(move short),a)?
+}
+
+// G-man3207/Hemoglobin window/wire.blood:62. Protect the original
+// endpoint addition itself and keep the zero fallback past the message.
+@timeout(secs: 120)
+test "native packed checks the endpoint addition before testing the message length" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "wire.word_at"
+    let header = "namespace wire
+        @oath priv fn word_at(m: [u8], at: u64) -> u32"
+    let body = "{ if at + 4 <= m.len() { std.bytes.load_u32_le(m,at) } else { 0 } }"
+    let domain = "requires at <= 18446744073709551611u64"
+    let p = boundary_program("$header $domain $body",name)?
+    let a = goal_receipt(.Contract(p.clone()),"wire_word")?
+    let bad = boundary_program("$header $body",name)?
+    refuse_goal(.Contract(bad.clone()),a)?
+    refuse_boundary(bad,bad,a)?
+}

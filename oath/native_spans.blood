@@ -7,7 +7,7 @@ enum NativeDelta { Plus(Vec<u32>,u64), Minus(Vec<u32>,Vec<u32>) }
 
 // Only expand a literal span as wide as one supported load. All other
 // comparisons retain their full subtraction circuit.
-priv fn Boundary.small_span(mut b: Boundary, x: Vec<u32>) -> Option<u64> {
+fn Boundary.small_span(mut b: Boundary, x: Vec<u32>) -> Option<u64> {
     let z = b.bit(false)
     let o = b.bit(true)
     let k = 0u64
@@ -20,9 +20,19 @@ priv fn Boundary.small_span(mut b: Boundary, x: Vec<u32>) -> Option<u64> {
 }
 
 fn Boundary.remember_delta(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool, result: Vec<u32>) {
+    let z = b.bit(false)
+    let o = b.bit(true)
+    if result == x || result.all(|v| v == z || v == o) { return }
     let key = b.d.pack(result)
     if sub { b.deltas.insert(key,.Minus(x.clone(),y.clone())) }
     else if b.small_span(y) is .Some(k) { b.deltas.insert(key,.Plus(x.clone(),k)) }
+}
+
+// The carry at a literal byte offset is exactly the comparison that a
+// caller can write without first computing the potentially wrapping sum.
+fn Boundary.past_last(mut b: Boundary, at: Vec<u32>, k: u64) -> u32 {
+    let last = b.d.digits(std.u64.MAX-k,64)
+    b.less(last,at)
 }
 
 // Half-open [at, at+k) fits iff the extent can hold k bytes and every
@@ -36,13 +46,15 @@ fn Boundary.span(mut b: Boundary, at: Vec<u32>, len: Vec<u32>, k: u64) -> u32 {
     let pass = b.less(at,len)
     for j in 1..k {
         let delta = b.d.digits(j,64)
-        let (index,carry) = b.plus(at,delta,false)
-        let overflow = b.d.guard(carry)
+        let (index,_) = b.plus(at,delta,false)
+        let overflow = b.past_last(at,j)
         let within = b.less(index,len)
         let ok = b.pick(overflow,within,z)
         pass = b.pick(pass,z,ok)
     }
-    b.pick(short,pass,z)
+    let past = b.past_last(at,k)
+    let in_range = b.pick(past,pass,z)
+    b.pick(short,in_range,z)
 }
 
 // For no borrow, (len - k < at) and (len - at < k) both mean
@@ -64,9 +76,7 @@ fn Boundary.below(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
     }
     let right = b.d.pack(y)
     if b.deltas.get_cloned(right) is .Some(.Plus(at,k)) {
-        let delta = b.d.digits(k,64)
-        let (_,carry) = b.plus(at,delta,false)
-        let overflow = b.d.guard(carry)
+        let overflow = b.past_last(at,k)
         let fits = b.span(at,x,k)
         let short = b.flip(fits)
         return b.pick(overflow,short,raw)

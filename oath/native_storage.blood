@@ -64,7 +64,11 @@ fn Boundary.load_le(mut b: Boundary, m: compiler.BirModule, frame: Frame, op: co
     let w = b.window(id)?
     let at = b.offset(m,frame,index)?
     let k = compiler.bit_width(word)/8
-    let pass = b.span(at,w.length,k)
+    let pass = if at == b.d.digits(0,64) {
+        let size = b.d.digits(k,64)
+        let short = b.below(w.length,size)
+        b.flip(short)
+    } else { b.span(at,w.length,k) }
     checks.push(NativeGuard { pass, kind: .BoundsCheck })
     let bits: Vec<u32> = []
     for i in 0..k {
@@ -114,5 +118,6 @@ fn Boundary.subslice(mut b: Boundary, m: compiler.BirModule, frame: Frame, op: c
     }
     let (base,_) = b.plus(w.base,lo,false)
     let (length,_) = b.plus(hi,lo,true)
+    b.remember_delta(hi,lo,true,length)
     b.value(ty,.Window(NativeWindow { storage: w.storage, base, length }))?
 }

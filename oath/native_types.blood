@@ -251,11 +251,11 @@ fn Boundary.bit(mut b: Boundary, flag: bool) -> u32 {
 fn Boundary.unpack_word(mut b: Boundary, raw: u32, n: u64) -> Vec<u32> {
     let tail = raw
     let bits: Vec<u32> = []
-    let z = b.bit(false)
-    let o = b.bit(true)
     for _ in 0..n {
         let x = b.d.add(.Left(tail))
-        bits.push(b.d.add(.Select(x,z,o)))
+        // A selected storage bit needs no split on its address. Only
+        // mark actual inputs; a projection of a fold must still unfold.
+        bits.push(b.d.guard(x))
         tail = b.d.add(.Right(tail))
     }
     move bits

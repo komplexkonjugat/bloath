@@ -85,8 +85,7 @@ priv fn ExitProof.step(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Op
         same.split = .Some(x)
         // A normalized comparison is itself a bit, regardless of how
         // many digits feed it. Share its proved cases across both paths.
-        // A selected storage bit needs no case analysis on its address.
-        if p.whole && (c.d.guards.contains(x) || c.node(n.a).op is 3 | 4) { return .Some(same) }
+        if p.whole && c.d.guards.contains(x) { return .Some(same) }
     }
     let guard = p.head(mut c,ctx,n.a) ?? return .None
     if !(c.node(guard.value).op is 0 | 2) {

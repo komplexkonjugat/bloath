@@ -79,7 +79,7 @@ priv fn Boundary.arithmetic(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool
     let (result,overflow) = b.plus(x,y,sub)
     if !signed && x.len() == 64 {
         b.remember_delta(x,y,sub,result)
-        if !sub { overflow = b.d.guard(overflow) }
+        if !sub && !wrap && b.small_span(y) is .Some(k) { overflow = b.past_last(x,k) }
     }
     if !wrap {
         if signed {
