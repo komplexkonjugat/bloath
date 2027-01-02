@@ -5,6 +5,38 @@ namespace oath
 
 struct LeafTrace { id: u32, index: u32, body: Trace }
 
+// Decode only after linking. The consumer supplies arity, sequence
+// lengths and widths, and checks the same trap in the actual evaluator.
+fn replay_view(p: Program, text: str) -> Violation fails { Problem } {
+    let bad = Problem { why: "expected a confirmed trap on typed immutable arguments" }
+    if !p.views || text.len > 8192 { fail bad }
+    p.check_identity()?
+    let t = trace(p)?
+    t.bind_report(p)?
+    let .List { items } = std.json.Value.parse(text) ?? fail bad else { fail bad }
+    if items.len() != t.inputs { fail bad }
+    let args: Vec<ViewArg> = []
+    for i in 0..t.inputs {
+        let a = ViewArg { ty: t.certificate.types[i] }
+        if a.ty.sequence() {
+            let .List { items: xs } = items[i] else { fail bad }
+            for j in 0..xs.len() {
+                let n = xs[j].as_u64() ?? fail bad
+                if n > maximum(32) { fail bad }
+                a.items.push(n.to_u32())
+            }
+        } else { a.word = items[i].as_u64() ?? fail bad }
+        args.push(move a)
+    }
+    let .Fault { kind: .Some(kind), site, caller } = observe_library(p,t,args)? else { fail bad }
+    let v = Violation { input: [], arguments: .Some(text.clone()), trap: compiler.trap_name(kind), at: locate(p,site) }
+    if kind is .RequiresViolation {
+        v.requires_at = .Some(v.at.clone())
+        v.at = locate(p,caller ?? fail bad)
+    }
+    v
+}
+
 fn Program.leaf_traces(p: Program) -> Vec<LeafTrace> fails { Problem } {
     let leaves: Vec<LeafTrace> = []
     for leaf in p.leaves {

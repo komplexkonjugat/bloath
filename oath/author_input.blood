@@ -193,6 +193,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
         .Ok(input) => {
             let targets = input.select(.Edit,lock,r.function,file) ?? fail bad
             if targets.len() != 1 || !targets[0].marked && targets[0].pin is .None { fail bad }
+            if r.counter && input.sequences.contains(targets[0].name) { mode = .Views }
             targets[0].clone()
         }
         .Err(p) => {

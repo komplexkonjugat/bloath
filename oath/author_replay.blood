@@ -63,7 +63,10 @@ priv fn write_native(src: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fail
 fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarative.Sources)
     -> oath.declarative.Snapshot needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
     let format: oath.declarative.Format = if (r.output is .Some(out) && out.ends_with(".okp")) ||
-        (r.evidence is .Some(ev) && ev.ends_with(".okp")) { .OKP1 } else { .OKC1 }
+        (r.evidence is .Some(ev) && ev.ends_with(".okp")) ||
+        (r.ground.len() != 0 && r.evidence is .None && !(r.output is .Some(f) && f.ends_with(".okc"))) {
+        .OKP1
+    } else { .OKC1 }
     let cache: Option<str> = .None
     let evidence = r.evidence.clone()
     let miss = author_error("cache.miss","no native proof for the current inputs at budget zero")

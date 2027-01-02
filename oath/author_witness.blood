@@ -11,21 +11,22 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
     if !r.counter || r.focus is .Some || a.display.pin is .Some { fail bad }
     let e = if r.evidence is .Some(path) {
         let raw = std.sys.Fs.read_regular_bounded(path,16384) ?? fail bad
-        Evidence { body: raw.view_of().to_vec() }
+        raw.view_of().to_vec()
+    } else if r.point is .Some(point) {
+        encode(p.key,point.clone())
     } else {
         if r.deterministic { fail bad }
         contract_counter(p,std.num.min(MAX_SEARCH,r.search_limit)) ?? fail bad
     }
-    let meter = Meter {}
-    let .Refuted(v) = meter.replay(p,e) ?? fail bad else { fail bad }
-    if r.output is .Some(path) { store_counter(r.path,r.path,path,e.body)? }
+    let v = replay_counter(p,e.view_of()) ?? fail bad
+    if r.output is .Some(path) { store_counter(r.path,path,e)? }
     let at = oath.declarative.Position { line: std.num.max(1u64,v.at.line.to_u64()),
         column: std.num.max(1u64,v.at.column.to_u64()) }
     let file = if v.at.file == "" { r.path.clone() } else { v.at.file.clone() }
     let id = "$file:${at.line}:${at.column}"
-    let digest = sha(e.body.view_of())
+    let digest = sha(e.view_of())
     let words = ["${b.name}=${b.value}" for b in v.input]
-    let point = "${p.target}(${std.text.join(words,", ")})"
+    let point = if v.arguments is .Some(args) { "${p.target}$args" } else { "${p.target}(${std.text.join(words,", ")})" }
     let trace: Vec<str> = [point.clone(),v.trap.clone(),id.clone()]
     let row = oath.declarative.Goal { file, id: id.clone(), at, path: "${p.target}/entry",
         obligation_key: p.key.hex(), attempt: digest.clone(), need: "no trap on admitted inputs",

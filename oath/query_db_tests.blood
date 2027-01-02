@@ -106,7 +106,8 @@ test "exact function cones share a seal only for the same roots and source snaps
         let p = tool.link(mut batch,"app.total",LinkOptions { single_file: false })?
         if pass == 0 {
             expected = .Some(p.bir)
-            assert verified(p)? is .Proved
+            let typed = tool.link(mut batch,"app.total",LinkOptions { single_file: false, typed: true })?
+            let _ = NativeGoal.Contract(move typed).authorize_native(.None)?
         }
         assert (expected == .Some(p.bir)) == (pass != 6)
         if pass == 6 { assert refutation(p)?.trap == "ensures_violation" }

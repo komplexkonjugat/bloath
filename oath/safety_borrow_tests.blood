@@ -18,7 +18,7 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     let fragment = blood.codec.pack(types)
     bind.Pack.pack(records,mut fragment.items)
     bind.Pack.pack(image.frames[0].raw,mut fragment.items)
-    assert std.sys.Fs.read_text("lean/Checks/borrow-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    assert check_fixture("borrow-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     let .Some(v) = inferred_indices(src,image)? else { assert false; return }
     let site = OptSite { definition: f.def, frame: 0, block: 2, instruction: 6 }
     let review = review_safety(src,image,source,.None)?

@@ -273,7 +273,7 @@ fn WireImage.edit(w: WireImage, src: [u8], views: bool, s: OptSite) -> OptEdit f
     let inst = m.functions[s.frame].function.blocks[s.block].insts[s.instruction]
     let op = opt_operation(inst,m.types,views) ?? fail bad
     if op.reason != "" || op.after == "" || inst.body_start != 0 || inst.body_len != 0 { fail bad }
-    OptEdit { target: w.wire.target.clone(), profile: if views { "Library" } else { "Report" },
+    OptEdit { target: w.wire.target.clone(), profile: if w.wire.entry_abi is .Library { "Library" } else { "Report" },
               site: s, operation: move op, frame_start: frame.start, frame_end: frame.stop, spans }
 }
 

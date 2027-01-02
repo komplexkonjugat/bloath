@@ -20,11 +20,11 @@ test "stock exported i64 entry preserves every intermediate and guard in linked 
     assert t.certificate.path[6].event is .Return
     for (n,result) in [(0u64,0u64),(1,1),(5,55),(1000000,333333833333500000)] {
         assert t.observe([n])? is .Normal(x) && x == result
-        confirm_return(p,t,[n])?
+        let _ = normal_value(p,t,[n],"signed return")?
     }
     assert t.observe([1u64 << 62])? is .Fault { kind: .Some(.IntegerOverflow), .. }
     assert (try t.observe([1u64 << 63])) is .Err(_)
-    assert (try verified(p)) is .Err(_)
+    assert (try admit_pin(p,.None)) is .Err
 }
 
 test "nonnegative arithmetic distinguishes representation gaps from checked traps and false inferred facts" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -39,7 +39,7 @@ test "nonnegative arithmetic distinguishes representation gaps from checked trap
         assert t.certificate.path.len() == 2 && t.certificate.path[0].event is .Guard
         let x = if body == "- 10" { 10u64 } else { 9u64 }
         assert t.observe([x])? is .Normal(v) && v == good
-        confirm_return(p,t,[x])?
+        let _ = normal_value(p,t,[x],"signed return")?
         if body == "- 10" {
             assert t.observe([bad])? is .Fault { kind: .None, .. }
             assert execute(p,t,[bad])? is .Bits { bits: n } && n == std.u64.MAX
@@ -72,7 +72,7 @@ test "signedness follows slots, casts, calls and return registers; unsafe casts 
     let p = compile("fn g(y: i64) -> i64 { y + 1000000 }\nfn f(x: u32) -> i64 { g(x.to_i64()) }","f")?
     let t = trace(p)?
     assert !t.values[0].signed && t.result_signed && t.values.any(|v| v.signed && v.expr is .Extend)
-    confirm_return(p,t,[4294967295])?
+    let _ = normal_value(p,t,[4294967295],"signed return")?
     let cast = compile("fn f(n: i64) -> u8 { n.to_u8() }","f")?
     assert normal_value(cast,trace(cast)?,[maximum(63)],"truncation",true)? == 255
     let back = compile("fn f(n: u64) -> i64 { n.to_i64() }","f")?

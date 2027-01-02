@@ -58,6 +58,9 @@ fn native_loop(p: Program, t: Trace, side: LoopSide) -> oath.declarative.Site fa
         quoted: oath.declarative.Token { text: move header } }
 }
 
+@derive(Copy)
+enum RoleMode { Contract, Reference, TotalCaller }
+
 fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation: str,
                move dag: oath.declarative.Dag, move obligation: oath.declarative.Obligation,
                site: Option<oath.declarative.Site> = .None) -> oath.declarative.Linked fails { Problem } {
@@ -70,14 +73,12 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
     let subject = oath_kernel.Subject { target: .Bir33(std.bytes.of_str(p.platform)), entry: std.bytes.of_str(q.target),
         linked, original, edits: [], candidate: candidate.clone(), released: move candidate,
         domain: std.bytes.of_str(domain), observation: std.bytes.of_str(observation), external_policy: [] }
-    let inventory = RoleInventory { mode, names: ["entry"] }
-    let label = match inventory.mode {
+    let label = match mode {
         .Contract => "contract"
         .Reference => "reference"
         .TotalCaller => "total_caller"
-        _ => fail bad
     }
-    let role = oath.declarative.Role { name: inventory.names[0].clone(), claim: observation.clone() }
+    let role = oath.declarative.Role { name: "entry", claim: observation.clone() }
     let params = p.sources[0].params
     let types = p.module.functions[0].function.params
     if types.len() != params.len() { fail bad }

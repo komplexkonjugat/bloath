@@ -7,18 +7,10 @@ struct Location { function: str, file: str, line: u32 = 0, column: u32 = 0, expr
 @derive(std.Json)
 struct Violation {
     input: Vec<Binding>
-    kind: str = "trap"
+    arguments: Option<str> = .None
     trap: str
     at: Location
     requires_at: Option<Location> = .None
-    result: Option<Word> = .None
-    expected: Option<u64> = .None
-    observed: Option<u64> = .None
-}
-
-enum Verdict {
-    Proved { admitted: str, excluded: str, total: str, usage: oath.surface.Usage, nodes: u64, oks: u64, okp: u64 }
-    Refuted(Violation)
 }
 
 fn locate(p: Program, site: Site) -> Location {
@@ -77,11 +69,6 @@ fn normal_value(p: Program, t: Trace, input: Vec<u64>, context: str, frozen: boo
     bits
 }
 
-/// Run the very same values used in the Admitted theorem.
-fn confirm_return(p: Program, t: Trace, input: Vec<u64>, frozen: bool = false) fails { Problem } {
-    let _ = normal_value(p,t,input,"normal-return witness",frozen)?
-}
-
 fn bindings(p: Program, t: Trace, input: Vec<u64>) -> Vec<Binding> {
     [Binding { name: p.sources[0].params[i].clone(), value: input[i],
                width: t.values[i].width, signed: t.values[i].signed } for i in 0..t.inputs]
@@ -127,46 +114,4 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
         blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the counterexample: $what" }
     }
     fail Problem { why: "Blood returned normally on the proposed counterexample" }
-}
-
-/// Rebuild the goal even for a freshly generated certificate. A rejected
-/// proof is never interpreted as a refutation.
-fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Problem } {
-    let t = trace(p,e.spec.len() == 0)?
-    if e.spec.len() == 0 {
-        let claim = decode(p.key,e.body.view_of())?
-        let input = match claim {
-            .Violation(xs) | .Attributed { input: xs, .. } => xs.clone()
-        }
-        let (fault,v) = contract_fault(p,t,input)?
-        if claim is .Attributed { fault: recorded, .. } && recorded != fault {
-            fail Problem { why: "OCV1 trap or attribution differs from replay" }
-        }
-        return .Refuted(move v)
-    }
-    let base = prefix(e.spec.view_of(),t)?
-    let goal = reconstruct(p,t,move base)?
-    let expected = contract_oks(goal.spec)?
-    if expected != e.spec { fail Problem { why: "evidence does not match reconstructed statements or subject" } }
-    let raw = try { oath.proof.open_graph_certificate(e.body.view_of())? }
-        catch { oath.surface.BadFrame { why } => fail Problem { why } }
-    let expanded = try { oath.proof.expand_streams(raw)? }
-        catch { oath.surface.BadFrame { why } => fail Problem { why } }
-    let recovered = try {
-        oath.proof.replay_lowered_graph(expanded.pin.view_of(),expanded.proof.view_of(),
-                                        .Some([oath.surface.Segment { spec: goal.spec.clone() }]))?
-    } catch { oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected proof: $why" } }
-    let used = try { oath.proof.replay_module_cert(goal.spec,e.body.view_of())? }
-        catch { oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected proof: $why" } }
-    let proofs = recovered[0].proofs
-    confirm_return(p,t,goal.policy.witness)?
-    meter.module(goal.spec,proofs,used)?
-    let (admitted,excluded,total) = goal.policy.counts(t)
-    let nodes = 0u64
-    for d in goal.spec.entries {
-        nodes += d.statement.nodes.len()
-        if d.definition is .Some(v) { nodes += v.nodes.len() }
-    }
-    for proof in proofs { nodes += proof.nodes.len() }
-    .Proved { admitted, excluded, total, usage: used, nodes, oks: e.spec.len(), okp: e.body.len() }
 }

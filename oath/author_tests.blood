@@ -55,8 +55,8 @@ test "native build checks the captured bit reversal attachment and its complete 
     assert inputs.proofs.get_cloned(law) == .Some(sha(bound))
     assert inputs.siblings == [(["$dir/order.proof"],Option<str>.None)]
     let goal = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
-    goal.authorize_native(native)?
-    goal.authorize_native(.None)?
+    let _ = goal.authorize_native(native)?
+    let _ = goal.authorize_native(.None)?
     std.sys.Fs.write_atomic(law,bound.replace("order.le_refl { a: x }","?"))?
     assert (try inputs.native_attachment(.Some(file.clone()))) is .Err
     inputs.proofs = Map.new()
@@ -227,24 +227,24 @@ test "native CLI uses the same consumer with plain and JSON output" {
         assert !plain.json && plain.function == "bit_reverse"
         args.push("--json")
         assert author_request(args) is .Some(AuthorRequest { json: true })
-        args.push("--native")
+        args.push("--unknown-checker")
         assert author_request(args) is .None
     }
     assert author_request(["replay","reverse.blood","bit_reverse","reverse.okp","--budget","0"])
         is .Some(AuthorRequest { deterministic: true, safety: false })
     assert author_route(["check","reverse.blood","--proof","unreadable.proof"])
-    assert !author_route(["prove","reverse.blood","bit_reverse","--opt","0.1.1"])
-    assert !author_route(["goals","reverse.blood","bit_reverse","--safety","--plan-out","plan"])
-    assert !author_route(["replay","reverse.blood","bit_reverse","x.okp","--require-translation","x86_64","p","b"])
-    assert !author_route(["check","reverse.oath"])
+    assert author_request(["prove","reverse.blood","bit_reverse","--opt","0.1.1"]) is .Some
+    assert author_request(["goals","reverse.blood","bit_reverse","--safety","--plan-out","plan"]) is .Some
+    assert author_request(["replay","reverse.blood","bit_reverse","x.okp","--require-translation","x86_64","p","b"]) is .Some
+    assert author_request(["check","reverse.oath"]) is .None
 }
 
 test "native CLI keeps try scoped to one reason and rejects mixed requests" {
     let invalid: Vec<Vec<str>> = [
         ["try","elapsed.proof","--by","refl"],
         ["search","elapsed.proof","--json"],
-        ["diagnose","--json-version","1","elapsed.proof"],
-        ["check","elapsed.proof","--json-version","2"],
+        ["diagnose","--json","--json","elapsed.proof"],
+        ["check","elapsed.proof","--json=2"],
         ["explain","elapsed.proof","--by","logic"]
     ]
     for args in invalid { assert author_request(args) is .None }

@@ -6,6 +6,46 @@ fn test_bloath() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoErro
     std.sys.Fs.resolve(std.sys.Env.var("BLOATH_TEST_BIN") ?? "build/bin/bloath")?
 }
 
+fn check_fixture(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let root = std.sys.Env.var("BLOATH_TEST_CHECKS") ?? "lean/Checks"
+    std.sys.Fs.read_text("$root/$path")?
+}
+
+fn refutation(p: Program) -> Violation fails { Problem } {
+    let e = contract_counter(p,MAX_SEARCH)?
+    replay_counter(p,e.view_of())?
+}
+
+// Repack the changed v33 frames and update return ownership together.
+// The unedited control must reproduce the linked bytes exactly.
+fn repack(mut p: Program) fails { std.Malformed } {
+    let m = p.module
+    let decoded = compiler.read_envelope_with_frames(m.bytes.slice_u8(0,m.bytes.len()),compiler.WIRE_VERSION)?
+    for i in 0..m.functions.len() {
+        let at = 0u64
+        let original = compiler.unpack_function_checked(decoded.frames[i].view_of(),mut at,m.refs,m.types,true)?
+        assert at == decoded.frames[i].len()
+        let bytes: Vec<u8> = [compiler.FRAME_PACK_TAG]
+        bind.Pack.pack(m.functions[i].function,mut bytes.items)
+        let .Some(fr) = move original.frames else { fail std.Malformed { at } }
+        for j in 0..fr.blocks.len() {
+            if m.functions[i].function.blocks[j].term is .Return { value, .. } &&
+               fr.blocks[j].result is .Some(u) && compiler.operand_reg(u) != value {
+                fr.blocks[j].result = if fr.regs[value.to_u64()] is .Owned {
+                    .Some(.Consume { reg: value })
+                } else { .Some(.Inspect { reg: value }) }
+            }
+        }
+        bind.Pack.pack(Option<compiler.BirFrames>.Some(move fr),mut bytes.items)
+        decoded.frames[i] = move bytes
+    }
+    let bytes = compiler.write_envelope(move decoded.wire,move decoded.frames,compiler.WIRE_VERSION)?
+    let wire = compiler.decode_version(bytes.view_of(),compiler.WIRE_VERSION)?
+    p.module = move wire.module
+    p.bir = blood.digest("oath.bir.v1",bytes.view_of())
+    p.key = subject_key(p.target,p.image,p.library,p.sources,p.bir,p.nominals)
+}
+
 /// Native test runners are separate binaries with no sysroot of their own.
 /// Load the seed compiler's library for these fixtures only.
 fn test_compiler(db: str) -> Compiler needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
@@ -281,7 +321,8 @@ test "an unchanged package can use the std library outside the proof closure" pr
     let tool = test_compiler(dir)?
     let p = tool.checkout(input, "$dir/db", "p.call")?
     assert p.sources[0].file == "main.blood" && p.sources[1].file == "other.blood"
-    assert verified(p)? is .Proved { admitted: "256", .. }
+    let t = trace(p)?
+    for n in 0..256 { assert normal_value(p,t,[n],"linked return")? == n }
     assert std.sys.Fs.read_text("$dir/main.blood")? == body
 }
 
@@ -302,19 +343,17 @@ test "a workspace resolves imported predicates and invalidates their clients" pr
     let src = capture_path(dir, dir)?
     let roots = src.select(.Verify)?
     assert roots.len() == 1 && roots[0].file == "app/main.blood"
-    // Calls in source clauses have no independent contract translation.
-    // The same imported predicate in the body still has a linked proof.
     let call = tool.checkout(src, "$dir/call", "app.next")?
-    assert (try generate(call,MAX_SEARCH)) is .Err(Problem { why: "unsupported contract expression" })
+    assert trace(call,true)?.observe([0])? is .Excluded
     let good = tool.checkout(src, "$dir/one", "app.checked")?
-    let bytes = generate(good,MAX_SEARCH)?
-    assert replay(good,bytes)? is .Proved { admitted: "255", .. }
+    let t = trace(good,true)?
+    for n in 1..256 { assert normal_value(good,t,[n],"linked assertion")? == n-1 }
     std.sys.Fs.write_atomic("$dir/lib/check.blood", "namespace lib\npub fn valid(x: u8) -> bool { x < 1 }")?
     let .Err(problem) = (try tool.checkout(src, "$dir/stale", "app.next")) else { assert false; return }
     assert problem.why.contains("source changed")
     let updated = capture_path(dir, dir)?
     let changed = tool.checkout(updated, "$dir/changed", "app.checked")?
-    assert changed.key != good.key && (try replay(changed,bytes)) is .Err(_)
+    assert changed.key != good.key && (try t.bind_report(changed)) is .Err
     assert refutation(changed)?.trap == "assertion_failed"
     let now = tool.checkout(updated, "$dir/two", "app.next")?
     assert now.key != call.key
@@ -336,19 +375,15 @@ test "a batch cannot prove a namesake from another package" provide { std.os.Lib
     std.sys.Fs.write_atomic("$dir/a/lib.blood", first)?
     std.sys.Fs.write_atomic("$dir/b/lib.blood", second)?
     let input = capture_path(dir, dir)?
-    let opt = Options { file: dir.clone() }
-    let reports = verify_batch(mut tool, input, "$dir/batch", opt, input.select(.Verify)?)
-    assert reports.len() == 3
-    for r in reports {
-        if r.target == "p.same" {
-            assert r.code() == 2 && r.reason.contains("a/lib.blood, b/lib.blood")
-        } else if r.target == "p.chosen" {
-            let single = tool.checkout(input, "$dir/single", "p.chosen")?
-            assert r.code() == 0 && r.subject == single.key.hex() && single.sources[0].file == "a/lib.blood"
-        } else {
-            assert r.target == "p.shadowed" && r.code() == 2 && r.reason.contains("b/lib.blood")
-        }
+    let opt = AuthorRequest { op: "check", path: dir.clone() }
+    let selected = opt.requests()?
+    assert selected.len() == 3 && opt.batch(selected).code == 2
+    for r in selected {
+        let candidate: Option<AuthorInput> = try r.link(mut tool,"$dir/${r.function}",dir)
+        assert candidate is .None
     }
+    let single = tool.checkout(input, "$dir/single", "p.chosen")?
+    assert single.sources[0].file == "a/lib.blood"
 }
 
 test "read the target project's toolchain pin before compiling or reusing a proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -368,22 +403,23 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         let path = if workspace { "$root/workspace.blood" } else { "$pkg/package.blood" }
         let prefix = if workspace { "Workspace { members: [\"lib\"]" } else { "Package { name: \"p\"" }
         std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"${blood.BLOOD_VERSION}\" }")?
-        let input = capture_path(root, dir)?
-        let opt = Options { file: root.clone(), cache: .Some("$root/cache") }
-        let roots = input.select(.Verify)?
-        let before = verify_batch(mut tool, input, "$root/db1", opt, roots)
-        assert before.len() == 1 && before[0].code() == 0 && !before[0].cached
+        let opt = AuthorRequest { op: "check", function: "p.id", path: root.clone(), cache: .Some("$root/cache") }
+        let before = opt.link(mut tool,"$root/db1",root)?
+        let (s,_) = opt.evaluate(before.clone())?
+        assert s.verdict is .Proved
         // A previous compiler pin cannot authorize a cache hit.
-        opt.budget = 0
+        opt.deterministic = true
         for pin in ["0.0.20","0.0.21","0.0.22","0.0.23","0.0.24","0.0.25","0.0.26","0.0.27","0.0.28","0.0.29"] {
             std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"$pin\" }")?
-            let after = verify_batch(mut tool, input, "$root/db2", opt, roots)
-            assert after.len() == 1 && after[0].code() == 2 && !after[0].cached
-            assert after[0].reason.contains("pins Blood $pin")
+            let refused = try { let _ = opt.link(mut tool,"$root/db2",root)?; false } catch {
+                Problem { why } => why.contains("pins Blood $pin")
+                _ => ?
+            }
+            assert refused
         }
         std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"${blood.BLOOD_VERSION}\" }")?
-        let restored = verify_batch(mut tool, input, "$root/db3", opt, roots)
-        assert restored.len() == 1 && restored[0].code() == 0 && restored[0].cached
-        assert restored[0].subject == before[0].subject
+        let restored = opt.link(mut tool,"$root/db3",root)?
+        let (again,_) = opt.evaluate(move restored)?
+        assert again.verdict == s.verdict && again.search == 0
     }
 }

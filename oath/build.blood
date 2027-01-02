@@ -524,7 +524,7 @@ struct CompiledProject {
     symbol_order: Vec<str>
     inputs: BuildInputs
     frozen: Option<FrozenTranslation>
-    pinned: Option<Report>
+    pinned: Option<NativeProof>
 }
 
 fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)

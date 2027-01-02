@@ -232,7 +232,7 @@ test "a nested vector length needs the declared path and supplies no slot bound"
     let fragment = blood.codec.pack(types)
     bind.Pack.pack(records,mut fragment.items)
     bind.Pack.pack(image.frames[0].raw,mut fragment.items)
-    assert std.sys.Fs.read_text("lean/Checks/track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    assert check_fixture("track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     let inst = f.blocks[2].insts[4]
     let .BufLen { dst, source: .Place { place } } = inst.op else { assert false; return }
     let a = safety_action(f,m.types,inst,data)
@@ -826,7 +826,7 @@ test "only exhaustive entry switches justify the first active payload read" prov
     assert propose_safety(bytes.view_of(),image,0)? is .None
     let .Some(row) = compiler.enum_at(m,1) else { assert false; return }
     let hex = enum_fragment(image,row,6)
-    assert std.sys.Fs.read_text("lean/Checks/enum-bir.hex")? == "$hex\n"
+    assert check_fixture("enum-bir.hex")? == "$hex\n"
     let .Switch { discr, discr_ty, cases, default_bb } = f.blocks[0].term else { assert false; return }
     let arm = cases[0].block.to_u64()
     let read = f.blocks[arm].insts[0]
@@ -862,7 +862,7 @@ test "only exhaustive entry switches justify the first active payload read" prov
 test "scalar enum projections must read the tagged register at the matching arm entry" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let (bytes,_) = local_entry(std.sys.Fs.read_text("lean/Checks/safety.blood")?,"demo.active")?
+    let (bytes,_) = local_entry(check_fixture("safety.blood")?,"demo.active")?
     let image = safety_image(bytes.view_of())?
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
@@ -907,7 +907,7 @@ test "two matching copies can dispatch a fieldless enum by value" provide {
     let .ExtractEnumTag { enum_hash, .. } = f.blocks[0].insts[3].op else { assert false; return }
     let .Some(row) = compiler.enum_at(m,enum_hash) else { assert false; return }
     let hex = enum_fragment(image,row,4)
-    assert std.sys.Fs.read_text("lean/Checks/light-bir.hex")? == "$hex\n"
+    assert check_fixture("light-bir.hex")? == "$hex\n"
     let .StorePlace { place, .. } = f.blocks[0].insts[1].op else { assert false; return }
     let changed = m.clone()
     changed.enums[row.to_u64()].copy = false

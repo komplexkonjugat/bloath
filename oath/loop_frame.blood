@@ -31,20 +31,6 @@ priv fn LoopFrame.at(s: LoopFrame, origin: u32, span: blood.TextSpan) -> bool {
     s.offsets.get_cloned(origin.to_u64()) == .Some(span.lo) && s.ends.get_cloned(origin.to_u64()) == .Some(span.hi)
 }
 
-fn LoopFrame.same_literal(s: LoopFrame, span: blood.TextSpan, spelling: str) -> bool {
-    let lit = blood.resolve.literal(spelling,span) ?? return false
-    for block in s.frame.blocks {
-        for inst in block.insts {
-            let .Const { value: .Scalar { scalar, bits }, .. } = inst.op else { continue }
-            if !(inst.origin is .Some(id) && s.at(id,span)) { continue }
-            if lit is .Int { high: 0, low } { return low == bits }
-            let (ty,value) = blood.check.lit_scalar(lit) ?? return false
-            return value == bits && blood.print.scalar_terminal(ty) == compiler.scalar_spelling(scalar)
-        }
-    }
-    false
-}
-
 // Reconcile only missing v33 origins. A present origin must match. Compare
 // the complete relocated executable frame, including every slot type, guard
 // operand, store, latch edge, branch polarity and return continuation.

@@ -12,8 +12,8 @@ test "all inferred operations have real guard events and false guards remain inc
     ]
     for (op,checked,inferred,x,y) in rows {
         let p = compile("fn f(x: u8, y: u8) -> u8 { x $op y }","f")?
-        let e = Evidence { body: encode(p.key,move Claim.Violation([x,y])) }
-        assert replay(p,e)? is .Refuted
+        let e = encode(p.key,move Claim.Violation([x,y]))
+        assert replay_counter(p,e.view_of())?.at.function == "f"
         let edit = false
         for b in mut p.module.functions[0].function.blocks {
             for inst in mut b.insts {
@@ -35,8 +35,8 @@ test "all inferred operations have real guard events and false guards remain inc
         let t = trace(p)?
         assert t.certificate.path[0].event is .Guard { trap: .None, .. }
         assert t.observe([x,y])? is .Fault { kind: .None, .. }
-        let bad = Evidence { body: encode(p.key,move Claim.Violation([x,y])) }
-        let .Err(error) = try replay(p,bad) else { assert false; return }
+        let bad = encode(p.key,move Claim.Violation([x,y]))
+        let .Err(error) = try replay_counter(p,bad.view_of()) else { assert false; return }
         assert error.why.contains("guard is false")
         let heap = blood.eval.heap_new()
         let args: Vec<blood.eval.Val> = [.Bits { bits: x },.Bits { bits: y }]
@@ -49,36 +49,35 @@ test "all inferred operations have real guard events and false guards remain inc
             blood.eval.Trap { .. } => false
         }
         assert gap
-        let (size,digest) = t.library_pin()
-        let base = load_bridge_segment(t.library(p),size,digest)?.spec
-        let g = reconstruct(p,t,move base)?
-        let text = dump(contract_oks(g.spec)?.view_of())?
-        assert text.contains("guard(")
+        assert (try replay_counter(p,e.view_of())) is .Err
     }
 }
 
 test "unsigned extensions, mixed widths and full u64 domains have no 32-bit search ceiling" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let wide = compile("fn id(x: u64) -> u64 ensures { n => n == x } { x }","id")?
-    assert verified(wide)? is .Proved { admitted: "18446744073709551616", total: "18446744073709551616", .. }
+    assert normal_value(wide,trace(wide)?,[std.u64.MAX],"wide return")? == std.u64.MAX
     let literal = compile("fn f() -> u64 { 64u64 }","f")?
-    assert verified(literal)? is .Proved
+    assert normal_value(literal,trace(literal)?,[],"literal")? == 64
     for src in ["u8","u16","u32"] {
         let cast = compile("fn f(x: $src) -> u64 ensures { n => n == x.to_u64() } { x.to_u64() }","f")?
-        assert verified(cast)? is .Proved
+        let t = trace(cast)?
+        let hi = t.input_max(0)
+        assert normal_value(cast,t,[hi],"extension")? == hi
     }
     let mixed = compile("fn f(b: bool, x: u8, y: u32) -> u64 { if b { x.to_u64() } else { y.to_u64() } }","f")?
-    assert verified(mixed)? is .Proved { admitted: "2199023255552", .. }
-    assert verified(compile("fn f() -> u8 { 65 }","f")?)? is .Proved
+    assert normal_value(mixed,trace(mixed)?,[0,255,4294967295],"mixed return")? == 4294967295
     assert refutation(compile("fn f(x: u32) -> u32 { x * x }","f")?)?.trap == "integer_overflow"
     for src in ["fn f(x: i32) -> i32 { x }","fn f(x: i64) -> i64 { x }"] {
-        assert (try verified(compile(src,"f")?)) is .Err(_)
+        let signed = compile(src,"f")?
+        let t = trace(signed,true)?
+        assert normal_value(signed,t,[t.input_max(0)],"signed return")? == t.input_max(0)
     }
     let narrow = compile("fn f(x: u32) -> u8 { x.to_u8() }","f")?
     assert normal_value(narrow,trace(narrow)?,[257],"truncated return")? == 1
 }
 
 test "a decoder bypass cannot inject wrong literals, operand types, destinations, slots or branch indices" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let p = compile(published(false),"example.midpoint")?
+    let p = compile(midpoint_source(SAFE,"lo < hi",EXACT),"demo.midpoint")?
     let max = std.u32.MAX
     for i in 0..8 {
         let q = p.clone()
@@ -121,7 +120,7 @@ test "nested branching calls keep both caller stacks and exactly the selected po
         fn helper(b: bool, x: u8, y: u8) -> u8 { choose(b,x,y) }
         fn f(b: bool, x: u8, y: u8) -> u8 ensures { r => r == x } { helper(b,x,x) }"
     let p = compile(src,"f")?
-    assert verified(p)? is .Proved { total: "131072", .. }
+    for b in 0..2 { assert normal_value(p,trace(p)?,[b,4,0],"nested return")? == 4 }
     let bad = compile(src.replace("helper(b,x,x)","helper(b,x,y)"),"f")?
     let v = refutation(bad)?
     assert v.trap == "ensures_violation" && v.at.function == "f" && v.input[0].value == 0

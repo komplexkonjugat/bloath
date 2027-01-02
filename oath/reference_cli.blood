@@ -49,27 +49,18 @@ fn pin_options(args: Vec<str>) -> Option<PinOptions> {
     .Some(move opt)
 }
 
-fn signed_entry(p: Program) -> bool {
-    let f = p.module.functions[0].function
-    f.params.len() == 1 && (is_i64(p.module,f.return_type) || is_i64(p.module,f.params[0].ty))
-}
-
-// Select an independent checkout for a reference or a side of equiv.
-// Only reference selection can default to a sole unmarked definition.
+// Only pinning can default to a sole unmarked definition.
 fn Compiler.selected_source(mut tool: Compiler, path: str, target: Option<str>, dir: str, prefix: str = "",
-                            manifest: Option<str> = .None, snapshot_lock: str = "") -> (Program,Target,OathLock)
+                            snapshot_lock: str = "") -> (Program,Target,OathLock)
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let input = capture_path(path,dir,prefix)?
     if snapshot_lock != "" { input.original = snapshot_lock.clone() }
     let lock = read_lock(lock_root(path)?)?
-    let choices = input.select(if manifest is .Some { .Verify } else { .Pin },lock,target.clone() ?? "",path)?
+    let choices = input.select(.Pin,lock,target.clone() ?? "",path)?
     if choices.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
     let t = choices[0]
-    let mode: CheckoutMode = if manifest is .Some(file) {
-        if uses_views(file)? { .Views } else { .Report }
-    } else { .Pin }
-    let p = tool.checkout(input,"$dir/db",t.name,mode,t.file)?
+    let p = tool.checkout(input,"$dir/db",t.name,.Pin,t.file)?
     if !t.matches(p.sources[0]) { fail Problem { why: "linked source differs from selected definition" } }
     (move p,t.clone(),move lock)
 }
@@ -105,38 +96,4 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
     let text = if opt.json { std.json.encode(result) } else { result.oath_hash }
     std.sys.Stdio.write_out("$text\n") ?? return 2
     0
-}
-
-// Each side has its own checkout and lock, including the reference in a
-// direct comparison. Never resolve a pin by name in the other checkout.
-fn Compiler.comparison_input(mut tool: Compiler, operand: str, name: Option<str>, dir: str,
-                             manifest: Option<str> = .None) -> (Program,str,Option<Baseline>)
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
-{
-    let (root,prefix) = project_paths(operand)?
-    let path = if prefix == "" { operand.clone() } else { root.clone() }
-    let (p,t,lock) = tool.selected_source(path,name,dir,prefix,manifest)?
-    (move p,move path,lock.baseline(mut tool,t,"$dir/locked",root)?)
-}
-
-// An explicit reference can constrain the restored baseline. The lock
-// still supplies its reviewed snapshot, witness and baseline proof.
-fn Compiler.baseline(mut tool: Compiler, t: Target, lock: OathLock, dir: str, opt: Options) -> Option<Baseline>
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
-{
-    let saved = lock.baseline(mut tool,t,"$dir/locked",opt.file)?
-    let operand = opt.reference ?? return saved
-    let (program,path,own) = tool.comparison_input(operand,opt.reference_fn,"$dir/reference")?
-    if saved is .Some(b) && implementation(program) != implementation(b.program) {
-        fail Problem { why: "explicit reference differs from oath.lock" }
-    }
-    // The pair proof covers an unchanged reference directly. A rewritten
-    // reference must independently satisfy its own pin as well.
-    let admitted = if saved is .Some(b) { b.admitted } else { admit_pin(program,opt.witness)? }
-    if own is .Some(b) && implementation(program) != implementation(b.program) {
-        if opt.expected is .Some(hash) { require_oath(hash,admitted.signature().oath_hash)? }
-        b.require_pin(program,path,opt.budget)?
-    }
-    if saved is .Some { return saved }
-    .Some(Baseline { program, admitted, path, function: t.name.clone() })
 }

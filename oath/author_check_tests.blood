@@ -30,7 +30,7 @@ test "native check leaves unmarked packages and global flags to Blood until veri
     let doc = std.json.Value.parse(checked.stdout)?
     assert checked.status is .Code { code: 0 } && doc.get("stage")?.as_str() == .Some("check")
     assert doc.get("ok")?.as_bool() == .Some(true)
-    cmd.args = ["check","--native"]
+    cmd.args = ["check","--unknown-checker"]
     assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 }
     cmd.args = ["check"]
     std.sys.Fs.write_atomic(file,ordinary.replace("carbon_mods(3).to_u8()","\"not_a_u8\""))?

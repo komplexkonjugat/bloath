@@ -179,7 +179,7 @@ fn LockedOath.reopen(entry: LockedOath, mut tool: Compiler, dir: str, snapshot_l
     }
     let path = if entry.standalone { "$snap/${entry.source}" } else { snap.clone() }
     let sig = entry.signature
-    let (program,_,_) = tool.selected_source(path,.Some(sig.target.clone()),"$dir/read","",.None,snapshot_lock)?
+    let (program,_,_) = tool.selected_source(path,.Some(sig.target.clone()),"$dir/read","",snapshot_lock)?
     let admitted = admit_pin(program,if sig.mode == "reference" { .Some(sig.witness[0]) } else { .None })?
     if !entry.standalone && program.sources[0].file != entry.source || admitted.signature() != sig {
         fail Problem { why: "oath.lock source, signature or oath hash changed for ${entry.function}" }
