@@ -14,6 +14,10 @@ fn problem(at: Position, code: str, message: str) -> Diagnostic {
 }
 
 pub struct Parameter { pub name: Token, pub sort: str }
+
+pub fn parameter_label(name: str, i: u64) -> str {
+    if reserved(name) || name == "_" || name.starts_with("arg_") { "arg_$i" } else { name.clone() }
+}
 pub struct Field { pub name: Token, pub value: u64 }
 pub struct Override { pub name: Token, pub reason: u64 }
 pub struct Site {

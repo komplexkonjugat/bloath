@@ -175,7 +175,7 @@ fn Dag.examples(mut d: Dag, scope: Scope, x: Value) -> Observation {
                 4 => high-1
                 _ => if (k-5)/2 != i { 0u64 } else if k%2 == 1 { 1u64 } else { last }
             }
-            let v = if b.data.sort is .Word { let bits = d.digits(n,w); d.pack(bits) } else { d.bit(n != 0) }
+            let v = if b.data.sort is .Word || b.packed_bool { let bits = d.digits(n,w); d.pack(bits) } else { d.bit(n != 0) }
             let text = if b.data.sort == .Bool { if n == 0 { "false" } else { "true" } }
                 else { d.render_value(v,b.data.sort) ?? return out }
             e.ready.insert(var,v)
