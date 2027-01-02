@@ -78,7 +78,7 @@ test "native consumer Replay requires an actual varint contract violation at the
     let src = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
     let p = compile(src.replace("% 127","% v"),"example.pb_varint_len")?
     let g = NativeGoal.Contract(p.clone())
-    let a = AuthorInput { source: oath.declarative.Source { name: "length.blood", text: src },
+    let a = AuthorInput { source: oath.declarative.Source { name: "length.blood", text: src.clone() },
         name: p.target.clone(), goal: .Some(g.clone()), display: g.describe("replay",.None)? }
     let r = author_request(["replay","length.blood",p.target.clone(),path.clone(),"--json","--budget","0"])
         ?? fail std.Malformed { at: 1 }
@@ -87,10 +87,29 @@ test "native consumer Replay requires an actual varint contract violation at the
     let doc = std.json.Value.parse(confirmed.text)?
     let target = doc.get("targets")?.at(0)?
     assert confirmed.code == 1 && doc.get("exit")?.as_u64() == .Some(1) && target.get("verdict")?.as_str() == .Some("REFUTED")
+    assert doc.get("counterexample")?.get("trap")?.as_str() == .Some("division_by_zero")
     assert target.get("goals")?.at(0)?.get("witness")?.get("kind")?.as_str() == .Some("consumer_replay")
     std.sys.Fs.write_atomic(path,encode(p.key,.Violation([1])).view_of())?
     let rejected: Option<AuthorReport> = try r.consumer_replay(a)
     assert rejected is .None
+    // A named refutation can inspect a standalone source, even when it
+    // has no marker. Verification still requires the marker or a pin.
+    let file = "${temp.path()}/length.blood"
+    std.sys.Fs.write_atomic(file,src.replace("% 127","% v").replace("@oath",""))?
+    let tool = test_compiler(temp.path())?
+    let inspect = author_request(["refute",file.clone(),p.target.clone(),"--out",path.clone(),"--emit-bir"])
+        ?? fail std.Malformed { at: 2 }
+    let selected = inspect.link(mut tool,"${temp.path()}/selected",file)?
+    assert inspect.consumer_replay(selected)?.code == 1
+    let raw = std.sys.Fs.read("${temp.path()}/length.bir")?
+    let .Some(.Contract(link)) = selected.goal else { fail std.Malformed { at: 3 } }
+    assert std.bytes.eq(raw.view_of(),link.module.bytes.view_of())
+    for op in ["check","prove","refute"] {
+        let req = AuthorRequest { op: op.clone(), path: file.clone(), counter: op == "refute",
+            function: if op == "refute" { "" } else { p.target.clone() } }
+        let refused: Option<AuthorInput> = try req.link(mut tool,"${temp.path()}/refused-$op",file)
+        assert refused is .None
+    }
 }
 
 test "native budget zero consumes current bit reversal evidence and rejects stale jobs, grants and unused holes" provide {

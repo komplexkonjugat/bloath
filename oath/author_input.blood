@@ -191,8 +191,13 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     let selected = try capture_path(file,"$dir/current",prefix)
     let target: Target = match selected {
         .Ok(input) => {
-            let targets = input.select(.Edit,lock,r.function,file) ?? fail bad
-            if targets.len() != 1 || !targets[0].marked && targets[0].pin is .None { fail bad }
+            // Explicit negative inspection can name a single declaration.
+            // It never authorizes proof search, a positive verdict or edits.
+            let inspect = r.counter && r.function != "" && r.op is "refute" | "replay"
+            let targets = input.select(if inspect { .Verify } else { .Edit },lock,r.function,file) ?? fail bad
+            if targets.len() != 1 || !inspect && !targets[0].marked && targets[0].pin is .None { fail bad }
+            if inspect && [t.name.clone() for t in input.declared if t.name == targets[0].name &&
+                t.file.starts_with(input.prefix)].len() != 1 { fail bad }
             if r.counter && input.sequences.contains(targets[0].name) { mode = .Views }
             targets[0].clone()
         }

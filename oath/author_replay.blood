@@ -55,7 +55,7 @@ fn AuthorInput.replay(a: AuthorInput, sources: oath.declarative.Sources, move by
     snapshot
 }
 
-priv fn write_native(src: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
+fn write_native(src: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
     validate_output(src,dest)?
     std.sys.Fs.write_atomic(dest,bytes) ?? fail Problem { why: "cannot publish $dest" }
 }
@@ -88,6 +88,7 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
         a.check(sources,r.focus,format,r.deterministic,r.search_limit)?
     }
     if snapshot.verdict is .Proved(artifact) {
+        r.emit_link(a)?
         if evidence is .None && cache is .Some(path) && r.cache is .Some(dir) {
             std.sys.Fs.make_dir_all(dir) ?? fail author_error("input","cannot create $dir")
             write_native(r.path,path,artifact.evidence.view_of())?

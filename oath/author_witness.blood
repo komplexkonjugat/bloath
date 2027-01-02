@@ -19,6 +19,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
         contract_counter(p,std.num.min(MAX_SEARCH,r.search_limit)) ?? fail bad
     }
     let v = replay_counter(p,e.view_of()) ?? fail bad
+    r.emit_link(a)?
     if r.output is .Some(path) { store_counter(r.path,path,e)? }
     let at = oath.declarative.Position { line: std.num.max(1u64,v.at.line.to_u64()),
         column: std.num.max(1u64,v.at.column.to_u64()) }
@@ -39,6 +40,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
         rules: [move rule], roots: [id.clone()] }
     let display = a.display.clone()
     display.counterexample = .Some(digest)
+    display.observation = .Some(std.json.Value.parse(std.json.encode(v)) ?? fail bad)
     let saved = if r.evidence is .Some { r.evidence.clone() } else { r.output.clone() }
     if saved is .Some(path) {
         display.replay.push(["bloath","replay",r.path.clone(),p.target.clone(),path.clone(),"--json"])

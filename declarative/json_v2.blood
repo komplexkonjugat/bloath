@@ -60,6 +60,7 @@ pub struct Display {
     pub sites: Vec<str> = []
     pub matches: Vec<Suggestion> = []
     pub counterexample: Option<str> = .None
+    pub observation: Option<std.json.Value> = .None
     pub replay: Vec<Vec<str>> = []
 }
 
@@ -115,6 +116,8 @@ priv struct SnapshotV2 {
     targets: Vec<TargetV2>
     matches: Vec<Suggestion> = []
     exit: u64
+    @std.Json(omit_empty: true)
+    counterexample: Option<std.json.Value> = .None
 }
 
 priv fn Goal.span(g: Goal) -> Vec<std.json.Value> {
@@ -280,5 +283,6 @@ priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
     if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
     SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
         focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(),
-        exit: if refuted { 1 } else if ok { 0 } else { 2 } }
+        exit: if refuted { 1 } else if ok { 0 } else { 2 },
+        counterexample: if refuted { view.observation.clone() } else { .None } }
 }

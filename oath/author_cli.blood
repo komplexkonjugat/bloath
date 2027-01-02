@@ -8,8 +8,10 @@ const AUTHOR_USAGE: str = "Native proof authoring:
   bloath search PATH [FUNCTION] --goal ID [--limit N] [--json]
   bloath try PATH [FUNCTION] --goal ID --by METHOD [--json]
   bloath prove PATH [FUNCTION] [--proof FILE | --safety] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] [--json]
-  bloath replay PATH [FUNCTION] FILE.okc|FILE.okp [--proof FILE | --safety] [--budget 0] [--json]
+  bloath replay PATH [FUNCTION] FILE.okc|FILE.okp|FILE.ocv [--proof FILE | --safety] [--budget 0] [--json]
   bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] [--counterexample INPUTS:trap] [--json]
+Use --emit-bir with prove or refute and --out to save the selected .bir and any .ref.bir.
+Refute can inspect one explicitly named unmarked function. Only a confirmed violation produces evidence.
 Use comma-separated words for INPUTS, or a JSON argument array for an immutable sequence entry.
 PATH is a Blood source or package, or a headerless proof. Use --source PATH for a detached attachment.
 Select an @oath function or a pinned entry. --mode typed|contract|first|midpoint|u64 selects a linked profile.
@@ -36,6 +38,7 @@ struct AuthorRequest {
     safety: bool = false
     costs: bool = false
     dump: bool = false
+    emit_bir: bool = false
     counter: bool = false
     point: Option<Claim> = .None
     bounds: Vec<InputBound> = []
@@ -89,6 +92,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if r.op == "check" && flag is "--all-errors" | "--no-color" { continue }
         if flag == "--costs" && r.op is "check" | "prove" | "replay" { r.costs = true; continue }
         if flag == "--dump" && r.op is "prove" | "replay" { r.dump = true; continue }
+        if flag == "--emit-bir" && r.op is "prove" | "refute" { r.emit_bir = true; continue }
         if flag == "--safety" && r.op is "prove" | "replay" | "goals" { r.safety = true; continue }
         if flag == "--explain-opt" && r.op is "prove" | "replay" { r.optimization.explain = true; continue }
         if flag == "--counterexample" && r.op is "prove" | "refute" {
@@ -181,6 +185,8 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
        r.op == "scaffold" && (r.focus is .Some || r.proof is .Some) { return .None }
     if paths.len() > 0 { r.path = paths[0].clone() }
     if paths.len() > 1 { r.function = paths[1].clone() }
+    if r.emit_bir && (r.output is .None || r.path.ends_with(".proof") && source is .None ||
+        r.optimization.candidate != "") { return .None }
     if r.path.ends_with(".oath") || !r.optimization.valid() { return .None }
     if r.optimization.sites.len() != 0 { r.optimization.explain = true }
     if r.plan_out is .Some && (!r.safety || r.function == "" || r.bounds.len() != 0) { return .None }
