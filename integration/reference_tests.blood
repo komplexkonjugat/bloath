@@ -1,5 +1,44 @@
 namespace integration
 
+@timeout(secs: 180)
+test "pin preserves the original byte weights across a rewrite and a second entry" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-byte-weight")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/weight.blood"
+    let original = "namespace lab
+        pub fn agent_byte_weight(b: u8) -> u64 { if b < 128u8 { 1u64 } else { 2u64 } }
+        pub fn is_digit_byte(b: u8) -> bool { b >= '0' && b <= '9' }
+        pub fn main() -> u8 { if is_digit_byte('1') { agent_byte_weight(128).to_u8() } else { 0 } }"
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\" }")?
+    std.sys.Fs.write_atomic(file,original)?
+    let name = "lab.agent_byte_weight"
+    let pin = report(exe,dir,["pin",".",name.clone()],0)?
+    let hash = pin.get("oath_hash")?.as_str() ?? ""
+    assert hash.len == 64
+    let first = std.json.Value.parse(std.sys.Fs.read_text("$dir/oath.lock")?)?.get("entries")?.at(0)?
+    assert first.get("signature")? == pin && first.get("function")?.as_str() == .Some(name.clone())
+    assert first.get("baseline")?.at(0)?.get("text")?.as_str() == .Some(original.clone())
+    let changed = original.replace("b < 128u8 { 1u64 } else { 2u64 }","b >= 128u8 { 2u64 } else { 1u64 }")
+    assert changed != original
+    std.sys.Fs.write_atomic(file,changed)?
+    let second = report(exe,dir,["pin",".","lab.is_digit_byte"],0)?
+    let lock = std.sys.Fs.read_text("$dir/oath.lock")?
+    let entries = std.json.Value.parse(lock)?.get("entries")?
+    assert entries.len() == 2 && entries.at(0)? == first && entries.at(1)?.get("signature")? == second
+    let checked = target(exe,dir,["prove",".",name.clone(),"--mode","typed","--expect-oath",hash.clone(),"--out","weight.okp"])?
+    assert checked.get("pinned")?.as_bool() == .Some(true) && checked.get("oath_hash")? == pin.get("oath_hash")?
+    let replay = target(exe,dir,["replay",".",name.clone(),"weight.okp","--mode","typed","--budget","0"])?
+    assert final_job(checked)? == final_job(replay)?
+    let built = invoke(exe,dir,["build",".","--explain","-o","run"],0)?
+    assert built.stdout.contains("2 verified") && built.stdout.contains("pinned by oath.lock: $hash")
+    let _ = invoke("$dir/run",dir,[],2)?
+    assert std.sys.Fs.read_text("$dir/oath.lock")? == lock && std.sys.Fs.read_text(file)? == changed
+}
+
 // Each copied project keeps its original lock. Compare against the
 // separately selected consumer hash before reopening either certificate.
 priv fn compare_pinned(name: str)
