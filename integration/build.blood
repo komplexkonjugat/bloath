@@ -188,7 +188,9 @@ fn version_from(source: str, metadata: str) -> Option<str> {
         }
         version = line[prefix.len..line.len-1].clone()
         let parts = version.split(".")
-        if parts.len() != 3 { return .None }
+        // The first release for a Blood pin omits the Bloath revision.
+        if parts.len() != 3 && parts.len() != 4 { return .None }
+        if parts.len() == 4 && parts[3] == "0" { return .None }
         for part in parts {
             let n = part.parse_u64() ?? return .None
             if part != "$n" { return .None }

@@ -2,7 +2,7 @@ name: Release Bloath
 
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+.[1-9][0-9]*']
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
             echo "::error::Release tags must point to a commit on the first-parent history of main"
             exit 1
           fi
-          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*)?)"$/\1/p' oath/version.blood)
           if [[ -z "$VERSION" || "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
             echo "::error::Release tag must match VERSION in oath/version.blood"
             exit 1
@@ -108,7 +108,7 @@ jobs:
             echo "::error::Release tags must point to a commit on the first-parent history of main"
             exit 1
           fi
-          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*)?)"$/\1/p' oath/version.blood)
           if [[ -z "$VERSION" || "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
             echo "::error::Release tag must match VERSION in oath/version.blood"
             exit 1

@@ -93,9 +93,9 @@ jobs:
           persist-credentials: false
       - name: Read the release version
         run: |
-          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*)?)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}(\.[1-9][0-9]*)?$ ]]
           echo "OATH_ARCHIVE=bloath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-blood
         with:
