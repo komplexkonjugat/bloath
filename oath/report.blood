@@ -40,6 +40,15 @@ fn Report.render(r: Report) -> str {
     text
 }
 
+fn AuthorRequest.source_failure(r: AuthorRequest, why: str) -> Report {
+    let report = Report { file: r.path.clone(), target: r.function.clone(), reason: why.clone(),
+        mode: if r.safety { "safety" } else if r.expected is .Some { "reference" } else { "contract" } }
+    if r.ground.len() != 0 {
+        report.translation = .Some(ground_report(r.ground,"no proved source: $why",.Source))
+    }
+    report
+}
+
 fn AuthorRequest.release_check(r: AuthorRequest, a: AuthorInput) -> AuthorReport
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
@@ -48,12 +57,19 @@ fn AuthorRequest.release_check(r: AuthorRequest, a: AuthorInput) -> AuthorReport
     let p = goal.program()
     let inputs = oath.math.native_sources(a.source.name,a.source.text,false)?
     let s = r.verify(a,inputs.sources)?
-    let .Proved(artifact) = s.verdict else { return r.report(s,a.display) }
-    let proof = NativeProof { goal: goal.clone(), artifact: artifact.clone(), format: s.format }
-    proof.recheck(p)?
     let report = Report { file: r.path.clone(), target: p.target.clone(), mode: s.mode.clone(),
         platform: p.platform.clone(), std_store: p.library.hex(), compiler_image: p.image.hex(),
-        subject: p.key.hex(), bir: p.bir.hex(), oath_hash: a.display.pin.clone() ?? "", verdict: "PROVED" }
+        subject: p.key.hex(), bir: p.bir.hex(), oath_hash: a.display.pin.clone() ?? "" }
+    let .Proved(artifact) = s.verdict else {
+        if r.ground.len() == 0 { return r.report(s,a.display) }
+        if s.refuted(a.display) { report.verdict = "REFUTED" }
+        report.reason = "no proved source"
+        report.translation = .Some(ground_report(r.ground,report.reason,.Source))
+        return report.output(r.json)
+    }
+    let proof = NativeProof { goal: goal.clone(), artifact: artifact.clone(), format: s.format }
+    proof.recheck(p)?
+    report.verdict = "PROVED"
     let (root,prefix) = project_paths(r.path)?
     let lock = read_lock(root)?
     if lock.checksum != a.lock { fail bad }

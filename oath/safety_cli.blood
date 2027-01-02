@@ -523,7 +523,7 @@ fn AuthorRequest.safety_batch(opt: AuthorRequest, requests: Vec<AuthorRequest>) 
     let result = AuthorReport { text: "", code: 0 }
     for item in requests {
         let row = try { item.safety_review()? } catch {
-            Problem { why } => Report { file: item.path.clone(), target: item.function.clone(), mode: "safety", reason: why }
+            Problem { why } => item.source_failure(why)
         }
         result.code = std.num.max(result.code,row.exit_code())
         if opt.json { rows.push(move row) }
