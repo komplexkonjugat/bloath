@@ -25,6 +25,8 @@ def sources(path):
     pool = {p.stem: p for p in MATH.glob("*.proof")}
     if path.parent.name == "border":
         pool.update({n: MATH / "oaths" / f"{n}.proof" for n in ("spec", "bounds")})
+    if path.parent.name == "search":
+        pool.update({module(p): p for p in (MATH / "slices").glob("*.proof")})
     pool.update({module(p): p for p in path.parent.glob("*.proof")})
     seen = set()
 
@@ -45,7 +47,8 @@ def mathematical(driver, path, output="-"):
     args = [driver, output, roles if roles.is_file() else "-"]
     for name, file in sources(path):
         args.extend([name, file])
-    subprocess.run(args, check=True)
+    if subprocess.run(args).returncode:
+        raise SystemExit(f"verification failed: {path}")
 
 
 def locked(directory):
