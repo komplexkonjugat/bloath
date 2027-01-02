@@ -2,7 +2,10 @@ name: Set up Blood
 description: Install the pinned Linux toolchain and reuse native objects, never verdicts.
 inputs:
   profile:
-    description: Use dist for the two workflows that build the pure-Blood distribution.
+    description: Object cache profile. Use bin or dist when building from pinned sources.
+    default: ''
+  restore-profile:
+    description: Fall back to compatible native objects from this profile.
     default: ''
   cache-build:
     description: Restore and save native objects for verification jobs.
@@ -52,13 +55,15 @@ runs:
         echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
         if [[ "$CACHE_BUILD" == true ]]; then
           echo "BLOOD_OBJ_CACHE=$RUNNER_TEMP/blood-objects" >> "$GITHUB_ENV"
-          echo "objects=blood-objects-linux-$RUNNER_ARCH-llvm21-$BLOOD_VERSION-$PROFILE-$PACKAGES" >> "$GITHUB_OUTPUT"
+          base="blood-objects-linux-$RUNNER_ARCH-llvm21-$BLOOD_VERSION-$PROFILE"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "objects=$base-$PACKAGES" >> "$GITHUB_OUTPUT"
         else
           echo 'BLOOD_OBJ_CACHE=off' >> "$GITHUB_ENV"
         fi
-    # prepare() checks the pinned source SHA-256 before extraction on every --dist.
+    # prepare() checks the pinned source SHA-256 before every extraction.
     - name: Cache the Blood source archive
-      if: inputs.profile == 'dist'
+      if: inputs.profile == 'dist' || inputs.profile == 'bin'
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: build/blood-${{ env.BLOOD_VERSION }}.tar.gz
@@ -70,4 +75,7 @@ runs:
       with:
         path: ${{ runner.temp }}/blood-objects
         key: ${{ steps.tools.outputs.objects }}-${{ hashFiles('**/*.blood') }}
-        restore-keys: ${{ steps.tools.outputs.objects }}-
+        restore-keys: |
+          ${{ steps.tools.outputs.objects }}-
+          ${{ steps.tools.outputs.base }}-
+          ${{ inputs.restore-profile != '' && format('blood-objects-linux-{0}-llvm21-{1}-{2}-', runner.arch, env.BLOOD_VERSION, inputs.restore-profile) || '' }}
