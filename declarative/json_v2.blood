@@ -220,6 +220,27 @@ pub fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
 /// One full check or a focused dependency slice. Focus has no target
 /// verdict, target job or candidate plan, even when the focus succeeded.
 pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
+    std.json.encode(s.wire_v2(view))
+}
+
+// Keep each target's verdict, jobs and dependencies separate. The
+// enclosing revision commits to the complete ordered selection.
+pub fn batch_json_v2(op: str, rows: Vec<(Snapshot,Display)>) -> str {
+    let report = SnapshotV2 { op: op.clone(), rev: "", scope: "full", focus: .None, changed: [],
+        targets: [], matches: [], exit: if rows.len() == 0 { 2 } else { 0 } }
+    let revisions: Vec<(str,str)> = []
+    for (s,view) in rows {
+        let item = s.wire_v2(view)
+        revisions.push((s.name.clone(),move item.rev))
+        report.targets.append_move(move item.targets)
+        report.changed.append_move(move item.changed)
+        report.exit = std.num.max(report.exit,item.exit)
+    }
+    report.rev = digest(std.json.encode(revisions))
+    std.json.encode(report)
+}
+
+priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
     let focus = s.focus is .Some
     let keep = if s.focus is .Some(id) { s.slice(id) } else { Set.new<str>() }
     let target = TargetV2 { name: s.name.clone(), mode: if s.attachment { s.mode.clone() } else { "law" },
@@ -271,9 +292,9 @@ pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
     target.stages.push(("replay",if ok || refuted { "ok" } else { "open" },if focus { "local" } else { "strict" }))
     let inspect = view.op is "diagnose" | "goals" | "scaffold" | "search" | "explain"
     if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
-    std.json.encode(SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
+    SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
         focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(),
-        exit: if refuted { 1 } else if ok { 0 } else { 2 } })
+        exit: if refuted { 1 } else if ok { 0 } else { 2 } }
 }
 
 pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {

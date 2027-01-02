@@ -143,16 +143,21 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
 
 struct AuthorReport { text: str, code: u8 }
 
-fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display)
-    -> AuthorReport {
-    let open = s.goals.any(|g| g.path == "" && g.code != "")
-    let code = if open { 2u8 } else if r.op is "search" | "explain" | "scaffold" | "goals" | "diagnose" {
+fn AuthorRequest.exit_code(r: AuthorRequest, s: oath.declarative.Snapshot) -> u8 {
+    if s.goals.any(|g| g.path == "" && g.code != "") { 2u8 }
+    else if r.op is "search" | "explain" | "scaffold" | "goals" | "diagnose" {
         0u8
     } else if r.focus is .Some(id) {
         if s.unique_goal(id) is .Some(i) && s.goals[i].status == .Proved { 0u8 } else { 2u8 }
     } else if s.verdict is .Proved { 0u8 } else { 2u8 }
+}
+
+fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display)
+    -> AuthorReport {
+    let code = r.exit_code(s)
     if r.json { return AuthorReport { text: "${s.json_v2(view)}\n", code } }
     if r.op == "scaffold" && view.skeleton is .Some(text) { return AuthorReport { text: text.clone(), code } }
+    let open = s.goals.any(|g| g.path == "" && g.code != "")
     let text = ""
     if view.profile is .Some(p) {
         text.push("${s.name}  ${p.profile}  ${std.text.join(p.exits,", ")}\n")
@@ -191,8 +196,18 @@ fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
         let tool = Compiler.open(dir)?
         return r.emit(mut tool,dir)?
     }
-    let a = r.input()?
-    if r.counter { return r.consumer_replay(a)? }
+    let requests = r.requests()?
+    if requests.len() > 1 { return r.batch(requests) }
+    let one = requests[0]
+    let a = one.input()?
+    if one.counter { return one.consumer_replay(a)? }
+    let (s,view) = one.evaluate(move a)?
+    one.report(s,view)
+}
+
+fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declarative.Snapshot,oath.declarative.Display)
+    needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic }
+{
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
     let s = r.verify(a,inputs.sources)?
     if r.json && r.op is "check" | "goals" && !r.deterministic &&
@@ -227,7 +242,7 @@ fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
             a.display.matches = move hits
         }
     }
-    r.report(s,a.display)
+    (move s,move a.display)
 }
 
 fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> AuthorReport {

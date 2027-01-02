@@ -199,6 +199,24 @@ test "native scaffold derives typed entry requirements and anchors from the sele
     assert text == input.source.text && step.check(src,.None,.OKC1)?.verdict is .Proved
 }
 
+test "native batch includes each marked table reader and excludes the unmarked sibling" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-native-batch")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let file = "${temp.path()}/aac.blood"
+    std.sys.Fs.write_atomic(file,"namespace aac
+        @oath fn table_entry(t: [u8], i: u64) -> u8 { if i < t.len() { return t[i] }; 0 }
+        fn unused(t: [u8]) -> u8 { t[t.len()] }
+        @oath fn mod_u32_at(t: [u32], i: u64) -> u32 { if i < t.len() { return t[i] }; 0 }")?
+    let r = AuthorRequest { op: "check", path: file, json: true }
+    let items = r.requests()?
+    assert [i.function.clone() for i in items] == ["aac.table_entry","aac.mod_u32_at"]
+    r.output = .Some("${temp.path()}/ambiguous.okp")
+    let ambiguous: Option<Vec<AuthorRequest>> = try r.requests()
+    assert ambiguous is .None
+}
+
 test "native CLI selects the same consumer by default, with JSON and with explicit native selection" {
     for op in ["check","prove","goals","diagnose","explain","scaffold","refute"] {
         let args: Vec<str> = [op.clone(),"reverse.blood","bit_reverse"]
