@@ -36,15 +36,15 @@ pub fn decode_proof(bytes: [u8], budget: u64) -> Option<oath_kernel.Streams> {
 }
 
 fn Plan.seal(p: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
-             proofs: Vec<Derivation>, format: Format) -> Option<Artifact> {
-    let proof = p.prove(d,actual,budget,proofs) ?? return .None
-    let statements = p.statement.encode() ?? return .None
-    let job = p.statement.job() ?? return .None
+             proofs: Vec<Derivation>, format: Format) -> Artifact fails { CertFailure } {
+    let proof = p.prove(d,actual,budget,proofs)?
+    let statements = p.statement.encode() ?? fail CertFailure.Seal
+    let job = p.statement.job() ?? fail CertFailure.Seal
     let evidence = match format {
-        .OKP1 => encode_proof(job,budget,proof.view_of()) ?? return .None
-        .OKC1 => oath_kernel.encode_cert(job,actual,budget,proof.view_of(),[]) ?? return .None
+        .OKP1 => encode_proof(job,budget,proof.view_of()) ?? fail CertFailure.Seal
+        .OKC1 => oath_kernel.encode_cert(job,actual,budget,proof.view_of(),[]) ?? fail CertFailure.Seal
     }
-    .Some(Artifact { statements: move statements, evidence: move evidence })
+    Artifact { statements: move statements, evidence: move evidence }
 }
 
 priv fn checked_streams(consumer: [u8], actual: oath_kernel.Subject, budget: u64,

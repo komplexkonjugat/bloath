@@ -92,6 +92,27 @@ test "strict utilization checks unused facts and emits identical minimal artifac
     }
 }
 
+test "utilization certification distinguishes closure and packing failures from a refused job" {
+    let request = utilization()
+    let lib = request.sources.load(sample("lemma percent() ensures 2u8 * 100 / 4 == 50; { finish by word; }"))?
+    let out = Snapshot { name: "utilization", revision: "", focus: .None, format: .OKP1, attachment: false }
+    let c = Checker { lib, request, out }
+    let ctx = c.d.add(.Top)
+    let scope = Scope { unit: 0, path: "utilization/percent", ctx }
+    let task = Task { name: "finish", at: Position {}, need: "percent", claim: ctx }
+    let _ = c.record(scope,task,.Some(0)) // No such fact.
+    let missing = c.s.fact(ctx,ctx,.Import(0))
+    let _ = c.record(scope,task,.Some(missing)) // No preceding frame.
+    let identity = c.s.fact(ctx,ctx,.Identity)
+    c.request.actual.entry.push(0)
+    let _ = c.record(scope,task,.Some(identity))
+    let g = c.out.goals
+    assert g.all(|step| step.status == .Unproved && step.certificate is .None)
+    assert g[0].code == "frontend.close_fact" && blame(g[0].code) == "frontend_lowering"
+    assert g[1].code == "frontend.seal" && blame(g[1].code) == "frontend_lowering"
+    assert g[2].code == "kernel.refused" && blame(g[2].code) == "kernel_reject"
+}
+
 test "utilization diagnostics keep arithmetic limits separate from closed contradictions" {
     let report = check(sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {
         have scale: 64 <= math.pow2(64) by word;

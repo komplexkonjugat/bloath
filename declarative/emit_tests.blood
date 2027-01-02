@@ -51,7 +51,7 @@ test "thumbnail cut and transport replay across modules with a private predicate
     let _ = d.add(.Bottom)
     assert p.emit(d,proofs) == .Some(logs.clone())
     proofs[1].facts[5].rule = .Cut(0,2)
-    assert p.prove(d,s,oath_kernel.WORK_CAP,proofs).is_none()
+    assert (try p.prove(d,s,oath_kernel.WORK_CAP,proofs)) is .Err(.Kernel)
 }
 
 test "thumbnail payload identity fold replays the nil and fork cases by induction" {
@@ -86,9 +86,9 @@ test "thumbnail payload identity fold replays the nil and fork cases by inductio
     let _ = p.add(h.top,all,.Generalize(k))
     let s = thumbnail()
     let plan = d.plan(s,h.single(all)) ?? fail std.Malformed { at: 0 }
-    assert plan.prove(d,s,oath_kernel.WORK_CAP,[p.clone()]) is .Some
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[p.clone()])) is .Ok
     p.facts[0].rule = .Refl
-    assert plan.prove(d,s,oath_kernel.WORK_CAP,[move p]).is_none()
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[move p])) is .Err(.Kernel)
 }
 
 test "thumbnail field witness, elimination and predicate comprehension close without grants" {
@@ -121,7 +121,7 @@ test "thumbnail field witness, elimination and predicate comprehension close wit
     let _ = p.add(h.top,goal,.Join(field,predicate))
     let s = thumbnail()
     let plan = d.plan(s,h.single(goal)) ?? fail std.Malformed { at: 0 }
-    assert plan.prove(d,s,oath_kernel.WORK_CAP,[p.clone()]) is .Some
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[p.clone()])) is .Ok
     p.facts[intro.to_u64()].rule = .Witness(pair,h.pair)
-    assert plan.prove(d,s,oath_kernel.WORK_CAP,[move p]).is_none()
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[move p])) is .Err(.Seal)
 }

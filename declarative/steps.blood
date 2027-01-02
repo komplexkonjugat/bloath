@@ -75,7 +75,7 @@ pub fn Dag.check_step(mut d: Dag, expected: oath_kernel.Subject, actual: oath_ke
     if step.derivation is .None { return .Hole }
     defer { d.rewind(size) }
     let (plan,proof) = d.local_plan(expected,step) ?? return .Unproved
-    if plan.prove(d,actual,budget,[move proof]) is .Some { .Proved } else { .Unproved }
+    if (try plan.prove(d,actual,budget,[move proof])) is .Ok { .Proved } else { .Unproved }
 }
 
 /// Check every authored step, including unused steps and those after a
@@ -89,7 +89,7 @@ pub fn Plan.strict(p: Plan, mut d: Dag, actual: oath_kernel.Subject, budget: u64
         out.steps.push(d.check_step(p.statement.expected,actual,budget,step))
     }
     if out.steps.all(|s| s == .Proved) {
-        if p.seal(d,actual,budget,proofs,format) is .Some(a) { out.verdict = .Proved(move a) }
+        if (try p.seal(d,actual,budget,proofs,format)) is .Ok(a) { out.verdict = .Proved(move a) }
     }
     move out
 }
