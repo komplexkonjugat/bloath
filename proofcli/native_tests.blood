@@ -1,0 +1,17 @@
+namespace oath.math
+
+test "native catalog binds all modules and installed edges stay in the installed closure" provide { std.sys.SystemFs } {
+    let modules = native_catalog() ?? fail std.Malformed { at: 1 }
+    assert modules.len() == 62
+    let count = 0u64
+    for unit in modules {
+        let file = oath.declarative.parse(unit.text)?
+        count += file.lemmas.len()
+        for edge in file.imports { assert modules.any(|s| s.name == edge.text) }
+    }
+    assert count >= 670
+    let text = "import order\nlemma le(slot,x) ensures order.Le(x,x); { finish by order.le_refl {a:x}; }"
+    let src = native_sources("work.proof",text,false)?
+    let lib = src.sources.load(oath.declarative.Source { name: "work", text })?
+    assert lib.units.len() == 4 && lib.units[2].installed
+}

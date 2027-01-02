@@ -3,5 +3,5 @@ Package {
     version: "0.5.0"
     entry: "oath.math.main"
     caps: [.Env, .Fs, .Stdio]
-    deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_proof" }]
+    deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_proof" }, Dep { name: "oath_declarative" }]
 }

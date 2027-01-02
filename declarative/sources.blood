@@ -46,7 +46,7 @@ priv fn Loader.visit(mut l: Loader, src: Sources, name: str, text: str, installe
     let depth = 1u64
     for i in 0..edges.len() {
         let edge = edges[i]
-        let fixed_edge = installed || i < fixed
+        let fixed_edge = installed || i < fixed || !src.project.any(|s| s.name == edge)
         let pool = if fixed_edge { src.installed.view_of() } else { src.project.view_of() }
         let found: Option<u64> = .None
         for j in 0..pool.len {

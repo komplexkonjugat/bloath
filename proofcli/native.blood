@@ -1,0 +1,70 @@
+/// The legacy proof reader and the native parser have distinct module
+/// formats and independent catalogs. Never interpret one as the other.
+namespace oath.math
+
+// sha256sum native-math/*.proof | sha256sum (bytewise filename order).
+// Bind every name as well as every byte. Even the source-tree fallback
+// must match the installed catalog before any rule can be suggested.
+priv const NATIVE_CATALOG: str = "0fa479bf2e73bf0a28301e83bf7f7f417546b61ff55bff10c9202971f2462360"
+
+priv fn catalog(dir: str) -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs } {
+    let files = std.sys.Fs.list(dir) ?? return .None
+    let names = [entry.name.clone() for entry in files if entry.name.ends_with(".proof")]
+    if names.len() != 62 { return .None }
+    names.sort()
+    let manifest = ""
+    let modules: Vec<oath.declarative.Source> = []
+    for path in names {
+        let name = path[..path.len-6].clone()
+        if !valid_name(name) { return .None }
+        let bytes = std.sys.Fs.read_regular_bounded("$dir/$path",262144) ?? return .None
+        let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+        manifest.push("$hash  native-math/$path\n")
+        let text = std.bytes.to_str(bytes.view_of()) ?? return .None
+        modules.push(oath.declarative.Source { name, text })
+    }
+    if std.enc.hex_str(std.crypto.sha256(manifest)) != NATIVE_CATALOG { return .None }
+    .Some(move modules)
+}
+
+pub fn native_catalog() -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs } {
+    if library_root() is .Some(legacy) && (try std.path.parent_in(std.path.host_flavor(),legacy)) is .Ok(root) &&
+       catalog("$root/native-math") is .Some(files) { return .Some(move files) }
+    catalog("native-math")
+}
+
+pub struct NativeSources {
+    pub sources: oath.declarative.Sources = oath.declarative.Sources {}
+    pub files: Vec<(str,str)> = []
+}
+
+pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
+    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+{
+    let dir = std.path.parent_in(std.path.host_flavor(),file) ?? "."
+    let bad = oath.declarative.Diagnostic { at: oath.declarative.Position {}, code: "import",
+        message: "cannot read native proof closure for $file" }
+    let root = oath.declarative.parse(text)?
+    let out = NativeSources {}
+    let pending = [i.text.clone() for i in root.imports]
+    let visited = Set.new<str>()
+    let installed = search || root.prelude is .Some
+    while pending.len() != 0 {
+        let name = pending.pop() ?? fail bad
+        if !visited.insert(name.clone()) { continue }
+        if visited.len() > oath_kernel.MODULE_CAP { fail bad }
+        let path = std.path.join(dir,"$name.proof")
+        if !(std.sys.Fs.exists(path) ?? fail bad) { installed = true; continue }
+        let bytes = std.sys.Fs.read_regular_bounded(path,262144) ?? fail bad
+        let src = std.bytes.to_str(bytes.view_of()) ?? fail bad
+        let unit = oath.declarative.parse(src)?
+        for i in unit.imports { pending.push(i.text.clone()) }
+        out.files.push((path,src.clone()))
+        out.sources.project.push(oath.declarative.Source { name, text: src })
+    }
+    if installed {
+        bad.message = "missing or changed native-math catalog"
+        out.sources.installed = native_catalog() ?? fail bad
+    }
+    move out
+}
