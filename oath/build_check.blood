@@ -288,8 +288,26 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     complete
 }
 
-// Only an implicit safety obligation can be discharged by the local
-// safety checker when the typed link or total proof is unavailable.
+// Both kinds of source refusal require an independently replayed fault
+// on the selected build unit before they can be called refutations.
+priv fn BuildFunction.check_counter(row: BuildFunction, pr: Project, target: Target, tool: Compiler,
+                                    sites: blood.drive.ImportSites, link: blood.query.LinkInputs,
+                                    prog: blood.query.ClosedBundle) fails { BuildRefuted } {
+    let k = tool.lib.key
+    let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
+    let name = target.name
+    let opts = LinkOptions { single_file: false, unit: .Some(row.id) }
+    if (try link_program(prog,link,sites,name,tool.id.image,library,opts)) is .Ok(q) &&
+       q.sources[0].definition == row.def && target.matches(q.sources[0]) &&
+       (try contract_counter(q,MAX_SEARCH)) is .Ok(bytes) &&
+       (try replay_counter(q,bytes.view_of())) is .Ok(v) {
+        fail BuildRefuted { report: "REFUTED  $name: ${v.trap} at ${v.at.render(pr.root)}\n" }
+    }
+}
+
+// Only an implicit safety obligation can use the local safety checker.
+// Translation needs its safety image and edit plan even for a root that
+// could also receive a total proof in an ordinary build.
 priv fn BuildFunction.native_root(row: BuildFunction, pr: Project, target: Target, mut tool: Compiler,
                                   mut sites: blood.drive.ImportSites, link: blood.query.LinkInputs,
                                   prog: blood.query.ClosedBundle, inputs: BuildInputs, native: Option<NativeAttachment>, index: u64)
@@ -297,6 +315,7 @@ priv fn BuildFunction.native_root(row: BuildFunction, pr: Project, target: Targe
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
     let local = target.marked && target.pin is .None && !row.clauses && native is .None
+    if pr.translation && local { return .None }
     let name = target.name
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
@@ -331,13 +350,8 @@ priv fn BuildFunction.native_root(row: BuildFunction, pr: Project, target: Targe
                     fail BuildRefuted { report: "REFUTED  $name: $why at ${v.at.render(pr.root)}\n" }
                 }
             }
-            if pr.translation && goal is .Contract &&
-               (try link_program(prog,link,sites,name,tool.id.image,library,
-                    LinkOptions { single_file: false, unit: .Some(row.id) })) is .Ok(q) &&
-               q.sources[0].definition == row.def && target.matches(q.sources[0]) &&
-               (try contract_counter(q,MAX_SEARCH)) is .Ok(bytes) &&
-               (try replay_counter(q,bytes.view_of())) is .Ok(v) {
-                fail BuildRefuted { report: "${v.trap} at ${v.at.render(pr.root)}" }
+            if pr.translation && goal is .Contract {
+                row.check_counter(pr,target,tool,sites,link,prog)?
             }
             if local { return .None }
             fail e
@@ -403,6 +417,9 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
             }
             let complete = try { checked.automatic(pr,row,root is .Some,read.sites,prog,plan,inp)? } catch {
                 Problem { why, ground } => {
+                    if pr.translation && root is .Some(target) {
+                        row.check_counter(pr,target,tool,read.sites,link,prog)?
+                    }
                     if root is .Some || pr.translation { fail Problem { why, ground } }
                     if pr.explain { checked.details.push("  kept $name checks: $why\n") }
                     false

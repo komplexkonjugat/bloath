@@ -1,153 +1,127 @@
 namespace integration
 
-@timeout(secs: 120)
-test "refute rechecks the exact baseline totality graph before reporting a fresh point" provide {
+test "varint counterexample Replay binds the supplied point, source and observation" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-refute-totality")?
+    let tmp = std.r#test.TempDir.with_prefix("oath-varint")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    let exe = installed()?
+    let src = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
+    let bad = src.replace("% 127","% v")
+    assert src != bad
+    std.sys.Fs.write_atomic("$dir/length.blood",bad)?
+    let fresh = target(exe,dir,["refute","length.blood","example.pb_varint_len","--out","zero.ocv"],1)?
+    let witness = fresh.get("goals")?.at(0)?.get("witness")?
+    assert witness.get("format")?.as_str() == .Some("OCV1") && witness.get("kind")?.as_str() == .Some("consumer_replay")
+    assert witness.get("replay")?.at(0)?.as_str() == .Some("example.pb_varint_len(v=0)")
+    assert witness.get("replay")?.at(1)?.as_str() == .Some("division_by_zero")
+    assert witness.get("digest")?.as_str() == .Some(file_sha256("$dir/zero.ocv")?)
+    let args: Vec<str> = ["replay","length.blood","example.pb_varint_len","zero.ocv","--budget","0"]
+    let confirmed = target(exe,dir,args.clone(),1)?
+    assert confirmed.get("goals")?.at(0)?.get("witness")? == witness
+    let _ = emit(exe,dir,"length.blood","example.pb_varint_len","length.bir")?
+    std.sys.Fs.write_atomic("$dir/length.blood",src)?
+    let _ = target(exe,dir,args.clone(),2)?
+    std.sys.Fs.write_atomic("$dir/length.blood",bad)?
+    let bytes = std.sys.Fs.read("$dir/zero.ocv")?
+    bytes[bytes.len()/2] ^= 1
+    std.sys.Fs.write_atomic("$dir/zero.ocv",bytes.view_of())?
+    let _ = target(exe,dir,args.clone(),2)?
+}
+
+test "refute distinguishes a failed assertion from an out-of-range byte lookup" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-byte-faults")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    let fixture = "release-examples/ecosystem/varint_len"
-    let source = std.sys.Fs.read_text("$fixture/reference.blood")?
-    let reviewed = std.json.Value.parse(std.sys.Fs.read_text("$fixture/oath.lock")?)?.get("entries")?.at(0)?
-    let proof = reviewed.get("proofs")?.at(0)?.get("text")?.as_str() ?? ""
-    let name = "example.pb_varint_len"
-    std.sys.Fs.write_atomic("$dir/varint.blood",source)?
-    let _ = report(exe,dir,["pin","varint.blood",name.clone()],0)?
-    std.sys.Fs.write_atomic("$dir/baseline.proof",proof)?
-    let warm = report(exe,dir,["prove","varint.blood",name.clone(),"--proof","baseline.proof",
-                               "--cache","certs","--budget","0"],0)?
-    let key = warm.get("subject")?.as_str() ?? ""
-    let base = "$dir/certs/$key"
-    std.sys.Fs.write_atomic("$dir/varint.blood",source.replace("= 1u64","= 2u64"))?
-    let refused = report(exe,dir,["refute","varint.blood",name.clone(),"--proof","baseline.proof"],2)?
-    let why = refused.get("reason")?.as_str() ?? ""
-    assert why.contains("baseline totality") && why.contains("oath.lock") && why.contains("pin") && !why.contains("--proof")
-    let args: Vec<str> = ["refute","varint.blood",name.clone(),"--budget","0","--counterexample","0","--cache","certs"]
-    let graph = oath.proof.decode_graph(std.sys.Fs.read("$base.oks")?.view_of(),std.sys.Fs.read("$base.okp")?.view_of())?
-    let last = graph.len()-1
-    // Both mutations are well-framed. The first changes the goal and
-    // the second preserves it but fails the fresh kernel check.
-    for edit in 0..3 {
-        let changed = graph.clone()
-        if edit == 0 { changed[last].spec.entries[0].name = "different" }
-        if edit == 1 {
-            changed[last].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
-            assert (try oath.proof.encode_graph(changed)) is .Err
-            continue
-        }
-        let frames = oath.proof.encode_graph(changed)?
-        std.sys.Fs.write_atomic("$base.oks",frames.statements.view_of())?
-        std.sys.Fs.write_atomic("$base.okp",frames.evidence.view_of())?
-        if edit == 2 { break }
-        let bad = report(exe,dir,args.clone(),2)?
-        let reason = bad.get("reason")?.as_str() ?? ""
-        assert reason.contains("reconstructed reference")
+    // Two faults in the byte-weight lookup: an overly strict assertion
+    // on high bytes and an omitted check on the table index.
+    for (body,trap) in [
+        ("assert b < 128u8; if b < 128u8 { 1u64 } else { 2u64 }","assertion_failed"),
+        ("let weights = [1u8; 128]; weights[b.to_u64()].to_u64()","bounds_check")
+    ] {
+        std.sys.Fs.write_atomic("$dir/weight.blood","namespace lab
+            @oath pub fn agent_byte_weight(b: u8) -> u64 { $body }")?
+        let name = "lab.agent_byte_weight"
+        let r = target(exe,dir,["refute","weight.blood",name.clone(),"--out","$trap.ocv"],1)?
+        let w = r.get("goals")?.at(0)?.get("witness")?
+        assert w.get("replay")?.at(1)?.as_str() == .Some(trap.clone())
+        assert w.get("digest")?.as_str() == .Some(file_sha256("$dir/$trap.ocv")?)
+        let replay = target(exe,dir,["replay","weight.blood",name.clone(),"$trap.ocv","--budget","0"],1)?
+        assert replay.get("goals")?.at(0)?.get("witness")? == w
     }
-    let found = report(exe,dir,move args,1)?
-    assert found.get("subject")? != warm.get("subject")? && found.get("graph")? == warm.get("graph")?
-    let point = found.get("counterexample")?
-    assert point.get("expected")?.as_u64() == .Some(1) && point.get("observed")?.as_u64() == .Some(2)
-    let file = found.get("evidence")?.as_str() ?? ""
-    assert file.ends_with(".ocv")
-    let again = report(exe,dir,["refute","varint.blood",name.clone(),"--replay",file.clone(),"--budget","0"],1)?
-    assert again.get("counterexample")? == point
 }
 
 @timeout(secs: 180)
-test "refute and prove --counterexample discover and replay only the selected linked cone" provide {
+test "refute confirms a mismatch against the pinned scalar export at the selected input" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-directed")?
+    let temp = std.r#test.TempDir.with_prefix("oath-mismatch")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    let source = "namespace app
-        fn helper(n: u64) -> u64 requires n != 987654321 { n }
-        @oath fn call(n: u64) -> u64 { helper(n) }
-        @oath fn neg(n: i64) -> i64 { -n }
-        @oath fn read(xs: [u32], i: u64) -> u32 { if i <= xs.len { xs[i] } else { 0 } }
-        @oath fn fixed(xs: [u32; 3], i: u64) -> u32 { xs[i] }
-        @oath fn late(xs: [u32]) -> u32 {
-            let i = 0u64
-            while i < xs.len { assert i != 7; i += 1 }
-            1
+    let exe = installed()?
+    // Older installations need two checked libraries for point comparison.
+    // Keep them private to this process and out of the installation.
+    if invoke(exe,".",["proof","--help"],0)?.stdout.contains("bloath proof certify ") {
+        let bin = "$dir/bin"
+        std.sys.Fs.make_dir_all(bin)?
+        let _ = invoke("cp",".",["-R",exe.clone(),"build/bin/std-store-oath","build/bin/std-store.current",bin.clone()],0)?
+        for module in ["machine","loops"] {
+            let path = "math/$module.proof"
+            let _ = invoke(exe,".",["proof","export",path.clone(),"--out","$bin/bridge-$module.pin"],0)?
+            let _ = invoke(exe,".",["proof","certify",path.clone(),"--out","$bin/bridge-$module.okp"],0)?
         }
-        @oath fn slice_assert(xs: [u32]) -> u32 {
-            let i = 0u64
-            while i < xs.len { assert i != 9; i += 1 }
-            0
-        }
-        @oath fn late_oob_9(xs: [u32]) -> u32 {
-            let i = 0u64
-            let acc = 0u32
-            while i <= xs.len { if i >= 9 { acc = xs[i] }; i += 1 }
-            acc
-        }
-        @oath fn pair_late_9(a: [u32], b: [u32]) -> u32 {
-            let i = 0u64
-            while i < a.len && i < b.len { assert i != 9; i += 1 }
-            0
-        }
-        @oath fn safe(n: u32) -> u32 requires n != 0 { 42 / n }
-        fn unrelated() -> bool { 7u8 }"
-    std.sys.Fs.write_atomic("$dir/app.blood",source)?
-    for (name,format,trap) in [("call","OCV1","requires_violation"),("neg","OCV1","integer_overflow"),
-                               ("read","OCV3","bounds_check"),("fixed","OCV3","bounds_check"),
-                               ("late","OCV3","assertion_failed"),("slice_assert","OCV3","assertion_failed"),
-                               ("late_oob_9","OCV3","bounds_check"),("pair_late_9","OCV3","assertion_failed")] {
-        let args: Vec<str> = ["refute","app.blood","app.$name"]
-        if name == "neg" { args[0] = "prove"; args.push("--counterexample") }
-        let result = report(exe,dir,move args,1)?
-        assert result.get("verdict")?.as_str() == .Some("REFUTED")
-        assert result.get("evidence_format")?.as_str() == .Some(format.clone())
-        let counter = result.get("counterexample")?
-        assert counter.get("trap")?.as_str() == .Some(trap.clone())
-        if name == "call" {
-            assert counter.get("at")?.get("function")?.as_str() == .Some("app.call")
-            assert counter.get("requires_at")?.get("function")?.as_str() == .Some("app.helper")
-            assert counter.get("input")?.at(0)?.get("value")?.as_u64() == .Some(987654321)
-        }
-        if name is "slice_assert" | "late_oob_9" | "pair_late_9" {
-            let values = result.get("structured")?.get("values")?
-            let len = if name == "late_oob_9" { 9u64 } else { 10u64 }
-            assert values.at(0)?.len() == len
-            if name == "pair_late_9" { assert values.at(1)?.len() == len }
-        }
-        let replay = report(exe,dir,["refute","app.blood","app.$name","--replay","app.$name.ocv","--budget","0"],1)?
-        assert replay.get("counterexample")? == counter && replay.get("structured")? == result.get("structured")?
+        exe = "$bin/bloath"
     }
-    let misses: Vec<Vec<str>> = [["refute","app.blood","app.safe"],
-                                  ["prove","app.blood","app.call","--counterexample","--budget","0"]]
-    for args in misses {
-        assert report(exe,dir,args.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
-    }
-    assert !std.sys.Fs.exists("$dir/app.safe.ocv")? && std.sys.Fs.read_text("$dir/app.blood")? == source
+    let src = std.sys.Fs.read_text("lean/Checks/x64replay/identity.blood")?
+    let name = "example.copy"
+    std.sys.Fs.write_atomic("$dir/identity.blood",src)?
+    let _ = invoke(exe,dir,["pin","identity.blood",name.clone()],0)?
+    let lock = std.sys.Fs.read_text("$dir/oath.lock")?
+    std.sys.Fs.write_atomic("$dir/identity.blood",src.replace("{ x }","{ 1 }"))?
+    let r = report(exe,dir,["refute","identity.blood",name.clone(),"--counterexample","0","--out","copy.ocv"],1)?
+    let point = r.get("counterexample")?
+    assert r.get("verdict")?.as_str() == .Some("REFUTED")
+    assert point.get("kind")?.as_str() == .Some("mismatch")
+    assert point.get("input")?.at(0)?.get("value")?.as_u64() == .Some(0)
+    assert point.get("expected")?.as_u64() == .Some(0) && point.get("observed")?.as_u64() == .Some(1)
+    assert std.sys.Fs.read("$dir/copy.ocv")?.len() > 0 && std.sys.Fs.read_text("$dir/oath.lock")? == lock
 }
 
-@timeout(secs: 120)
-test "automatic mathematical disagreement emits a replayable OCV2 without a point proof" provide {
+test "assumed image dimensions give only conditional safety and cannot authorize a build" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-directed-spec")?
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-conditional")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    copy_double(dir)?
-    std.sys.Fs.write_atomic("$dir/double.blood","namespace demo\npub fn double(n: i64) -> i64 { n + 1 }")?
-    let found = linked(exe,dir,["prove","double.blood","demo.double","--counterexample","--out","bad.ocv","--cache","cache"],1)?
-    let replay = linked(exe,dir,["replay","double.blood","demo.double","bad.ocv","--budget","0"],1)?
-    assert found.get("evidence_format")?.as_str() == .Some("OCV2")
-    assert found.get("counterexample")?.get("kind")?.as_str() == .Some("mismatch")
-    assert found.get("counterexample")?.get("input")?.at(0)?.get("value")?.as_u64() == .Some(0)
-    assert replay.get("counterexample")? == found.get("counterexample")?
-    let hit = linked(exe,dir,["refute","double.blood","demo.double","--budget","0","--cache","cache"],1)?
-    assert hit.get("cached")?.as_bool() == .Some(true) && hit.get("counterexample")? == found.get("counterexample")?
-    let _ = linked(exe,dir,["refute","double.blood","demo.double","--out","again.ocv"],1)?
-    assert std.sys.Fs.read("$dir/again.ocv")? == std.sys.Fs.read("$dir/bad.ocv")?
-    let key = found.get("subject")?.as_str() ?? ""
-    std.sys.Fs.write_atomic("$dir/cache/$key.ocv","damaged")?
-    let bad = linked(exe,dir,["refute","double.blood","demo.double","--budget","0","--cache","cache"],2)?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\" }")?
+    std.sys.Fs.write_atomic("$dir/lens.blood","namespace lab
+        @oath pub fn lens_pictures_bytes(lens_px: u64) -> u64 { lens_px * lens_px * 6 }
+        pub fn main() -> u8 { lens_pictures_bytes(2).to_u8() }")?
+    for verb in ["goals","prove"] {
+        let args: Vec<str> = [verb.clone(),".","lab.lens_pictures_bytes","--assume","0:0:8192"]
+        let conditional = report(exe,dir,args.clone(),2)?
+        assert conditional.get("verdict")?.as_str() == .Some("CONDITIONAL")
+        let s = conditional.get("safety")?
+        assert s.get("support")?.len() == 1 && s.get("conditional")?.len() == 2 && s.get("checked")?.len() == 0
+        args.append_move(["--assume","0:8193:9000"])
+        assert report(exe,dir,move args,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    }
+    let _ = invoke(exe,dir,["build","--assume","0:0:8192","-o","run"],2)?
+    assert !std.sys.Fs.exists("$dir/run")?
+}
+
+test "unsuccessful counterexample discovery leaves no evidence or positive verdict" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-open")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    std.sys.Fs.write_atomic("$dir/read.blood",TABLE)?
+    let r = target(installed()?,dir,["refute","read.blood","aac.table_entry","--out","read.ocv"],2)?
+    assert r.get("counterexample")? is .Null && !std.sys.Fs.exists("$dir/read.ocv")?
 }

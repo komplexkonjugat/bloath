@@ -1,113 +1,105 @@
 namespace integration
 
-// Keep the policy independent of the manifest and both implementations.
-priv const COUNT_LT: str = "7a8258e0a9b111db0fd5d595e34868de49f19aafd1c4086604ad71e54cccf402"
+// The modular bit writer from the native progress checks.
+const REVERSE: str = "namespace modular
+@oath @overflow(wrap)
+priv fn bit_reverse(v: u32, n: u32) -> u32
+    requires n <= 8 ensures { r => r < 256 } {
+    let r: u32 = 0
+    for i in 0..n {
+        r = (r << 1) | ((v >> i) & 1)
+    }
+    r
+}
+"
 
-priv fn goal_cost(r: std.json.Value) -> std.json.Value fails { std.NotFound } {
-    let ms = r.get("costs")?.get("elaboration")?.at(1)?.get("modules")?
-    let root = ms.at(ms.len()-1)?
-    assert root.get("name")?.as_str() == .Some("goal")
-    let ds = root.get("declarations")?
-    assert ds.len() == 2 && ds.at(0)?.get("name")?.as_str() == .Some("entry")
-    assert ds.at(1)?.get("name")?.as_str() == .Some("live")
-    root.get("work")?
+test "guide supplies a parseable attachment and the complete native workflow offline" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-guide")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    std.sys.Fs.make_dir_all("$dir/bin")?
+    let _ = std.sys.Fs.copy_file(installed()?,"$dir/bin/bloath")?
+    let text = bootstrap.checked(bootstrap.bundled_command(dir,["guide"])?)?
+    let json = bootstrap.checked(bootstrap.bundled_command(dir,["guide","--json"])?)?
+    let page = std.json.Value.parse(json)?
+    assert page.get("op")?.as_str() == .Some("guide") && page.get("exit")?.as_u64() == .Some(0)
+    let example = page.get("example")?.as_str() ?? ""
+    assert text.contains(example) && oath.declarative.parse(example)?.attachments.len() == 1
+    let commands = page.get("commands")?
+    let verbs = Set.new<str>()
+    for i in 0..commands.len() {
+        let verb = commands.at(i)?.at(0)?.as_str() ?? ""
+        assert text.contains("bloath $verb")
+        let _ = verbs.insert(verb.clone())
+    }
+    for op in ["diagnose","scaffold","goals","search","try","explain","check","emit","prove","replay"] {
+        assert verbs.contains(op)
+    }
+    assert std.sys.Fs.list("$dir/bin")?.len() == 1
 }
 
-@timeout(secs: 180)
-test "paired slice attachments reduce authoring and elaboration work with identical checked graphs" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-authoring")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    bootstrap.copy_slice_sources(dir)?
-    let s = "examples/slices"
-    let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","mid.okp"],0)?
-    for (name,target,hash,fuel_cap,nodes) in [
-        ("lower","example.binary_search",bootstrap.LOWER,800000u64,41485u64),
-        ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,600000,37096),
-        ("count_lt","audit.count_lt",COUNT_LT,650000,36782)
-    ] {
-        let file = if name == "count_lt" { "$s/count_lt.blood" } else { "examples" }
-        let flags: Vec<str> = ["--oath","$s/$name.oath","--expect-oath",hash.clone(),"--costs"]
-        let args: Vec<str> = ["prove",file.clone(),target.clone(),"--budget","0","--cache","cache"]
-        args.append_move(flags.clone())
-        let explicit = std.sys.Fs.read_text("$dir/$s/$name.proof")?
-        if name == "lower" {
-            // Compare exactly entry and live. Substitution has a separate
-            // regression that keeps the explicit swap theorem on both sides.
-            explicit = std.text.split_once(explicit,"theorem swap")?.before.clone()
-            args.append_move(["--callee-proof","mid.okp"])
-        }
-        let short = std.sys.Fs.read_text("$dir/$s/${name}_short.proof")?
-        assert short.len*3 < explicit.len && std.text.lines(short).len() < std.text.lines(explicit).len()
-        std.sys.Fs.write_atomic("$dir/$s/explicit.proof",explicit)?
-        let original = args.clone()
-        original.append_move(["--proof","$s/explicit.proof","--out","old.okp"])
-        let a = report(exe,dir,move original,0)?
-        args.append_move(["--proof","$s/${name}_short.proof","--out","new.okp"])
-        let b = report(exe,dir,move args,0)?
-        assert a.get("cached")?.as_bool() == .Some(false) && b.get("cached")?.as_bool() == .Some(false)
-        for ext in ["oks","okp"] { assert std.sys.Fs.read("$dir/old.$ext")? == std.sys.Fs.read("$dir/new.$ext")? }
-        let checked = checked_costs(a,["specification","attachment"])?
-        assert checked == checked_costs(b,["specification","attachment"])?
-        let w = checked.get("work")?
-        let actual_fuel = w.get("fuel")?.as_u64() ?? 0
-        assert actual_fuel > 0 && actual_fuel <= fuel_cap && w.get("nodes")?.as_u64() == .Some(nodes)
-        assert w.get("fuel_remaining")?.as_u64() == .Some(oath_kernel.WORK_CAP-actual_fuel)
-        for key in ["fuel","conversion_fuel"] {
-            let before = goal_cost(a)?.get(key)?.as_u64() ?? 0
-            let after = goal_cost(b)?.get(key)?.as_u64() ?? 0
-            assert after > 0 && after < before
-        }
-        let cold: Vec<str> = ["replay",file.clone(),target.clone(),"new.okp"]
-        let hit: Vec<str> = ["prove",file.clone(),target.clone(),"--cache","cache","--budget","0"]
-        cold.append_move(flags.clone())
-        hit.append_move(flags.clone())
-        let replay = report(exe,dir,move cold,0)?
-        let cache = report(exe,dir,move hit,0)?
-        assert replay.get("cached")?.as_bool() == .Some(false) && cache.get("cached")?.as_bool() == .Some(true)
-        for r in [replay,cache] {
-            assert checked_costs(r,["specification"])? == checked
-            for k in ["subject","oath_hash","evidence_id","graph"] { assert r.get(k)? == b.get(k)? && b.get(k)? == a.get(k)? }
-        }
+test "scaffold, search and try use a single location and never grant a focused verdict" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let tmp = std.r#test.TempDir.with_prefix("oath-scaffold")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE)?
+    let initial = target(exe,dir,["scaffold","reverse.blood"])?
+    let proof = initial.get("skeleton")?.as_str() ?? ""
+    assert proof.contains("n <= 8") && proof.contains("impl.loop `for i in 0..n`") && proof.contains("finish by ?entry;")
+    std.sys.Fs.write_atomic("$dir/reverse.proof",proof)?
+    let goals = target(exe,dir,["goals","reverse.proof"])?
+    let id = goals.get("goals")?.at(0)?.get("id")?.as_str() ?? ""
+    assert id.starts_with("reverse.proof:")
+    for op in ["search","try","explain"] {
+        let args: Vec<str> = [op.clone(),"reverse.proof","--goal",id.clone()]
+        if op == "try" { args.append_move(["--by","exits"]) }
+        let r = report(exe,dir,move args,0)?
+        assert r.get("scope")?.as_str() == .Some("focus") && r.get("focus")?.as_str() == .Some(id.clone())
+        let t = r.get("targets")?.at(0)?
+        assert t.get("verdict")? is .Null && t.get("plan")? is .Null
+        if op == "search" { assert r.get("matches")?.at(0)?.get("method")?.as_str() == .Some("exits") }
+        if op == "try" { assert t.get("goals")?.at(0)?.get("result")?.get("status")?.as_str() == .Some("proved") }
+        assert std.sys.Fs.read_text("$dir/reverse.proof")? == proof
     }
+    let _ = target(exe,dir,["check","reverse.proof"],2)?
+    std.sys.Fs.write_atomic("$dir/reverse.proof",proof.replace("?entry","exits"))?
+    let closed = target(exe,dir,["check","reverse.proof"])?
+    assert closed.get("name")?.as_str() == .Some("modular.bit_reverse")
+    assert std.sys.Fs.read_text("$dir/reverse.blood")? == REVERSE
 }
 
-@timeout(secs: 120)
-test "count_lt needs strict comparison and a checked point even on a cache hit" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-count")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    bootstrap.copy_slice_sources(dir)?
-    let s = "examples/slices"
-    let file = "$s/count_lt.blood"
-    let flags: Vec<str> = ["--oath","$s/count_lt_bug.oath","--expect-oath",COUNT_LT,"--costs"]
-    let hit: Vec<str> = ["prove",file.clone(),"audit.count_lt_bug","--budget","0","--cache","cache"]
-    hit.append_move(flags.clone())
-    let make = hit.clone()
-    make.append_move(["--proof","$s/count_lt_bug.proof","--counterexample","[[2,1,2],2]:1","--out","bad.ocv"])
-    let r = report(exe,dir,move make,1)?
-    let checked = checked_costs(r,["specification","attachment"])?
-    assert r.get("structured")?.get("values")? == std.json.Value.parse("[[2,1,2],2]")?
-    let point = r.get("counterexample")?
-    assert point.get("expected")?.as_u64() == .Some(1u64) && point.get("observed")?.as_u64() == .Some(3u64)
-    let cold: Vec<str> = ["replay",file.clone(),"audit.count_lt_bug","bad.ocv"]
-    cold.append_move(flags.clone())
-    let cache = report(exe,dir,hit.clone(),1)?
-    assert cache.get("cached")?.as_bool() == .Some(true)
-    for replay in [cache,report(exe,dir,move cold,1)?] {
-        assert checked_costs(replay,["specification"])? == checked
-        assert replay.get("evidence_id")? == r.get("evidence_id")? && replay.get("counterexample")? == point
-    }
-    let invalid: Vec<Vec<str>> = [
-        ["--proof","$s/count_lt_short.proof"],
-        ["--proof","$s/count_lt_bug.proof","--counterexample","[[2,1,2],2]:0"]
-    ]
-    for extra in invalid {
-        let bad = hit.clone()
-        bad.append_move(extra.clone())
-        let err = report(exe,dir,move bad,2)?
-        assert err.get("verdict")?.as_str() == .Some("UNKNOWN") && err.get("cached")?.as_bool() == .Some(false)
-    }
+test "budget zero requires a matching cache entry and rechecks every byte" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let tmp = std.r#test.TempDir.with_prefix("oath-cache")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE)?
+    let limited = target(exe,dir,["prove","reverse.blood","--budget","1"],2)?
+    assert limited.get("search")?.get("ticks")?.as_u64() == .Some(1)
+    let args: Vec<str> = ["prove","reverse.blood","--cache","cache","--budget","0","--out","warm.okc"]
+    let _ = target(exe,dir,args.clone(),2)?
+    let proved = target(exe,dir,["prove","reverse.blood","--cache","cache","--out","cold.okc"])?
+    same_job(proved,target(exe,dir,args.clone())?)?
+    assert std.sys.Fs.read("$dir/cold.okc")? == std.sys.Fs.read("$dir/warm.okc")?
+    let _ = target(exe,dir,["prove","reverse.blood","--cache","cache","--budget","0","--out","other.okp"],2)?
+    let entries = std.sys.Fs.list("$dir/cache")?
+    assert entries.len() == 1 && entries[0].name.ends_with(".okc")
+    let file = "$dir/cache/${entries[0].name}"
+    let bytes = std.sys.Fs.read(file)?
+    bytes[8] ^= 1
+    std.sys.Fs.write_atomic(file,bytes.view_of())?
+    std.sys.Fs.write_atomic("$dir/warm.okc","preserve")?
+    let _ = target(exe,dir,args.clone(),2)?
+    assert std.sys.Fs.read_text("$dir/warm.okc")? == "preserve"
+    std.sys.Fs.write_atomic(file,std.sys.Fs.read("$dir/cold.okc")?)?
+    std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE.replace("r < 256","r < 128"))?
+    let _ = target(exe,dir,args.clone(),2)?
+    let _ = target(exe,dir,["replay","reverse.blood","cold.okc","--budget","0"],2)?
 }

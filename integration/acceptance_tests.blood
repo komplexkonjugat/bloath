@@ -50,7 +50,7 @@ test "quiet NaN bitcasts justify 17 / b but the payload seam retains its checked
     let dir = temp.path()
     std.sys.Fs.write_atomic("$dir/seam.blood",std.sys.Fs.read_text("lean/Checks/safety.blood")?)?
     for bits in ["32","64"] {
-        let bad = report(exe,dir,["prove","seam.blood","demo.seam$bits","--safety"],2)?
+        let bad = report(exe,dir,["goals","seam.blood","demo.seam$bits","--safety"],2)?
         let remaining = bad.get("safety")?.get("remaining")?
         assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && remaining.len() == 1
         assert remaining.at(0)?.get("operation")?.as_str() == .Some("IntDivChecked")
@@ -63,120 +63,6 @@ test "quiet NaN bitcasts justify 17 / b but the payload seam retains its checked
             let checked = invoke(replay,dir,["--safety-plan","$path/original.bir","$path/safety.plan",
                 "--entry","oath_input:demo.quiet$bits","--edited","$path/edited.bir","0.0.12"],0)?
             assert checked.stdout.starts_with("CHECKED safety plan")
-        }
-    }
-}
-
-// Each family fixes its own point and expected failure independently of
-// the generated OCV. Never pass a point or an attachment to discovery.
-priv const VIEW_CLAIM: str = "526fbe21a135f4709112a3d546f81bda12fc24442caf1799fe062ea1dd7b9f1c"
-
-@timeout(secs: 90)
-test "automatic refute shrinks deterministically and replays all five families within two seconds per invocation" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-five")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/app.blood","namespace app
-        @oath fn divide(n: u32) -> u32 { 17 / n }
-        @oath fn access(xs: [u32], i: u64) -> u32 { if i <= xs.len { xs[i] } else { 0 } }
-        @oath fn check(n: u32) -> u32 { assert n < 37; n }
-        fn unrelated() -> bool { 7u8 }")?
-    copy_double(dir)?
-    std.sys.Fs.write_atomic("$dir/double.blood","namespace demo\npub fn double(n: i64) -> i64 { n + 1 }")?
-    std.sys.Fs.make_dir_all("$dir/views")?
-    for file in ["call.blood","call.oath","spec.proof"] {
-        std.sys.Fs.write_atomic("$dir/views/$file",std.sys.Fs.read_text("lean/Checks/views/$file")?)?
-    }
-    for (name,file,format,point,failure) in [
-        ("app.divide","app.blood","OCV1","[0]","division_by_zero"),
-        ("app.access","app.blood","OCV3","[[],0]","bounds_check"),
-        ("app.check","app.blood","OCV1","[37]","assertion_failed"),
-        ("demo.double","double.blood","OCV2","[0]","mismatch"),
-        ("probe.call","views/call.blood","OCV3","[[0]]","mismatch")] {
-        let extra: Vec<str> = match name {
-            "demo.double" => ["--oath","double.oath","--expect-oath",APPROVED_DOUBLE]
-            "probe.call" => ["--oath","views/call.oath","--expect-oath",VIEW_CLAIM]
-            _ => []
-        }
-        for pass in ["first","again"] {
-            let args: Vec<str> = ["refute",file.clone(),name.clone(),"--emit-bir","--out","$pass.ocv","--json"]
-            args.append_move(extra.clone())
-            let found = invoke(exe,dir,move args,1)?
-            assert 0 < found.elapsed_ms && found.elapsed_ms < 2000
-            let r = std.json.Value.parse(found.stdout)?
-            assert r.get("verdict")?.as_str() == .Some("REFUTED") && r.get("cached")?.as_bool() == .Some(false)
-            assert r.get("evidence_format")?.as_str() == .Some(format.clone())
-            let counter = r.get("counterexample")?
-            if failure == "mismatch" {
-                let (expected,observed) = if name == "demo.double" { (0u64,1u64) } else { (1u64,0u64) }
-                assert counter.get("kind")?.as_str() == .Some("mismatch")
-                assert counter.get("expected")?.as_u64() == .Some(expected)
-                assert counter.get("observed")?.as_u64() == .Some(observed)
-            } else { assert counter.get("trap")?.as_str() == .Some(failure.clone()) }
-            if format == "OCV3" {
-                assert r.get("structured")?.get("values")? == std.json.Value.parse(point)?
-            } else {
-                assert counter.get("input")?.at(0)?.get("value")? == std.json.Value.parse(point)?.at(0)?
-            }
-            // Standalone Lean --ocv accepts scalar contracts only. Recheck
-            // other records against the source and the original consumer policy.
-            if format == "OCV1" && std.sys.Env.var("OATH_REPLAY") is .Some(replay) {
-                let binding = r.get("subject")?.as_str() ?? ""
-                let out = invoke(replay,dir,["--ocv","$pass.ocv","$pass.bir","--entry","oath_input:$name",
-                    "--platform",NATIVE_TARGET,"--binding",binding,"--point",point.clone(),"--contract"],0)?
-                assert 0 < out.elapsed_ms && out.elapsed_ms < 2000
-                assert out.stdout.starts_with("CHECKED BIR counterexample oath_input:$name $NATIVE_TARGET point $point ")
-            } else {
-                let check: Vec<str> = ["refute",file.clone(),name.clone(),"--replay","$pass.ocv","--budget","0","--json"]
-                check.append_move(extra.clone())
-                let out = invoke(exe,dir,move check,1)?
-                assert 0 < out.elapsed_ms && out.elapsed_ms < 2000
-                let checked = std.json.Value.parse(out.stdout)?
-                for key in ["verdict","cached","subject","bir","evidence_format","evidence_id","counterexample","structured"] {
-                    assert checked.get(key)? == r.get(key)?
-                }
-            }
-        }
-        for ext in ["ocv","bir"] {
-            assert std.sys.Fs.read("$dir/first.$ext")? == std.sys.Fs.read("$dir/again.$ext")?
-        }
-    }
-}
-
-@timeout(secs: 240)
-test "the four frozen release examples retain their proved scopes and replayable edits" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let temp = std.r#test.TempDir.with_prefix("oath-cohort")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.symlink(std.sys.Fs.resolve("build/bin")?,"$dir/bin")?
-    std.sys.Fs.make_dir_all("$dir/proofs")?
-    bootstrap.copy_release_examples("$dir/release-examples")?
-    bootstrap.copy_prime_sources("$dir/examples/primes")?
-    for (name,file,hash) in [
-        ("prime-count","prime/prime_count_efficient","b48a7dbe8d96a9a9f8552e9cee87fd589919d5ce17fde1d172167bf5421ef59b"),
-        ("prime-reference","prime_count_reference","c8850ef1be1c80ba59e493b28754b76fa7b8dafe5d23d4fa267e9cf4f78d7401"),
-        ("export-search","search/export","61fa4d0ccc3d0936f821175fe65188d407125f1245b7b163cd8f16fea21d9ada"),
-        ("guarded-packed","guarded/packed","c1a671b9a84cbaec1013ffdd8ca8b6e925e4a36d99286c88ac01245f5ad1b148")] {
-        assert file_sha256("$dir/release-examples/$file.blood")? == hash
-        let reports: Vec<std.json.Value> = []
-        for replay in [false,true] {
-            let text = if name == "export-search" { bootstrap.total_report(dir,.Exported,replay)? }
-                       else { bootstrap.direct_report(dir,name,replay)? }
-            let r = std.json.Value.parse(text)?
-            let coverage = if name.starts_with("prime-") { "matching entry requires" } else { "all represented inputs" }
-            assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("checker")?.as_str() == .Some("oath_kernel")
-            let edit = r.get("optimization")?
-            assert edit.get("o1")?.as_str() == .Some("validated") && edit.get("applied")?.as_bool() == .Some(false)
-            assert edit.get("scope")?.get("coverage")?.as_str() == .Some(coverage)
-            reports.push(move r)
-        }
-        for key in ["subject","bir","evidence_id","graph"] {
-            assert reports[0].get(key)? == reports[1].get(key)?
         }
     }
 }

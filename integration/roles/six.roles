@@ -1,0 +1,4 @@
+lemma domain(slot,inner) ensures million.D(slot,million.six) == bounds.one;
+
+lemma expected(slot,inner,outer,frame,depth)
+ensures million.pi(slot,inner,outer,frame,million.six) == bounds.three;

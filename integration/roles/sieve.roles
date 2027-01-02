@@ -1,0 +1,6 @@
+lemma entry(slot,inner,outer,frame,depth,index,n) requires h: bounds.Le(n,million.limit(slot));
+ensures counting.Finite(slot,inner,outer,frame,n,outer.sieve_run(slot,inner,outer,frame,depth,n,counting.fuel(n)));
+
+lemma live(slot,inner,outer,frame,depth,index)
+ensures loops.Live(million.D(slot,million.six),outer.sieve_run(slot,inner,outer,frame,depth,million.six,
+    counting.fuel(million.six)));

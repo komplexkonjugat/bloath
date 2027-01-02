@@ -261,6 +261,10 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
     AuthorReport { text, code }
 }
 
+fn AuthorRequest.inspects_safety(r: AuthorRequest) -> bool {
+    r.safety && (r.op == "goals" || r.bounds.len() != 0)
+}
+
 fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
@@ -275,9 +279,12 @@ fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
     }
     let requests = r.requests()?
     if requests.len() == 0 { return .None }
+    if r.inspects_safety() {
+        if requests.len() > 1 { return .Some(r.safety_batch(requests)) }
+        return .Some(requests[0].safety_review()?.output(r.json))
+    }
     if requests.len() > 1 { return .Some(r.batch(requests)) }
     let one = requests[0]
-    if one.safety && (one.op == "goals" || one.bounds.len() != 0) { return .Some(one.safety_review()?) }
     let a = one.input()?
     if one.counter { return .Some(one.consumer_replay(a)?) }
     if one.ground.len() != 0 || one.optimization.explain { return .Some(one.release_check(a)?) }
@@ -333,6 +340,9 @@ fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declar
 }
 
 fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> AuthorReport {
+    if r.inspects_safety() || r.ground.len() != 0 || r.optimization.explain {
+        return r.source_failure(d.message).output(r.json)
+    }
     let s = oath.declarative.diagnostic_snapshot(r.proof.clone() ?? r.path.clone(),d,r.focus)
     let view = oath.declarative.Display { op: r.op.clone() }
     if r.counter { view.refusal = .Some(d.message.clone()) }

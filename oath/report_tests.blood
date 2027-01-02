@@ -1,0 +1,65 @@
+namespace oath
+
+test "a refused delivery or edit holds the exit code open after a source proof" {
+    let row = Report { file: "aac.blood", target: "aac.table_entry", mode: "safety", verdict: "PROVED" }
+    let audit = ground_report([GroundRequest { target: GROUND_NATIVE, pin: "pin", bundle: "bundle" }])
+    audit.targets[0].finish("missing checker",.Some(.Checker))
+    row.translation = .Some(audit.clone())
+    assert row.output(false).code == 2 && row.output(false).text.starts_with("PROVED  aac.table_entry\n")
+    audit.targets[0].finish("")
+    assert audit.complete()
+    row.translation = .Some(move audit)
+    assert row.output(true).code == 0
+    row.translation = .None
+    row.optimization = .Some(Optimization { stage: "inventory" })
+    assert row.output(false).code == 0
+    row.optimization = .Some(Optimization { stage: "proof", reason: "open check" })
+    let out = row.output(true)
+    assert out.code == 2 && std.json.Value.parse(out.text)?.get("verdict")?.as_str() == .Some("PROVED")
+    row.optimization = .Some(Optimization { stage: "complete", reason: "unchanged" })
+    assert row.output(true).code == 0
+}
+
+test "safety and release failures retain the requested report and all delivery targets" {
+    let args: Vec<Vec<str>> = [
+        ["goals","aac.blood","aac.table_entry","--safety","--json"],
+        ["prove","aac.blood","aac.table_entry","--assume","1:0:2","--json"],
+        ["prove","aac.blood","aac.table_entry","--explain-opt","--json"],
+        ["prove","aac.blood","aac.table_entry","--require-translation","x86_64","pin","bundle",
+         "--require-translation","wasm32","web","offer","--json"]
+    ]
+    for argv in args {
+        let r = author_request(argv) ?? fail std.Malformed { at: 1 }
+        let failed = r.failure(author_error("reconstruct","unselected table reader"))
+        let row = std.json.Value.parse(failed.text)?
+        assert failed.code == 2 && row.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert row.get("reason")?.as_str() == .Some("unselected table reader") && row.get("bir")?.as_str() == .Some("")
+        if r.ground.len() == 0 { assert (try row.get("translation")) is .Err; continue }
+        let targets = row.get("translation")?.get("targets")?
+        assert targets.len() == 2
+        for i in 0..targets.len() {
+            let t = targets.at(i)?
+            assert t.get("target")?.as_str() == .Some(r.ground[i].target.clone())
+            assert t.get("stage")?.as_str() == .Some("source") && t.get("status")?.as_str() == .Some("UNKNOWN")
+            assert t.get("reason")?.as_str() == .Some("source: no proved source: unselected table reader")
+        }
+    }
+}
+
+test "an open table guard stops translation after linking the selected source" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-open-source")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    std.sys.Fs.write_atomic("${tmp.path()}/aac.blood","namespace aac
+        @oath fn table_entry(t: [u8], i: u64) -> u8 { if i <= t.len() { return t[i] }; 0 }")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,tmp.path())
+    cmd.args = ["prove","aac.blood","aac.table_entry","--safety","--require-translation","x86_64","pin","bundle","--json"]
+    let out = std.sys.Process.run_status(cmd)?
+    let row = std.json.Value.parse(out.stdout)?
+    assert out.status is .Code { code: 2 } && row.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert row.get("bir")?.as_str() is .Some(hash) && hash.len == 64
+    let t = row.get("translation")?.get("targets")?.at(0)?
+    assert t.get("stage")?.as_str() == .Some("source") && t.get("reason")?.as_str() == .Some("source: no proved source")
+}

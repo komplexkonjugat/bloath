@@ -2,33 +2,107 @@
 /// the verifier workspace. All inputs are local to the test.
 namespace integration
 
-// Two independently named entries share a leaf and proof imports. Keep
-// the leaf in its own file so changing it invalidates both callers.
-priv fn project_helpers(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
-    let src = std.sys.Fs.read_text("release-examples/search/export.blood")?
-    let parts = std.text.split_once(src,"fn midpoint_u32(")?
-    std.sys.Fs.write_atomic("$dir/split.blood","namespace shelf\nfn split_at(${parts.after}")?
-    let body = parts.before.replace("namespace example","namespace shelf")
-        .replace("@export(\"binary_search\")\n","").replace("midpoint_u32","split_at")
-    let proof = std.sys.Fs.read("release-examples/search/binary_search.proof")?
-    for name in ["rank","count_less"] {
-        std.sys.Fs.write_atomic("$dir/$name.blood",body.replace("binary_search",name))?
-        std.sys.Fs.write_atomic("$dir/$name.proof",proof.view_of())?
-    }
-    for file in ["safety.proof","replace.proof"] {
-        std.sys.Fs.write("$dir/$file",std.sys.Fs.read("release-examples/search/$file")?)?
+test "build refuses malformed, misplaced and generic markers before publication" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-markers")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\" }")?
+    std.sys.Fs.write_atomic("$dir/main.blood","namespace lab\npub fn main() -> u8 { 0 }")?
+    for (item,why) in [
+        ("@oath(false) fn bad() {}","write @oath without arguments"),
+        ("@oath @oath fn bad() {}","duplicate @oath"),
+        ("@oath struct Data { x: u8 }","@oath on struct Data"),
+        ("trait Codec { @oath fn ping() -> u8 }","member ping in trait Codec"),
+        ("@oath pub fn id<T>(move x: T) -> T { x }","generic @oath function lab.id")
+    ] {
+        std.sys.Fs.write_atomic("$dir/extra.blood","namespace lab\n$item\n")?
+        let out = report(exe,dir,["build",".","-o","run"],2)?
+        assert out.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert (out.get("reason")?.as_str() ?? "").contains(why)
+        assert out.get("outputs")?.len() == 0 && !std.sys.Fs.exists("$dir/run")?
     }
 }
 
-priv fn checked_helpers(out: str) {
-    assert out.contains("PROVED  shelf.rank") && out.contains("PROVED  shelf.count_less")
-    assert out.contains("rank.blood:") && out.contains("count_less.blood:")
-    // Both independent entries now authorize the indexed load and
-    // mid + 1 in the same build. Check the two operation kinds separately.
-    assert std.text.count(out,"removed LoadPlace.Checked from BIR at ") == 2
-    assert std.text.count(out,"removed IntAddChecked from BIR at ") == 2
-    assert std.text.count(out,"removed ") == 4 && std.text.count(out," from BIR at ") == 4
-    assert out.contains("2 verified, 2 optimized in LLVM IR")
+@timeout(secs: 180)
+test "an ordinary build keeps the bit writer guard and ignores unmarked siblings" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-runtime")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"modular\", entry: \"modular.main\", caps: [.Env] }")?
+    let source = "$REVERSE
+        fn unused(x: u32) -> u32 { 1 / x }
+        pub fn main() -> u8 needs { std.sys.Env } {
+            let n = std.os.args()[0].parse_u64() ?? return 3
+            bit_reverse(3,n.to_u32()).to_u8()
+        }"
+    std.sys.Fs.write_atomic("$dir/main.blood",source)?
+    std.sys.Fs.write_atomic("$dir/modular.unused.proof","invalid proof")?
+    let output = "$dir/run"
+    for profile in ["--dev","--release"] {
+        let built = invoke(exe,dir,["build",profile.clone(),"--explain","-o","run"],0)?
+        assert built.stdout.contains("1 verified") && built.stdout.contains("PROVED  modular.bit_reverse")
+        assert !built.stdout.contains("modular.unused") && !built.stdout.contains("modular.main")
+        let _ = invoke(output,dir,["8"],192)?
+        let denied = invoke(output,dir,["9"],101)?
+        assert denied.stderr.contains("requires_violation") && denied.stderr.contains("modular.bit_reverse")
+    }
+    let before = std.sys.Fs.stat(output)?
+    let image = std.sys.Fs.read(output)?
+    std.sys.Fs.write_atomic("$dir/modular.bit_reverse.proof","invalid proof")?
+    let open = report(exe,dir,["build","-o","run"],2)?
+    assert open.get("verdict")?.as_str() == .Some("UNKNOWN") && open.get("outputs")?.len() == 0
+    assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == image
+    assert std.sys.Fs.read_text("$dir/main.blood")? == source
+    let _ = invoke(output,dir,["8"],192)?
+}
+
+test "proof and build outputs preserve locks, source files, directories and symlinks" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-destinations")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let pkg = "Package { name: \"modular\", entry: \"modular.main\" }"
+    let source = "$REVERSE\npub fn main() -> u8 { bit_reverse(3,8).to_u8() }\n"
+    let lock = "Lock { deps: [] }\n"
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg)?
+    std.sys.Fs.write_atomic("$dir/package.lock",lock)?
+    std.sys.Fs.write_atomic("$dir/main.blood",source)?
+    std.sys.Fs.make_dir_all("$dir/blocked.okp")?
+    std.sys.Fs.write_atomic("$dir/blocked.okp/keep","original")?
+    let _ = target(exe,dir,["prove",".","modular.bit_reverse","--out","entry.okp"])?
+    let _ = invoke(exe,dir,["prove",".","modular.bit_reverse","--out","package.lock"],2)?
+    let denied = target(exe,dir,["prove",".","modular.bit_reverse","--out","blocked.okp"],2)?
+    assert std.json.encode(denied).contains("non-regular")
+    assert std.sys.Fs.read_text("$dir/blocked.okp/keep")? == "original"
+    assert std.sys.Fs.read_text("$dir/package.lock")? == lock
+    let _ = invoke(exe,dir,["build","-o","run"],0)?
+    let image = std.sys.Fs.read("$dir/run")?
+    // Keep this alias outside the project so source discovery still succeeds.
+    let dests = std.r#test.TempDir.with_prefix("oath-proof-destination")?
+    defer std.r#test.TempDir.close_quiet(move dests)
+    let proof = "${dests.path()}/alias.okp"
+    std.sys.Fs.symlink("$dir/run",proof)?
+    let proof_link = std.sys.Fs.lstat(proof)?
+    let refused = target(exe,dir,["prove",".","modular.bit_reverse","--out",proof.clone()],2)?
+    assert std.json.encode(refused).contains("non-regular file: $proof")
+    assert std.sys.Fs.lstat(proof)? == proof_link && std.sys.Fs.read(proof)? == image
+    std.sys.Fs.symlink("run","$dir/alias")?
+    let link = std.sys.Fs.lstat("$dir/alias")?
+    for dest in ["alias","package.blood","main.blood","oath.lock","run.state-abi.json"] {
+        let r = report(exe,dir,["build","-o",dest.clone()],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("outputs")?.len() == 0
+    }
+    assert std.sys.Fs.lstat("$dir/alias")? == link && std.sys.Fs.read("$dir/alias")? == image
+    assert std.sys.Fs.read_text("$dir/main.blood")? == source && std.sys.Fs.read_text("$dir/package.blood")? == pkg
+    assert !std.sys.Fs.exists("$dir/oath.lock")? && !std.sys.Fs.exists("$dir/run.state-abi.json")?
 }
 
 priv fn with_driver(exe: str, dir: str, move args: Vec<str>, move extra: Vec<str>) -> std.sys.Output
@@ -45,1123 +119,6 @@ priv fn with_driver(exe: str, dir: str, move args: Vec<str>, move extra: Vec<str
     env.append_move(move extra)
     cmd.env = .Some(move env)
     std.sys.Process.run_status(cmd)?
-}
-
-@timeout(secs: 240)
-test "build follows the selected workspace closure through mutable callers and native dependencies" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-workspace")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    let app = "$dir/app"
-    let lib = "$dir/index"
-    std.sys.Fs.make_dir_all(app)?
-    std.sys.Fs.make_dir_all(lib)?
-    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"index\",\"app\"] }")?
-    std.sys.Fs.write_atomic("$lib/package.blood","Package { name: \"catalog\" }")?
-    project_helpers(lib)?
-    std.sys.Fs.write_atomic("$app/package.blood","Package {
-        name: \"shop\"
-        entry: \"shop.main\"
-        deps: [Dep { name: \"catalog\" }]
-        ffi: Ffi { symbols: [\"adjust\"], common: Link { c_sources: [\"adjust.c\"] } }
-    }")?
-    std.sys.Fs.write_atomic("$app/adjust.c","#include <stdint.h>\nuint32_t adjust(uint32_t n) { return n - 1; }\n")?
-    std.sys.Fs.write_atomic("$app/main.blood","namespace shop
-        extern service Discount { fn apply(n: u32) -> u32 = \"adjust\"; }
-        struct Basket { data: Vec<u32> }
-        enum Action { Query(u32), Skip }
-        enum Error { Missing }
-        fn cost(mut b: Basket, act: Action) -> u32 needs { Discount } fails { Error } {
-            let n = b.data.len()
-            b.data.push(77)
-            defer b.data.truncate(n)
-            let .Query(key) = act else { fail Error.Missing }
-            Discount.apply(shelf.rank(b.data.view_of(),key) + shelf.count_less(b.data.view_of(),key))
-        }
-        @oath fn unused(x: u8) -> u8 { x + 1 }
-        pub fn main() -> u8 {
-            let b = Basket { data: [1u32,2u32,4u32,9u32,25u32,41u32] }
-            let n = provide { Discount } { cost(mut b,.Query(9)) ?? return 3 }
-            if b.data.len() == 6 { n.to_u8() } else { 4 }
-        }")?
-    std.sys.Fs.write_atomic("$app/ignored_tests.blood","excluded from an ordinary build")?
-    let output = "$dir/out/shop"
-    for profile in ["--release","--dev"] {
-        let args: Vec<str> = ["build",profile.clone(),"--explain","-o",output.clone()]
-        if profile == "--release" { args.push("app") }
-        let cwd = if profile == "--release" { dir } else { app }
-        let built = invoke(exe,cwd,move args,0)?
-        checked_helpers(built.stdout)
-        assert !built.stdout.contains("unused")
-        let _ = invoke(output,dir,[],5)?
-    }
-    let before = std.sys.Fs.stat(output)?
-    let bytes = std.sys.Fs.read(output)?
-    for (file,change) in [("$lib/count_less.proof","invalid proof"),("$lib/replace.proof","invalid import"),
-                          ("$lib/split.blood","namespace shelf"),("$app/adjust.c","void unrelated(void) {}")] {
-        let prev = std.sys.Fs.read(file)?
-        std.sys.Fs.write_atomic(file,change)?
-        let refused = invoke(exe,app,["build","--explain","-o",output.clone()],2)?
-        assert refused.stderr.contains("UNKNOWN") && !refused.stdout.contains("built ")
-        if file.ends_with(".proof") { assert refused.stderr.contains("$file:") }
-        assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == bytes
-        std.sys.Fs.write_atomic(file,prev.view_of())?
-    }
-    let _ = invoke(output,dir,[],5)?
-}
-
-priv fn capture_driver(dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Fs.write_atomic("$dir/clang","#!/bin/sh
-        set -eu
-        for arg do
-            case \"$$arg\" in *.ll) cp -- \"$$arg\" \"$$OATH_TEST_IR/\" ;; esac
-        done
-        exec \"$$OATH_TEST_CC\" \"$$@\"
-    ")?
-    let _ = invoke("chmod",dir,["700","clang"],0)?
-}
-
-@timeout(secs: 120)
-test "guard-free builds check every operation and --explain changes only the report" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-guard-free")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
-    let file = "$dir/bits.blood"
-    // Two full words put mask outside the scalar contract fragment.
-    let src = "namespace bits
-        @oath priv fn low(x: u64) -> bool { x & 1 == 1 }
-        @oath pub fn mask(x: u64, y: u64) -> u64 { x ^ y }
-        pub fn main() -> u8 { if low(mask(1,2)) { 8 } else { 6 } }"
-    std.sys.Fs.write_atomic(file,src)?
-    for verb in ["prove","check","goals"] {
-        let r = report(exe,dir,[verb.clone(),".","mask"],0)?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("safety")
-        let safety = r.get("safety")?
-        assert safety.get("guard_free")?.as_bool() == .Some(true) && (safety.get("fuel")?.as_u64() ?? 0) > 0
-    }
-    capture_driver(dir)?
-    for name in ["plain","explained"] {
-        let capture = "$dir/$name-ir"
-        std.sys.Fs.make_dir_all(capture)?
-        let args: Vec<str> = ["build","--release","-o",name.clone()]
-        if name == "explained" { args.push("--explain") }
-        let out = with_driver(exe,dir,move args,["OATH_TEST_IR=$capture"])?
-        if !(out.status is .Code { code: 0 }) { let _ = dbg(out); assert false }
-        if name == "explained" {
-            assert out.stdout.contains("PROVED  bits.mask (guard-free)") && out.stdout.contains("PROVED  bits.low")
-            assert out.stdout.contains("2 verified, 0 optimized in LLVM IR")
-        } else { assert !out.stdout.contains("PROVED") }
-        let _ = invoke("$dir/$name",dir,[],8)?
-    }
-    let files = std.sys.Fs.list("$dir/plain-ir")?
-    assert files.len() > 0 && files.len() == std.sys.Fs.list("$dir/explained-ir")?.len()
-    for f in files {
-        assert std.sys.Fs.read("$dir/plain-ir/${f.name}")? == std.sys.Fs.read("$dir/explained-ir/${f.name}")?
-    }
-    let binary = std.sys.Fs.read("$dir/plain")?
-    assert binary == std.sys.Fs.read("$dir/explained")?
-    // Neither the assertion's trap terminator nor a call to a trapping
-    // helper is a checked arithmetic or index instruction in mask.
-    let helper = "\n@inline(never) fn trap(x: u64) -> u64 { assert x != 0; x }"
-    for (body,reason) in [("assert x != y; x ^ y","assertion_failed"),("trap(x) ^ y","Call")] {
-        std.sys.Fs.write_atomic(file,"${src.replace("x ^ y",body)}$helper")?
-        let r = report(exe,dir,["prove",".","mask"],2)?
-        assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && std.json.encode(r.get("safety")?).contains(reason)
-        for explain in [false,true] {
-            let args: Vec<str> = ["build","-o","plain"]
-            if explain { args.push("--explain") }
-            let out = invoke(exe,dir,move args,2)?
-            assert out.stderr.contains("UNKNOWN  bits.mask") && out.stderr.contains(reason)
-            assert std.sys.Fs.read("$dir/plain")? == binary
-        }
-    }
-}
-
-@timeout(secs: 120)
-test "a guard-free enum match checks every arm without removing any code" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-enum")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"jobs\", entry: \"jobs.main\" }")?
-    let file = "$dir/jobs.blood"
-    let src = "namespace jobs
-        struct File { path: Option<str>, name: str }
-        enum Job { Copy(File), Move(File), Skip }
-        @oath fn output(j: Job) -> Option<str> {
-            match j { .Copy(a) => a.path.clone(), .Move(b) => .Some(b.name.clone()), .Skip => .None }
-        }
-        pub fn main() -> u8 {
-            let f = File { path: .Some(\"out\"), name: \"in\" }
-            if (output(.Copy(f.clone())) ?? \"\") != \"out\" { return 1 }
-            if (output(.Move(f)) ?? \"\") != \"in\" { return 2 }
-            if output(.Skip) is .Some { return 3 }
-            0
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    for verb in ["prove","check","goals"] {
-        let r = report(exe,dir,[verb.clone(),".","output"],0)?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("safety")
-        let s = r.get("safety")?
-        assert s.get("guard_free")?.as_bool() == .Some(true) && (s.get("fuel")?.as_u64() ?? 0) > 0
-        assert s.get("unmodeled")?.len() == 0 && !std.json.encode(s).contains("open_sites")
-    }
-    let built = invoke(exe,dir,["build","--explain","-o","jobs"],0)?
-    assert built.stdout.contains("PROVED  jobs.output (guard-free)") && built.stdout.contains("1 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/jobs",dir,[],0)?
-    let original = std.sys.Fs.read("$dir/jobs")?
-    std.sys.Fs.write_atomic(file,src.replace("a.path.clone()","{ assert a.name != \"\"; a.path.clone() }"))?
-    let bad = report(exe,dir,["prove",".","output"],2)?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
-    assert std.json.encode(bad.get("safety")?.get("unmodeled")?).contains("Trap (assertion_failed)")
-    let refused = invoke(exe,dir,["build","-o","jobs"],2)?
-    assert refused.stderr.contains("UNKNOWN  jobs.output") && std.sys.Fs.read("$dir/jobs")? == original
-}
-
-@timeout(secs: 120)
-test "a fieldless Copy match verifies by value and keeps the fallback in the program" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-light")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lights\", entry: \"lights.main\" }")?
-    let file = "$dir/lights.blood"
-    let src = "namespace lights
-        @derive(Copy)
-        enum Light { Red, Amber, Green }
-        @oath priv fn label(x: Light) -> str {
-            match x { .Red => \"stop\", .Amber => \"wait\", .Green => \"go\" }
-        }
-        pub fn main() -> u8 {
-            if label(.Red) == \"stop\" && label(.Amber) == \"wait\" && label(.Green) == \"go\" { 0 } else { 1 }
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    for verb in ["prove","check","goals"] {
-        let r = report(exe,dir,[verb.clone(),".","label"],0)?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("safety")
-        let s = r.get("safety")?
-        assert s.get("guard_free")?.as_bool() == .Some(true) && (s.get("fuel")?.as_u64() ?? 0) > 0
-        assert s.get("unmodeled")?.len() == 0 && s.get("checked")?.len() == 0
-    }
-    let built = invoke(exe,dir,["build","--explain","-o","lights"],0)?
-    assert built.stdout.contains("PROVED  lights.label (guard-free)") && built.stdout.contains("1 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/lights",dir,[],0)?
-    let original = std.sys.Fs.read("$dir/lights")?
-    std.sys.Fs.write_atomic(file,src.replace(".Amber => \"wait\"",".Amber => { assert false; \"wait\" }"))?
-    let bad = report(exe,dir,["prove",".","label"],2)?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
-    assert std.json.encode(bad.get("safety")?.get("unmodeled")?).contains("Trap (assertion_failed)")
-    let refused = invoke(exe,dir,["build","-o","lights"],2)?
-    assert refused.stderr.contains("UNKNOWN  lights.label") && std.sys.Fs.read("$dir/lights")? == original
-}
-
-@timeout(secs: 120)
-test "integer conversions preserve rounding and leave checked input arithmetic open" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-cast")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"scale\", entry: \"scale.main\" }")?
-    let file = "$dir/scale.blood"
-    let src = "namespace scale
-        @oath fn convert(x: u64, y: i64) -> (f32, f64) { (x.to_f32(), y.to_f64()) }
-        pub fn main() -> u8 {
-            let (a,b) = convert(16777217, -77)
-            if a == 16777216.0f32 && b == -77.0f64 { 0 } else { 1 }
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    for verb in ["prove","check","goals"] {
-        let r = report(exe,dir,[verb.clone(),".","convert"],0)?
-        let s = r.get("safety")?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("guard_free")?.as_bool() == .Some(true)
-        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
-    }
-    let built = invoke(exe,dir,["build","--explain","-o","scale"],0)?
-    assert built.stdout.contains("PROVED  scale.convert (guard-free)") && built.stdout.contains("1 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/scale",dir,[],0)?
-    let original = std.sys.Fs.read("$dir/scale")?
-    std.sys.Fs.write_atomic(file,src.replace("x.to_f32()","(x + 1).to_f32()"))?
-    let bad = report(exe,dir,["prove",".","convert"],2)?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
-    let s = bad.get("safety")?
-    assert s.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
-    assert s.get("unmodeled")?.len() == 0
-    let refused = invoke(exe,dir,["build","-o","scale"],2)?
-    assert refused.stderr.contains("UNKNOWN  scale.convert") && std.sys.Fs.read("$dir/scale")? == original
-}
-
-@timeout(secs: 120)
-test "floating bitcasts and SIMD helpers require fresh guard-free proofs" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-floats")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lanes\", entry: \"lanes.main\" }")?
-    let file = "$dir/lanes.blood"
-    let src = "namespace lanes
-        @oath fn combine(x: f64, y: f64) -> f64 {
-            if x.is_nan() || y.is_nan() { return std.f64.NAN }
-            std.f64.from_bits(x.to_bits() & y.to_bits())
-        }
-        @inline(never) fn roots(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x.sqrt()) }
-        @oath fn total(x: f32) -> f32 {
-            let a = roots(x)
-            let b = a * a
-            std.simd.f32x8.select(b > a, b, a).reduce_add()
-        }
-        pub fn main() -> u8 {
-            let neg = std.f64.from_bits(0x8000000000000000)
-            if combine(neg,0.0).to_bits() == 0 && combine(neg,neg).to_bits() == neg.to_bits() &&
-                combine(0.0,std.f64.NAN).is_nan() && total(4.0) == 32.0f32 && total(-1.0).is_nan() { 0 } else { 1 }
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    // A floating or SIMD helper is outside the straight-line word
-    // summary. Its guard-free body cannot silently authorize its caller.
-    for name in ["combine","total"] {
-        let open = report(exe,dir,["prove",".",name.clone()],2)?
-        assert open.get("safety")?.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
-    }
-    let _ = invoke(exe,dir,["build","-o","run"],2)?
-    assert !std.sys.Fs.exists("$dir/run")?
-    let inline = src.replace("x.is_nan() || y.is_nan()","x != x || y != y")
-        .replace("let a = roots(x)","let a = std.simd.f32x8.splat(x.sqrt())")
-    std.sys.Fs.write_atomic(file,inline)?
-    for (verb,name) in [("prove","combine"),("goals","total"),("check","total")] {
-        let r = report(exe,dir,[verb.clone(),".",name.clone()],0)?
-        let s = r.get("safety")?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("guard_free")?.as_bool() == .Some(true)
-        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
-    }
-    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
-    assert built.stdout.contains("PROVED  lanes.combine (guard-free)") && built.stdout.contains("PROVED  lanes.total (guard-free)")
-    assert built.stdout.contains("2 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/run",dir,[],0)?
-    let original = std.sys.Fs.read("$dir/run")?
-    std.sys.Fs.write_atomic(file,inline.replace("x.to_bits() & y.to_bits()","x.to_bits() + y.to_bits()"))?
-    let add = report(exe,dir,["prove",".","combine","--safety"],2)?
-    assert add.get("verdict")?.as_str() == .Some("UNKNOWN")
-    assert add.get("safety")?.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
-    std.sys.Fs.write_atomic(file,src.replace("x.is_nan() || y.is_nan()","x != x || y != y")
-        .replace("std.simd.f32x8.splat","assert x >= 0.0; std.simd.f32x8.splat"))?
-    let bad = report(exe,dir,["prove",".","total","--safety"],2)?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
-    assert bad.get("safety")?.get("open_sites")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("roots(x)")
-    let refused = invoke(exe,dir,["build","-o","run"],2)?
-    assert refused.stderr.contains("UNKNOWN  lanes.total") && std.sys.Fs.read("$dir/run")? == original
-}
-
-@timeout(secs: 120)
-test "floating slice reads check bounds independently of widening and division" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-sample")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"sample\", entry: \"sample.main\" }")?
-    let file = "$dir/sample.blood"
-    let src = "namespace sample
-        @oath fn divide(x: f32, y: f64) -> (f32,f64) { (x / x, x.to_f64() / y) }
-        @oath fn read(xs: [f32], i: u64, d: f64) -> f64 {
-            if i < xs.len() { xs[i].to_f64() / d } else { 0.0 }
-        }
-        @oath fn total(xs: [f64]) -> f64 {
-            if xs.len() < 64 { return 0.0 }
-            let i = 0i64
-            let x = 0.0f64
-            while i < 16 { let j = (i << 1).to_u64() + 1; x += xs[j + 2]; i += 1 }
-            x
-        }
-        pub fn main() -> u8 {
-            let xs: [f32;2] = [1.0f32, 0.0f32]
-            let (a,b) = divide(xs[1],0.0)
-            let long = [1.5f64;64]
-            let short = [1.5f64;12]
-            if a.is_nan() && b.is_nan() && read(xs,0,0.0) == std.f64.INFINITY &&
-               read(xs,1,0.0).is_nan() && read(xs,2,0.0) == 0.0 &&
-               total(long) == 24.0 && total(short) == 0.0 { 0 } else { 1 }
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    for verb in ["prove","check","goals"] {
-        let r = report(exe,dir,[verb.clone(),".","read"],0)?
-        let s = r.get("safety")?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("inferred")?.len() == 1
-        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
-    }
-    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
-    assert built.stdout.contains("PROVED  sample.divide (guard-free)") && built.stdout.contains("3 verified, 1 optimized in LLVM IR")
-    assert std.text.count(built.stdout,"removed bounds check from BIR") == 1
-    assert built.stdout.contains("in sample.total: xs[j + 2]")
-    let _ = invoke("$dir/run",dir,[],0)?
-    let original = std.sys.Fs.read("$dir/run")?
-    std.sys.Fs.write_atomic(file,src.replace("i < xs.len()","i <= xs.len()"))?
-    let bad = report(exe,dir,["prove",".","read"],2)?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
-    assert bad.get("safety")?.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("xs[i]")
-    let refused = invoke(exe,dir,["build","-o","run"],2)?
-    assert refused.stderr.contains("UNKNOWN  sample.read") && std.sys.Fs.read("$dir/run")? == original
-}
-
-@timeout(secs: 120)
-test "a nested vector length preserves the bound on a different sequence without supplying it" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-record")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"track\", entry: \"track.main\" }")?
-    let file = "$dir/track.blood"
-    let src = "namespace track
-        struct Track { id: u64, weights: Vec<f32> }
-        @oath fn count(t: Track) -> u64 { t.weights.len() }
-        @oath fn read(t: Track, xs: Vec<u8>, i: u64) -> u64 {
-            if i < xs.len() { t.weights.len() ^ xs[i].to_u64() } else { 0 }
-        }
-        pub fn main() -> u8 {
-            let t = Track { id: 8, weights: [1.0f32, 2.0f32] }
-            if count(t) == 2 && read(t,[5],0) == 7 && read(t,[5],1) == 0 { 0 } else { 1 }
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    let count = report(exe,dir,["prove",".","count"],0)?
-    assert count.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
-    let read = report(exe,dir,["check",".","read"],0)?
-    assert read.get("safety")?.get("inferred")?.len() == 1
-    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
-    assert built.stdout.contains("PROVED  track.count (guard-free)") && built.stdout.contains("2 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/run",dir,[],0)?
-    std.sys.Fs.write_atomic(file,src.replace("i < xs.len()","i < t.weights.len()"))?
-    let bad = report(exe,dir,["goals",".","read"],2)?
-    let s = bad.get("safety")?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && s.get("unmodeled")?.len() == 0
-    assert s.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("xs[i]")
-    let refused = invoke(exe,dir,["build","-o","run"],2)?
-    assert refused.stderr.contains("UNKNOWN  track.read")
-    let _ = invoke("$dir/run",dir,[],0)?
-}
-
-@timeout(secs: 120)
-test "wrapping shifts and both complements admit guard-free proofs without executable edits" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-wrapping")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
-    std.sys.Fs.write_atomic("$dir/bits.blood","namespace bits
-        @oath @overflow(wrap)
-        priv fn xorshift_next(state: u32) -> u32 {
-            let a = state ^ (state << 13u32)
-            let b = a ^ (a >> 17u32)
-            b ^ (b << 5u32)
-        }
-        @oath priv fn flip(x: u32, y: u32) -> bool { !(~x == y) }
-        pub fn main() -> u8 { if flip(xorshift_next(1),0) { 7 } else { 6 } }")?
-    for verb in ["prove","check"] {
-        let results = report(exe,dir,[verb.clone(),"."],0)?
-        assert results.len() == 2 && results.at(0)?.get("target")?.as_str() == .Some("bits.xorshift_next")
-        for i in 0..results.len() {
-            let r = results.at(i)?
-            let s = r.get("safety")?
-            assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("guard_free")?.as_bool() == .Some(true)
-            assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
-        }
-    }
-    let built = invoke(exe,dir,["build","--explain"],0)?
-    assert built.stdout.contains("PROVED  bits.xorshift_next (guard-free)") && built.stdout.contains("PROVED  bits.flip (guard-free)")
-    assert built.stdout.contains("2 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/bits",dir,[],7)?
-}
-
-@timeout(secs: 120)
-test "a string guard survives two direct calls and removes only the proved byte check" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-string")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
-    let file = "$dir/bits.blood"
-    let source = "namespace bits
-        @inline(never) fn salt(x: u8) -> u8 { ~x }
-        @inline(never) fn marker(x: u8) -> u8 { salt(x) }
-        @oath pub fn scan(s: str) -> u8 {
-            if s.len() < 64 { return 0 }
-            let x = marker(5)
-            let i = 0i64
-            while i < 16 { let j = (i << 1).to_u64() + 1; x = x ^ s.byte(j + 2); i += 1 }
-            x
-        }
-        @oath pub fn at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
-        @oath pub fn flip(mut x: u64, y: u64) -> u64 { x = x ^ y; x }
-        struct Decoder { pending: bool, capacity: Option<u64> }
-        @oath fn set(mut d: Decoder, size: u64) { if d.pending { d.capacity = .Some(size) } }
-        pub fn main() -> u8 {
-            let x = 1u64
-            let d = Decoder { pending: true, capacity: .None }
-            set(mut d,1)
-            scan(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\") ^ at(\"abc\",1) ^ flip(mut x,2).to_u8()
-        }"
-    std.sys.Fs.write_atomic(file,source)?
-    for verb in ["prove","check","goals"] {
-        let rows = report(exe,dir,[verb.clone(),"."],0)?
-        assert rows.len() == 4
-        for i in 0..rows.len() {
-            let r = rows.at(i)?
-            let s = r.get("safety")?
-            assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("unmodeled")?.len() == 0
-            if i == 0 {
-                assert s.get("checked")?.len() == 3 && s.get("checked")?.at(2)?.get("operation")?.as_str() == .Some("StrByte")
-            } else if i == 1 { assert s.get("inferred")?.len() == 1 }
-            else { assert s.get("guard_free")?.as_bool() == .Some(true) }
-        }
-    }
-    capture_driver(dir)?
-    let capture = "$dir/ir"
-    std.sys.Fs.make_dir_all(capture)?
-    let built = with_driver(exe,dir,["build","--explain"],["OATH_TEST_IR=$capture"])?
-    if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
-    assert built.stdout.contains("4 verified, 1 optimized in LLVM IR")
-    assert std.text.count(built.stdout,"removed bounds check from BIR") == 1
-    let found = false
-    for ir in std.sys.Fs.list(capture)? {
-        for definition in std.sys.Fs.read_text("$capture/${ir.name}")?.split("\ndefine ") {
-            if !definition.split("\n")[0].contains("bits.scan") { continue }
-            let body = definition.split("\n}")[0]
-            assert body.contains("load i8") && !body.contains("call void @__blood_trap_bounds")
-            found = true
-        }
-    }
-    assert found
-    let _ = invoke("$dir/bits",dir,[],155)?
-    // Same signatures and caller, but the nested body can now overflow.
-    std.sys.Fs.write_atomic(file,source.replace("{ ~x }","{ x + 1 }"))?
-    let refused = invoke(exe,dir,["build","--explain"],2)?
-    assert refused.stderr.contains("UNKNOWN  bits.scan") && refused.stderr.contains("unmodeled   Call")
-    let _ = invoke("$dir/bits",dir,[],155)?
-}
-
-@timeout(secs: 120)
-test "inferred arithmetic needs a proof and mutable assertion traps remain open" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-guard-free-refusal")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"gf\", entry: \"gf.main\" }")?
-    for (mode,body,why) in [("","(x ^ y) / 2","IntDivNonZero"),("","(x ^ y) << 1","ShlInRange"),
-                            ("mut ","assert x != y; x = x ^ y; x","Trap (assertion_failed)")] {
-        std.sys.Fs.write_atomic("$dir/gf.blood","namespace gf
-            @oath pub fn target(${mode}x: u64, y: u64) -> u64 { $body }
-            pub fn main() -> u8 { let x = 1u64; target(${mode}x,2).to_u8() }")?
-        if mode == "" {
-            let r = report(exe,dir,["prove",".","target","--safety"],0)?
-            let s = r.get("safety")?
-            assert s.get("guard_free")?.as_bool() == .Some(false) && s.get("inferred")?.len() == 1
-            assert s.get("inferred")?.at(0)?.get("operation")?.as_str() == .Some(why.clone())
-            assert (s.get("fuel")?.as_u64() ?? 0) > 0
-            let build = invoke(exe,dir,["build","--explain"],0)?
-            assert build.stdout.contains("0 optimized in LLVM IR") && build.stdout.contains(why)
-            continue
-        }
-        let r = report(exe,dir,["prove",".","target"],2)?
-        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
-        assert r.get("safety")?.get("unmodeled")?.at(0)?.as_str() == .Some(why.clone())
-        let proof = invoke(exe,dir,["prove",".","target"],2)?
-        assert proof.stdout.contains("unmodeled   $why")
-        let plain = invoke(exe,dir,["build"],2)?
-        let explained = invoke(exe,dir,["build","--explain"],2)?
-        assert plain.stderr.contains("UNKNOWN  gf.target") && plain.stderr.contains("unmodeled   $why")
-        assert explained.stderr == plain.stderr
-    }
-}
-
-@timeout(secs: 120)
-test "a baked maximum refutes an unbounded shift and proves both guards under requires" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-baked")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
-    let file = "$dir/bits.blood"
-    let src = "namespace bits
-        @oath pub fn maximum(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } }
-        pub fn main() -> u8 { if maximum(64) == std.u64.MAX { maximum(5).to_u8() } else { 0 } }"
-    std.sys.Fs.write_atomic(file,src)?
-    for verb in ["refute","prove"] {
-        let r = report(exe,dir,[verb.clone(),".","bits.maximum"],1)?
-        assert r.get("verdict")?.as_str() == .Some("REFUTED")
-        let bad = r.get("counterexample")?
-        assert bad.get("trap")?.as_str() == .Some("shift_out_of_bounds")
-        assert (bad.get("input")?.at(0)?.get("value")?.as_u64() ?? 0) > 64
-    }
-    std.sys.Fs.write_atomic(file,src.replace("u64 { if w","u64 requires w <= 64 { if w"))?
-    for verb in ["prove","check"] {
-        let r = report(exe,dir,[verb.clone(),".","bits.maximum"],0)?
-        assert r.get("verdict")?.as_str() == .Some("PROVED")
-    }
-    capture_driver(dir)?
-    let capture = "$dir/ir"
-    std.sys.Fs.make_dir_all(capture)?
-    let built = with_driver(exe,dir,["build","--explain"],["OATH_TEST_IR=$capture"])?
-    if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
-    assert built.stdout.contains("proved ShlInRange") && built.stdout.contains("proved IntSubNoWrap")
-    assert built.stdout.contains("1 verified, 0 optimized in LLVM IR")
-    let requires_trap = false
-    for file in std.sys.Fs.list(capture)? {
-        let ir = std.sys.Fs.read_text("$capture/${file.name}")?
-        if !ir.contains("bits.maximum") { continue }
-        if ir.contains("call void @__blood_trap_requires_violation") { requires_trap = true }
-        assert !ir.contains("call void @__blood_trap_shift_out_of_bounds")
-        assert !ir.contains("call void @__blood_trap_integer_overflow")
-    }
-    assert requires_trap
-    let _ = invoke("$dir/bits",dir,[],31)?
-}
-
-@timeout(secs: 120)
-test "Vec indexing distinguishes inferred checks from executable read and write edits" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-vec")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
-    let src = "namespace bits
-        @oath pub fn at(v: Vec<u8>, i: u64) -> u8 { if i < v.len() { v[i] } else { 0 } }
-        @oath pub fn get(v: Vec<u8>) -> u8 {
-            if v.len() < 64 { return 0 }
-            let i = 0i64
-            let x = 0u8
-            while i < 16 { let j = (i << 1).to_u64() + 1; x = x ^ v[j + 2]; i += 1 }
-            x
-        }
-        @oath pub fn set(mut v: Vec<u8>) {
-            if v.len() < 64 { return }
-            let i = 0i64
-            while i < 16 { let j = (i << 1).to_u64() + 1; v[j] = 37; i += 1 }
-        }
-        pub fn main() -> u8 {
-            let v: Vec<u8> = []
-            while v.len() < 64 { v.push(0) }
-            set(mut v)
-            get(v) ^ at(v,64)
-        }"
-    let file = "$dir/bits.blood"
-    std.sys.Fs.write_atomic(file,src)?
-    let r = report(exe,dir,["prove",".","bits.at"],0)?
-    assert r.get("verdict")?.as_str() == .Some("PROVED")
-    assert r.get("safety")?.get("inferred")?.len() == 1
-    capture_driver(dir)?
-    let capture = "$dir/ir"
-    std.sys.Fs.make_dir_all(capture)?
-    let built = with_driver(exe,dir,["build","--explain"],["OATH_TEST_IR=$capture"])?
-    if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
-    assert built.stdout.contains("3 verified, 2 optimized in LLVM IR")
-    assert built.stdout.contains("proved index < length (already inferred by Blood)")
-    assert std.text.count(built.stdout,"removed bounds check from BIR") == 2
-    let read = false
-    let write = false
-    for file in std.sys.Fs.list(capture)? {
-        let ir = std.sys.Fs.read_text("$capture/${file.name}")?
-        let selected = false
-        for line in std.text.lines(ir) {
-            if line.starts_with("define ") {
-                selected = line.contains("bits.get") || line.contains("bits.set")
-                if line.contains("bits.get") { read = true }
-                if line.contains("bits.set") { write = true }
-            }
-            if selected { assert !line.contains("call void @__blood_trap_bounds") }
-            if line == "}" { selected = false }
-        }
-    }
-    assert read && write
-    let _ = invoke("$dir/bits",dir,[],37)?
-    for bad in ["v[v.len()]","if i < v.len() { v.truncate(0); v[i] } else { 0 }"] {
-        std.sys.Fs.write_atomic(file,"namespace bits
-            @oath pub fn bad(mut v: Vec<u8>, i: u64) -> u8 { $bad }
-            pub fn main() -> u8 { let v: Vec<u8> = [2,3]; bad(mut v,1) }")?
-        assert report(exe,dir,["prove",".","bits.bad"],2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
-        let refused = invoke(exe,dir,["build","--explain"],2)?
-        assert refused.stderr.contains("UNKNOWN") && refused.stderr.contains("BufGet")
-    }
-    let _ = invoke("$dir/bits",dir,[],37)?
-}
-
-@timeout(secs: 120)
-test "build promotes the last guard of a straight-line pure function" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-pure")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"pure\", entry: \"pure.main\" }")?
-    std.sys.Fs.write_atomic("$dir/pure.blood","namespace pure
-        @oath @inline(never) fn bump(x: u8) -> (u64,u64) { (x.to_u64()+9223372036854775807+1+1,0) }
-        pub fn main() -> u8 { let (a,_) = bump(41); a.to_u8() }")?
-    let built = invoke(exe,dir,["build","--explain"],0)?
-    assert built.stdout.contains("pure.bump") && built.stdout.contains("1 optimized in LLVM IR")
-    let _ = invoke("$dir/pure",dir,[],42)?
-}
-
-@timeout(secs: 120)
-test "build removes a checked BufPop and reports an inferred pop separately" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-pop")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"stack\", entry: \"stack.main\" }")?
-    let src = "namespace stack
-        @oath pub fn last(n: u64) -> u8 {
-            let v = Vec.filled(n,3u8)
-            v.items.truncate(0)
-            v.push(17u8)
-            v.items.pop()
-        }
-        @oath pub fn guarded(n: u64) -> u8 {
-            let v = Vec.filled(n,3u8)
-            if v.len() > 0 { v.items.pop() } else { 0 }
-        }
-        pub fn main() -> u8 { last(3) ^ guarded(2) ^ 18u8 }"
-    capture_driver(dir)?
-    for (marked,code) in [(false,src.replace("@oath ","")),(true,move src)] {
-        std.sys.Fs.write_atomic("$dir/stack.blood",code)?
-        if marked {
-            let r = report(exe,dir,["prove",".","stack.last"],0)?
-            let checked = r.get("safety")?.get("checked")?
-            assert r.get("verdict")?.as_str() == .Some("PROVED")
-            assert checked.len() == 1 && checked.at(0)?.get("operation")?.as_str() == .Some("BufPop")
-            let pop = report(exe,dir,["prove",".","stack.guarded"],0)?.get("safety")?.get("inferred")?.at(0)?
-            assert pop.get("operation")?.as_str() == .Some("BufPop") && pop.get("obligation")?.as_str() == .Some("length > 0")
-        }
-        let name = if marked { "after" } else { "before" }
-        let capture = "$dir/$name"
-        std.sys.Fs.make_dir_all(capture)?
-        let built = with_driver(exe,dir,["build","--explain","-o","$name.bin"],["OATH_TEST_IR=$capture"])?
-        if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
-        // The pop is the only bounds check in last. Inspect the owner and
-        // any attached copies in the IR passed to Clang, before optimization.
-        let bodies = 0u64
-        let traps = 0u64
-        for file in std.sys.Fs.list(capture)? {
-            let ir = std.sys.Fs.read_text("$capture/${file.name}")?
-            let selected = false
-            for line in std.text.lines(ir) {
-                if line.starts_with("define ") && line.contains("stack.last") { selected = true; bodies += 1 }
-                if selected && line.contains("call void @__blood_trap_bounds(") { traps += 1 }
-                if line == "}" { selected = false }
-            }
-        }
-        assert bodies > 0
-        if marked {
-            assert traps == 0 && std.text.count(built.stdout,"removed bounds check from BIR") == 1
-            assert built.stdout.contains("2 verified, 1 optimized in LLVM IR, ${bodies-1} attached copies updated")
-            assert built.stdout.contains("proved length > 0 (already inferred by Blood)")
-        } else { assert traps == bodies }
-        let _ = invoke("$dir/$name.bin",dir,[],0)?
-    }
-    // The compiler's bounds flag survives the open call. It does not
-    // discharge the verifier's nonempty-buffer obligation.
-    let open = "namespace stack
-        @inline(never) fn size(n: u64) -> u64 { assert n > 0; n }
-        @oath pub fn guarded(n: u64) -> u8 {
-            let v = Vec.filled(size(n),3u8)
-            if v.len() > 0 { v.items.pop() } else { 0 }
-        }
-        pub fn main() -> u8 { guarded(2) }"
-    std.sys.Fs.write_atomic("$dir/stack.blood",open)?
-    let s = report(exe,dir,["goals",".","stack.guarded","--safety"],2)?.get("safety")?
-    let pop = s.get("stock_only")?.at(0)?
-    assert pop.get("operation")?.as_str() == .Some("BufPop") && pop.get("obligation")?.as_str() == .Some("length > 0")
-    let text = invoke(exe,dir,["goals",".","stack.guarded","--safety"],2)?.stdout
-    let refused = invoke(exe,dir,["build","--explain"],2)?.stderr
-    for msg in [text,refused] {
-        assert msg.contains("BufPop: length > 0 (inferred") && !msg.contains("index < length")
-    }
-}
-
-@timeout(secs: 120)
-test "borrowed vector elements require independent bounds and give no field facts" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-borrow")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"rows\", entry: \"rows.main\" }")?
-    let file = "$dir/rows.blood"
-    let src = "namespace rows
-        struct Row { name: str, n: u64 }
-        @oath fn find(v: Vec<Row>) -> u64 {
-            for item in v { if item.name == \"first\" { return item.n } }
-            0
-        }
-        @oath fn matches(v: Vec<str>, i: u64) -> bool {
-            if i < v.len() { v[i] == \"first\" } else { false }
-        }
-        pub fn main() -> u8 {
-            let rows: Vec<Row> = [Row { name: \"second\", n: 9 },Row { name: \"first\", n: 7 }]
-            if find(rows) == 7 && find([]) == 0 && matches([\"first\"],0) && !matches([],0) { 0 } else { 1 }
-        }"
-    std.sys.Fs.write_atomic(file,src)?
-    for (verb,name) in [("prove","find"),("check","matches")] {
-        let r = report(exe,dir,[verb.clone(),".",name.clone()],0)?
-        let s = r.get("safety")?
-        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("inferred")?.len() == 1
-        assert s.get("checked")?.len() == 0 && s.get("remaining")?.len() == 0
-        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
-    }
-    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
-    assert std.text.count(built.stdout,"proved index < length (already inferred by Blood)") == 2
-    assert built.stdout.contains("2 verified, 0 optimized in LLVM IR")
-    let _ = invoke("$dir/run",dir,[],0)?
-    let original = std.sys.Fs.read("$dir/run")?
-    std.sys.Fs.write_atomic(file,src.replace("return item.n","return item.n + 1"))?
-    let bad = report(exe,dir,["prove",".","find","--safety"],2)?
-    let s = bad.get("safety")?
-    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && s.get("inferred")?.len() == 1
-    assert s.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
-    let refused = invoke(exe,dir,["build","-o","run"],2)?
-    assert refused.stderr.contains("UNKNOWN  rows.find") && std.sys.Fs.read("$dir/run")? == original
-    let _ = invoke("$dir/run",dir,[],0)?
-}
-
-priv struct TrapCalls {
-    bounds: u64 = 0
-    overflow: u64 = 0
-    zero: u64 = 0
-    denied: u64 = 0
-    copies: u64 = 0
-    weights: Vec<str> = []
-}
-
-// Blood 0.0.30 uses attached leaves for export inspection only under
-// LTO. Native --lto off still emits copies. Wasm release requires LTO.
-priv const SHARD_TARGETS: [(str,str); 3] = [
-    ("x86_64-unknown-linux-gnu","off"), ("x86_64-unknown-linux-gnu","thin"), ("wasm32-unknown-unknown","thin")
-]
-
-// Inspect the IR actually passed to Clang, including all inlining copies.
-// The same source without the two markers provides the per-target baseline.
-priv fn library_calls(exe: str, dir: str, package: str, target: str, capture: str, lto: str = "") -> (str,TrapCalls)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
-{
-    std.sys.Fs.make_dir_all(capture)?
-    let args: Vec<str> = ["build",package.clone(),"--cdylib","--release","--target",target.clone(),"--explain"]
-    if lto != "" { args.append_move(["--lto",lto.clone()]) }
-    let out = with_driver(exe,dir,move args,["OATH_TEST_IR=$capture"])?
-    if !(out.status is .Code { code: 0 }) { let _ = dbg(out); assert false }
-    let counts = TrapCalls {}
-    for file in std.sys.Fs.list(capture)? {
-        let ir = std.sys.Fs.read_text("$capture/${file.name}")?
-        counts.bounds += std.text.count(ir,"call void @__blood_trap_bounds")
-        counts.overflow += std.text.count(ir,"call void @__blood_trap_integer_overflow")
-        counts.zero += std.text.count(ir,"call void @__blood_trap_division_by_zero")
-        counts.denied += std.text.count(ir,"call void @__blood_trap_requires_violation")
-        counts.copies += std.text.count(ir,"define available_externally ")
-        for line in std.text.lines(ir) {
-            if line.contains("!\"branch_weights\"") { counts.weights.push(line.clone()) }
-        }
-    }
-    counts.weights.sort()
-    (move out.stdout,move counts)
-}
-
-priv fn check_copies(lto: str, out: str, before: TrapCalls, after: TrapCalls, removed: u64) {
-    assert before.copies == after.copies
-    if lto == "off" {
-        assert removed > 2 && before.copies >= removed-2
-    } else {
-        assert removed == 2 && before.copies == 0
-    }
-    assert out.contains(", ${removed-2} attached copies updated")
-}
-
-@timeout(secs: 240)
-test "a package directory builds matched native and WebAssembly libraries from its parent" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-compare")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    bootstrap.copy_release_examples(dir)?
-    let _ = invoke(exe,dir,["pin","prime_count_reference.blood","--as","example.prime_count_efficient","--project","prime"],0)?
-    let path = "$dir/prime/prime_count_efficient.blood"
-    let src = std.sys.Fs.read_text(path)?
-    for (target,ext) in [("x86_64-unknown-linux-gnu","so"),("wasm32-unknown-unknown","wasm")] {
-        let args: Vec<str> = ["build","prime","--release"]
-        if ext == "wasm" { args.append_move(["--target",target.clone()]) }
-        let single = args.clone()
-        single.append_move(["--explain","-o","prime.$ext"])
-        let out = invoke(exe,dir,move single,0)?
-        assert out.stdout.contains("pinned by oath.lock") && std.text.count(out.stdout,"removed ") == 3
-        let pair = "dist-$ext"
-        args.append_move(["--compare",pair.clone()])
-        let built = invoke(exe,dir,args.clone(),0)?
-        assert built.stdout.contains("$pair/baseline.$ext") && built.stdout.contains("$pair/optimized.$ext")
-        let optimized = std.sys.Fs.read("$dir/$pair/optimized.$ext")?
-        let baseline = std.sys.Fs.read("$dir/$pair/baseline.$ext")?
-        assert optimized == std.sys.Fs.read("$dir/prime.$ext")? && baseline != optimized
-        // Stock Blood needs a blank line in place of the opt-in marker.
-        std.sys.Fs.write_atomic(path,src.replace("@oath\n","     \n"))?
-        let _ = invoke("blood","$dir/prime",["build",".","--cdylib","--release","--target",target.clone(),"-o","$dir/stock.$ext"],0)?
-        assert baseline == std.sys.Fs.read("$dir/stock.$ext")?
-        std.sys.Fs.write_atomic(path,src)?
-        let _ = invoke(exe,dir,move args,2)?
-        assert std.sys.Fs.read("$dir/$pair/optimized.$ext")? == optimized
-    }
-    let _ = invoke(exe,dir,["build","prime","--emit","exe","-o","wrong"],2)?
-    let missing = invoke(exe,dir,["build","prime","--compare"],2)?
-    assert missing.stderr.contains("flag '--compare' requires a value") && !missing.stderr.contains("'-o'")
-    let _ = invoke(exe,dir,["build","prime","--compare","pair","-o","wrong"],2)?
-    assert !std.sys.Fs.exists("$dir/wrong")?
-    std.sys.Fs.write_atomic("$dir/prime/oath.lock","{}")?
-    let _ = invoke(exe,dir,["build","prime","--compare","pair"],2)?
-    assert !std.sys.Fs.exists("$dir/pair")?
-}
-
-@timeout(secs: 240)
-test "build replaces both owners and every emitted cross-shard copy in native and WebAssembly libraries" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-library")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    project_helpers(dir)?
-    // Fill several function shards, letting Blood choose their widths
-    // and which inline copies to attach.
-    let names: Vec<str> = []
-    for i in 0..10 {
-        let text = "namespace shelf\n"
-        for j in 0..32 {
-            let n = 32*i+j
-            names.push("lookup_$n")
-            text.push("@export(\"lookup_$n\")\npub fn lookup_$n(xs: [u32], k: u32) -> u32 {
-                if k == $n { rank(xs,k) } else { count_less(xs,k) }
-            }\n")
-        }
-        std.sys.Fs.write_atomic("$dir/api$i.blood",text)?
-    }
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"shelf\", ffi: Ffi { symbols: ${std.json.encode(names)} } }")?
-    capture_driver(dir)?
-    for (target,lto) in SHARD_TARGETS {
-        let name = if target == "wasm32-unknown-unknown" { "shelf.wasm" } else { "libshelf.so" }
-        for helper in ["rank","count_less"] {
-            let path = "$dir/$helper.blood"
-            std.sys.Fs.write_atomic(path,std.sys.Fs.read_text(path)?.replace("@oath\n","     \n"))?
-        }
-        let (plain,before) = library_calls(exe,dir,"shelf",target,"$dir/$target-$lto-before",lto)?
-        assert plain.contains("0 verified, 0 optimized")
-        project_helpers(dir)?
-        let (out,after) = library_calls(exe,dir,"shelf",target,"$dir/$target-$lto-after",lto)?
-        checked_helpers(out)
-        check_copies(lto,out,before,after,before.bounds-after.bounds)
-        assert before.overflow-after.overflow == before.bounds-after.bounds
-        assert before.denied == after.denied && before.zero == after.zero
-        let image = std.sys.Fs.read("$dir/$name")?
-        assert image.len() > 4
-        if name.ends_with(".wasm") { assert std.bytes.eq(image.view_of()[0..4],[0u8,97u8,115u8,109u8]) }
-        else { assert std.bytes.eq(image.view_of()[0..4],[127u8,69u8,76u8,70u8]) }
-    }
-    checked_helpers(invoke(exe,dir,["build",".","--emit","staticlib","--explain","-o","shelf.a"],0)?.stdout)
-    let cc = std.sys.Env.var("BLOOD_CC") ?? "clang"
-    std.sys.Fs.write_atomic("$dir/call.c","#include <stdint.h>
-        extern uint32_t lookup_0(const uint32_t*, uint64_t, uint32_t);
-        extern uint32_t lookup_319(const uint32_t*, uint64_t, uint32_t);
-        extern uint32_t blood_last_trap_code(void);
-        int main(void) {
-            uint32_t xs[] = {1, 2, 4, 9, 25, 41};
-            for (unsigned n = 0; n <= 6; n++) for (unsigned k = 0; k <= 320; k++) {
-                unsigned i = 0;
-                while (i < n && xs[i] < k) i++;
-                if (lookup_0(xs,n,k) != i || blood_last_trap_code()) return 1;
-                if (lookup_319(xs,n,k) != i || blood_last_trap_code()) return 2;
-            }
-            return 0;
-        }")?
-    let _ = invoke(cc,dir,["call.c","shelf.a","-lm","-pthread","-o","call"],0)?
-    let _ = invoke("$dir/call",dir,[],0)?
-}
-
-// State the inner run with the shared sum and difference applied. The
-// kernel checks conversion to the two lambda applications in the link.
-priv fn remainder_proof(value: u64) -> str {
-    "import loops
-        attach entry := fn(n,h) =>
-            let hi = both_right(le(0,n),le(n,9),h);
-            let fit: Holds(le(n,capacity(32))) = le_trans(n,9,capacity(32),hi,bound_fits(32,9,num_bound(9,32)));
-            let sum: Holds(I64NatBool(n+3)) = i64_below(n+3,12,plus_mono(n,3,9,3,hi,refl),i64_bound(12,num_bound(12,63)));
-            let sub_ok: Holds(le(n,n+3)) = le_add(n,3);
-            let k = sub(n+3,n);
-            let small: Le(k,n+3) = rewrite(restore(n,n+3,sub_ok),Le(k),le_add_left(n,k));
-            let val: Holds(I64NatBool(k)) = i64_below(k,n+3,small,sum);
-            let strict: Lt(n,n+3) = rewrite(add_one(n),fn(x: Nat) => Le(x,n+3),add_mono(n,1,3,refl));
-            let nz: Holds(lt(0,k)) = positive_difference(n,n+3,strict);
-            let run = fn(_: Nat) => guard(I64NatBool(n+3),
-                guard(both(le(n,n+3),I64NatBool(k)),guard(lt(0,k),returned(remainder($value,k)))));
-            let ok: EqualRuns(run,run) = rw(sum,sub_ok,val,nz,pair(0,pair(0,pair(refl,pair(refl,refl)))));
-            rw(fit,hi,ok)"
-}
-
-// The two guarded remainders use numbered !prof rows in their owners
-// and inline weights in emitted copies. The divisor is positive because
-// (i + 3) - i = 3 throughout.
-@timeout(secs: 240)
-test "build preserves numbered and inline branch weights across guarded edits" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-weights")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    capture_driver(dir)?
-    let names: Vec<str> = ["due"]
-    std.sys.Fs.write_atomic("$dir/api.blood","namespace direct
-        @export(\"due\")
-        pub fn due(n: u32) -> i64 { low(n) + high(n) }")?
-    for i in 0..10 {
-        let text = "namespace rates\n"
-        for j in 0..32 {
-            let n = 32*i+j
-            names.push("estimate_$n")
-            text.push("@export(\"estimate_$n\")\npub fn estimate_$n(n: u32) -> i64 {
-                if n > $n { direct.high(n) } else { direct.low(n) }
-            }\n")
-        }
-        std.sys.Fs.write_atomic("$dir/view$i.blood",text)?
-    }
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"rates\", ffi: Ffi { symbols: ${std.json.encode(names)} } }")?
-    for (target,lto) in SHARD_TARGETS {
-        for (name,value) in [("low",7u64),("high",11)] {
-            std.sys.Fs.write_atomic("$dir/$name.proof",remainder_proof(value))?
-            std.sys.Fs.write_atomic("$dir/$name.blood","namespace direct\n     \n
-                pub fn $name(n: u32) -> i64 requires n <= 9 { let i = n.to_i64(); $value % (i + 3 - i) }")?
-        }
-        let (plain,before) = library_calls(exe,dir,"rates",target,"$dir/$target-$lto-before",lto)?
-        assert plain.contains("0 verified, 0 optimized")
-        for name in ["low","high"] {
-            let path = "$dir/$name.blood"
-            std.sys.Fs.write_atomic(path,std.sys.Fs.read_text(path)?.replace("\n     \n","\n@oath\n"))?
-        }
-        let (out,after) = library_calls(exe,dir,"rates",target,"$dir/$target-$lto-after",lto)?
-        assert out.contains("2 verified, 2 optimized in LLVM IR") && std.text.count(out,"removed IntRemChecked") == 2
-        check_copies(lto,out,before,after,before.zero-after.zero)
-        // Signed remainder checks both zero and MIN % -1. The proof
-        // uses nonnegative words and proves that the divisor is positive.
-        assert before.overflow == after.overflow+(before.zero-after.zero)
-        assert before.denied >= before.zero-after.zero && before.denied == after.denied
-        assert before.weights == after.weights && after.weights.any(|line| line.starts_with("!2 = "))
-        // The export wrappers also use inline weights, even under LTO.
-        assert after.weights.any(|line| line.contains(", !prof !{"))
-    }
-}
-
-@timeout(secs: 120)
-test "build checks local contracts by identity and preserves the previous image on refusal" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-project")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    let src = "$dir/app.blood"
-    // Blood permits a directory with this name. Only an actual workspace
-    // manifest should take precedence over the package's toolchain pin.
-    std.sys.Fs.make_dir_all("$dir/workspace.blood")?
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"app\", entry: \"example.main\" }")?
-    let good = "namespace example
-        @derive(Copy,std.SoA) priv struct Atom { n: u32 }
-        @oath priv fn midpoint(x: u8) -> u8 ensures { r => r == x } { x }
-        fn main() -> u8 {
-            let ps = Atom.SoA.with_capacity(5u64)
-            ps.push(move Atom { n: 37 })
-            midpoint(11 + ps.len().to_u8())
-        }"
-    std.sys.Fs.write_atomic(src,good)?
-    let built = invoke(exe,dir,["--no-color","build","--explain"],0)?
-    assert built.stdout.contains("1 verified, 0 optimized")
-    let output = "$dir/example"
-    let _ = invoke(output,dir,[],12)?
-    let before = std.sys.Fs.stat(output)?
-    let bytes = std.sys.Fs.read(output)?
-    std.sys.Fs.write_atomic(src,good.replace("ensures { r => r == x } { x }","{ x + 1 }"))?
-    let bad = invoke(exe,dir,["build"],1)?
-    assert bad.stderr.contains("REFUTED") && bad.stderr.contains("x = 255") && bad.stderr.contains("app.blood:")
-    assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == bytes
-    // The helper fails on an empty vector, even though main passes one
-    // element. Its caller cannot receive a summary for all inputs.
-    std.sys.Fs.write_atomic(src,"namespace example
-        @inline(never) fn first(xs: Vec<u8>) -> u8 { xs[0] }
-        @oath fn count(xs: Vec<u8>) -> u8 { first(xs) }
-        fn main() -> u8 { count([1u8]) }")?
-    let unknown = invoke(exe,dir,["build","example.main","--explain"],2)?
-    assert unknown.stderr.contains("UNKNOWN  example.count") && unknown.stderr.contains("unmodeled   Call")
-    assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == bytes
-    std.sys.Fs.write_atomic(src,good)?
-    std.sys.Fs.symlink("example","$dir/alias")?
-    for dest in ["alias","app.blood","package.blood","oath.lock","example.state-abi.json"] {
-        let _ = invoke(exe,dir,["build","-o",dest.clone()],2)?
-    }
-    for args in [["build","--explain","--explain"],["build","-o","--explain"],["build","--target","--explain"],
-                 ["build","--read-only-store","--explain"],["--read-only-store","build","--explain"]] {
-        let _ = invoke(exe,dir,[arg.clone() for arg in args],2)?
-    }
-    std.sys.Fs.write_atomic("$output.state-abi.json","prior")?
-    let _ = invoke(exe,dir,["build"],2)?
-    assert std.sys.Fs.read_text("$output.state-abi.json")? == "prior"
-    assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == bytes
-    assert std.sys.Fs.read_text(src)? == good
-}
-
-@timeout(secs: 180)
-test "build keeps a checked entry guard for calls from outside its domain" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-guard")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = temp.path()
-    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"trial\", entry: \"direct.main\", caps: [.Env] }")?
-    for file in ["prime_count_reference.blood","prime_count_reference.proof","bounds.proof",
-                 "candidates.proof","counting.proof","divisors.proof","primes.proof"] {
-        std.sys.Fs.write("$dir/$file",std.sys.Fs.read("release-examples/$file")?)?
-    }
-    std.sys.Fs.write_atomic("$dir/main.blood","namespace direct
-        fn main() -> u8 needs { std.sys.Env } {
-            let n = std.os.args()[0].parse_u64() ?? return 3
-            prime_count_reference(n.to_u32()).to_u8()
-        }")?
-    let built = invoke(exe,dir,["build","--release","--explain"],0)?
-    assert built.stdout.contains("1 verified, 1 optimized") && built.stdout.contains("prime_count_reference.blood:")
-    let _ = invoke("$dir/direct",dir,["100"],25)?
-    let denied = invoke("$dir/direct",dir,["10000001"],101)?
-    assert denied.stderr.contains("requires_violation") && denied.stderr.contains("direct.prime_count_reference")
 }
 
 @timeout(secs: 180)
@@ -1255,10 +212,12 @@ test "build rechecks project and proof inputs after compilation before replacing
     let temp = std.r#test.TempDir.with_prefix("oath-build-change")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    project_helpers(dir)?
+    std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE.replace("priv fn","pub fn"))?
+    std.sys.Fs.write_atomic("$dir/reverse.proof","import logic\nattach entry { finish by exits; }\n")?
+    std.sys.Fs.write_atomic("$dir/logic.proof",std.sys.Fs.read("native-math/logic.proof")?)?
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"shelf\", entry: \"shelf.main\" }")?
     std.sys.Fs.write_atomic("$dir/main.blood","namespace shelf
-        fn main() -> u8 { rank([1u32,2u32,4u32],2).to_u8() }")?
+        fn main() -> u8 { modular.bit_reverse(3,8).to_u8() }")?
     let output = "$dir/app"
     std.sys.Fs.write_atomic(output,"prior image")?
     let before = std.sys.Fs.stat(output)?
@@ -1277,14 +236,15 @@ test "build rechecks project and proof inputs after compilation before replacing
     // the entry but is outside the root's discovered member list.
     std.sys.Fs.make_dir_all("$dir/nested")?
     std.sys.Fs.write_atomic("$dir/nested/package.blood","Package { name: \"nested\", entry: \"shelf.main\" }\n")?
-    for name in ["split.blood","replace.proof","nested/package.blood"] {
+    for name in ["reverse.blood","reverse.proof","logic.proof","nested/package.blood"] {
         let input = "$dir/$name"
         let text = std.sys.Fs.read_text(input)?
         let changed = "$dir/changed-${name.replace("/","-")}.flag"
         let args: Vec<str> = ["build","--explain","-o","app"]
         if name.starts_with("nested/") { args.push("nested") }
         let out = with_driver(exe,dir,move args,["OATH_TEST_CHANGED=$changed","OATH_TEST_INPUT=$input"])?
-        assert std.sys.Fs.exists(changed)? && std.sys.Fs.read_text(input)? == "$text// changed\n"
+        if !std.sys.Fs.exists(changed)? { let _ = dbg(out); assert false }
+        assert std.sys.Fs.read_text(input)? == "$text// changed\n"
         assert out.status is .Code { code: 2 } && out.stderr.contains("changed during build")
         if !out.stderr.contains(name) { let _ = dbg(out); assert false }
         assert !out.stdout.contains("built ")

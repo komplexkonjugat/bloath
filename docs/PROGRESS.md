@@ -86,7 +86,7 @@ the reference again before updating the pin.
   storage layout, split dispatcher and cleanup path remains open.
 - **Pure-Blood proof kernel (`kernel/core/`).**
   `oath_kernel` has 620 lines of code in seven files, with no dependencies.
-  It uses `OKS1`/`OMS1`/`OKP1`/`OKC1` envelopes, Compact Codecs C and D, cross-goal
+  It uses `OKS1`/`OKP1`/`OKC1` envelopes, Compact Codecs C and D, cross-goal
   DAG sharing and a single proof graph format for `bloath proof`.
   All 10 math corpus roots (`foundations`, `addition`, `order`, `unsigned`,
   `loops`, `words`, `invariants`, `radix`, `mersenne`, `combined`) and all 5
@@ -132,8 +132,8 @@ the reference again before updating the pin.
   structurally certified fallback.
 - The [independent Lean reference checker](../lean/README.md) exposes both
   target checks. The pure Lean `oath-inventory` checks the exported theorem
-  inventory. The [sandboxed comparator](../lean/README.md#six-kernel-comparison)
-  checks 32 selected constructive statements with six kernels.
+  inventory. The [acceptance comparison](../lean/README.md#acceptance-comparison)
+  originally covered 32 selected constructive statements.
 
 ### 0.7.5: Blood 0.0.27 support
 
@@ -291,13 +291,13 @@ permitted input. A local safety proof covers only the named checks.
 |---|---|
 | [Inline contract](BRIDGE.md) | Link the function, match the ordered clauses to the compiled branches, compare the complete reconstructed statements and check every definition and proof. |
 | [oath manifest](OATHS.md#review-the-oath) | Check the approved hash, definitions, implementation and admission. For [read-only inputs](SLICES.md), distinguish unconditional safety from the condition for an exact result. Reconstruct the actual linked helper when reusing its proof. |
-| [Substitution with oath manifests](OATHS.md#check-a-substitution) | Check both roots and the equality theorem in one ordered graph under the same oath hash. Confirm both admissions. |
-| [Blood reference](../oath/reference_replay.blood) | Match the word types and the written interval to the entry branches. Require a finite normal run on each side with a common return value for every permitted input. Evaluate both at admission. |
+| [Pinned substitution](OATHS.md#check-a-substitution) | Reopen the reference in `oath.lock`, match the approved oath hash and check the candidate against that reference. |
+| [Blood reference](../oath/reference_cli.blood) | Match the word types and the written interval to the entry branches. Require a finite normal run on each side with a common return value for every permitted input. Evaluate both at admission. |
 | [Local safety](../oath/safety.blood) | Reconstruct the entry bounds, transfers, incoming edges including loop backedges, and the condition at each selected instruction. Check the arithmetic proof terms and require all caller obligations to be discharged before editing. |
 | [Standalone Check](PROOFS.md) | Check the mathematical statements and certificate in an ordered module or graph. Source Replay additionally establishes the binding to the linked program. |
 
 To confirm a counterexample, `blood.eval` must reproduce the violation.
-A [direct counterexample](../oath/reference_replay.blood) also requires a
+A [pinned counterexample](../oath/pinned_counter.blood) also requires a
 proof of normal termination of the reference on **its entire interval**.
 The reference supplies the expected result at the proposed input.
 A trapping or nonterminating reference, a pin mismatch, an empty domain,
@@ -344,36 +344,33 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
 `nanoda` rechecks the exported theorems and their dependencies.
 
 - **[Calculus and checkers](../lean/README.md#what-is-proved).** The
-  formalization proves confluence, typed preservation, consistency
-  under checked extensions, sound acceptance by `checkModule` and
-  `checkGraph`, and [relocation of imported declarations](../lean/README.md#checked-imports-and-relocation).
+  formalization proves that an accepted graph establishes the requested
+  result under its remaining external assumptions. A closed graph has none.
+  The proofs include [relocation of imported declarations](../lean/README.md#checked-imports-and-relocation).
 - **[Execution](../lean/README.md#scalar-bir-adequacy).** Given a checked
   proof, independent validation of the serialized BIR and the required
   interpretation, the theorems derive finite executions in the formal
   machine. They cover loops, direct recursion, [words](../lean/README.md#fixed-width-operations),
   [owned byte arrays](../lean/README.md#owned-arrays-and-prime-counting),
   [read-only views and calls](../lean/README.md#immutable-views-and-calls).
-- **[Reading the specification](../lean/README.md#from-a-checked-graph-to-an-optimized-program).**
-  For supported mathematical oaths, the checker follows the selected
-  definitions through their types and bodies. Every dependency used
-  to determine a public result must be transparent. For a Blood
-  reference it reconstructs the two executions directly. Independent
-  termination witnesses allow the algorithms to take different numbers
-  of steps. A validated disagreement excludes every accepted agreement
-  proof for those programs and that oath.
+- **[Reading the specification](../lean/OathKernel/Adequacy/Specification.lean).**
+  The consumer selects the contract, bounded mathematical result or
+  Blood reference before reading the certificate. For a reference, both
+  linked entries must return the same word throughout the selected
+  interval. Their executions may take different numbers of steps.
 - **[Preservation](../lean/README.md#batch-preservation).** The
   v33 decoder retains instruction locations for the whole batch. Normal termination of the original rules
   out a failing guard on every reachable visit, including after a loop
   back edge or a return to a caller. The edited run reaches the same
   states and result. [Release correspondence](../lean/Oath/BIR/Release.lean)
   binds both versions to the selected library links.
-- **[Entry denial](../lean/Oath/BIR/EntryDenial.lean).** For `u8`,
-  `u16`, `u32` and `u64`, [Validate.directEdit](../lean/Oath/BIR/Preservation.lean)
-  combines in-domain preservation with the behavior on every excluded
-  word. Both versions reach the same `RequiresViolation` at the same
-  origin before visiting any edit.
-  [Immutable.Total.adequate](../lean/Oath/BIR/Generic/ImmutableTotal.lean)
-  covers the read-only export on every represented call.
+- **[Entry denial](../lean/Oath/BIR/EntryDenial.lean).** Outside the
+  reference interval, [`Result.export_denial`](../lean/OathKernel/Adequacy/Refusal.lean)
+  requires coverage of the implementation's own exported entry. With
+  that coverage the edit preserves rejection of excluded inputs.
+  For read-only views, [`native_immutable_total`](../lean/OathKernel/LoopsAdequacy/Views.lean)
+  establishes a return on every eligible input given the linked helper,
+  admission witness, local progress argument and successful Replay.
 - **[Simultaneous edits](../lean/Oath/BIR/Generic/Batch.lean).** The v33
   reader handles 128 operation tags and six terminators. The [machine](../lean/Oath/BIR/Generic/Machine.lean)
   tracks scoped memory and loans. Unmodeled instructions make open
@@ -610,13 +607,13 @@ execution still depend on the caller and platform.
 
 | Assumption | Exact definition or boundary | Independent check | Remaining exposure |
 |---|---|---|---|
-| Specification intent | The contract, pinned oath, reference, domain and required observations describe the intended behavior. | Review the [definitions and oath hash](OATHS.md#what-identifies-the-result); check the admission witness and test disputed points. | Agreement with a mistaken reference still permits its mistakes. A witness establishes a nonempty domain. |
+| Specification intent | The contract, pinned oath, reference, domain and required observations describe the intended behavior. | Review the [definitions and oath hash](OATHS.md#what-identifies-the-result); check the admission witness and test disputed points. | Agreement with a mistaken reference still permits its mistakes. An admission witness establishes a nonempty domain. |
 | Language and machines | The formal [Blood fragment](../lean/Oath/Source.lean), [BIR v33 machine](../lean/Oath/BIR/Generic/Machine.lean), [Wasm semantics](../lean/Oath/Wasm/Step.lean) and [x86-64 ISA semantics](../lean/Oath/X64/Step.lean) specify the intended operations, traps and allowed choices. | Independent soundness proofs connect these definitions. Differential tests compare executions with Blood, engines and hardware. | Theorems about a definition cannot establish that the definition matches every external implementation or the ISA manual. |
-| Proof kernels | Lean 4.37.1 checks the formalization; `nanoda` 0.4.31 rechecks the [selected exports](#tested) with only `propext` and `Quot.sound` permitted. | [Six-kernel comparison](../lean/README.md#six-kernel-comparison) on 32 constructive statements, including a separate, hash-checked `Init` build. | Correct execution of checking binaries, toolchains and sandbox. The comparison covers only its listed statements. |
+| Proof kernels | Lean 4.37.1 checks the formalization; `nanoda` 0.4.31 rechecks the [selected exports](../lean/README.md#independent-kernel-check) with only `propext` and `Quot.sound` permitted. | The [acceptance comparison](../lean/README.md#acceptance-comparison) checks 45 statements with five independent checkers across six configurations. | Correct execution of checking binaries, toolchains and sandbox. The comparison covers only its listed statements. |
 | Theorem selection and export | [`Audit.lean`](../lean/Audit.lean), [`Refusal.lean`](../lean/Refusal.lean) and [`External.lean`](../lean/External.lean) select roots. `leanexport` serializes their closures. | [`oath-inventory`](../lean/Inventory.lean) checks names, statements, dependencies and axioms against [`lean/theorems.tsv`](../lean/theorems.tsv). The comparator checks its own [list](../lean/comparator.json). | Review which properties were selected, their hypotheses, the inventory and the exporter. Unselected properties gain no guarantee. |
 | Input capture and hashing | The consumer chooses the checkout, pin, entry, toolchain, files, digest algorithm and expected identities. | Compare actual files, recompute digests, reconstruct the source closure, check the exact delivered bytes and recheck before publication. | File access, input identification, hash implementation and collision resistance, honest approval of the pin, and no replacement after checking. |
 | Blood driver and evaluator | [Selection](../oath/selection.blood), lowering, linking, contract matching, translation of obligations and `blood.eval` admissions and failures. | The independent Lean reference checker reconstructs supported BIR executions and pointwise failures. Final-binary Replay also checks supported source lowering and target translation. | Ordinary Replay relies on these Blood implementations. Ordinary `build` also relies on code generation and linking. Compiled checks depend on their compiler and runtime. |
-| Graph reader | The outer reader at [`proof/graph.blood`](../proof/graph.blood) parses OKS1/OMS1/OKP1 framing, identity, imports, bounds and nested records before kernel checking. | [Independent reader](../lean/Oath/BIR/KernelWire.lean) and paired refusal tests. | Framing, hashing and reification are separate from the kernel's judgment on decoded terms. |
+| Graph reader | Bloath decodes the [statement](../declarative/statement.blood) and the [certificate](../declarative/payload.blood) against the consumer's selected job. | [Independent Lean reader](../lean/OathKernel/Native/Wire.lean) and [paired refusal tests](../lean/Checks/NativeWireTests.lean). | Correct framing, hashing and selection of the intended inputs. |
 | Pure-Blood Proof Kernel | [`oath_kernel`](../kernel/core/) has 620 lines of code in seven locked production files for proof graphs, Compact Codecs C/D and structured zero-`.proof` cuts. The kernel has zero runtime capabilities. | Fresh checks from the fixed signature, independent Lean soundness proofs, `Corpus.lean` and `StructuredGates.lean` parity checks, and differential tests. | Correct implementation of decoding, arena operations, conversion and budgets. Implementation equivalence remains unproved. |
 | Wasm32 caller | Supply [one bit pattern per parameter](../lean/Oath/Wasm/Replay/Source.lean), each in `0 .. 2^width - 1`. LLVM uses the declared Wasm word types; structural entries take `i64` words. For four-byte slices in the [release model](../lean/Oath/BIR/Generic/ReleaseDomain.lean), `n <= 536870911`, unsigned `base + 4*n < 2^32` and `n = 0 ∨ base != 0`. | Check argument widths, alignment, initialized readable ranges, lifetime, separation and the target layout. | For other layouts recompute stride, alignment, bounds and available address space. A valid integer extent alone gives no memory access rights. |
 | Wasm32 installation | Fresh, private linear memory with room for data, live buffers and stack **before** entry preconditions run. Structural calls reserve `[0,16)` for the trap record. The LLVM profile assumes no writable reservation or trap channel. Never reuse an instance after a trap. | [Module and entry checks](../lean/Oath/Wasm/Replay/Validate.lean), WABT validation and execution tests. | The host supplies stack, memory and any contracted allocator or services. Allocation can fail. The engine, host runtime, OS and silicon must implement the model. |
@@ -684,7 +681,7 @@ run the [independent workflow](../.github/workflows/verify.yml):
 ```
 
 The optional live target tests (`OATH_X64_LLVM=1` and `OATH_WASM_TOOLS=1`)
-require Clang, LLD, `wasm-ld`, WABT and Node. For the [six-kernel comparison](../lean/README.md#six-kernel-comparison),
+require Clang, LLD, `wasm-ld`, WABT and Node. For the [acceptance comparison](../lean/README.md#acceptance-comparison),
 run `lean --run Verify.lean --comparator` separately in `lean/` with
 the same environment and bubblewrap available. This starts a clean
 build. To include the live target checks in the Blood integration suite,
