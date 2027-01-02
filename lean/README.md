@@ -29,8 +29,8 @@ The [offline walkthrough](../docs/OFFLINE.md) generates the two native
 certificates for `example.midpoint` in `../mean/`. For those files:
 
 ```sh
-"$check" --native-okc1 ../mean/entry.oks ../mean/entry.okc
-"$check" --native-okp1 ../mean/entry.oks ../mean/entry.okp
+"$check" --okc1 ../mean/entry.oks ../mean/entry.okc
+"$check" --okp1 ../mean/entry.oks ../mean/entry.okp
 ```
 
 Both require the consumer's statement and a closed graph. With no
@@ -42,21 +42,19 @@ is part of the identity. Selecting the view role alone adds no execution
 theorem about a particular read.
 
 For the [library exports](../docs/OFFLINE.md#check-the-native-library-exports),
-use the graph charge printed by `--okc`:
+check the certificate against the statement, then check the compact
+streams against the independent graph pin:
 
 ```sh
 name=../library/slices_interval
-"$check" --native-okc1 "$name.oks" "$name.okc"
-bill=$("$check" --okc "$name.okc")
-ticks=$(printf '%s\n' "$bill" | sed -n 's/^CHECKED .* frames, \([0-9][0-9]*\) ticks, residual 0,.*/\1/p')
-test -n "$ticks"
-"$check" --compact "$name.pin" "$name.1" "$name.2" --fuel "$ticks"
+"$check" --okc1 "$name.oks" "$name.okc"
+"$check" --compact "$name.pin" "$name.1" "$name.2"
 ```
 
-`--okc` checks the package by itself. `--compact` compares the expanded
-public stream with the supplied fixed pin and checks the graph at the
-given budget. Exact fuel suffices; one tick less must fail. `--fuel`
-comes last and cannot exceed 16,000,000. [Codec.checked](OathKernel/Codec.lean)
+`--compact` compares the expanded public stream with the supplied fixed
+pin and reports the graph charge. Repeat with `--fuel N` at the end.
+Exact fuel suffices; one tick less must fail. The limit is 16,000,000
+ticks. [Codec.checked](OathKernel/Codec.lean)
 relates a successful compact Check to fixed streams and the same tick
 charge. Inspecting the package cannot establish the consumer's choice
 of pin.
@@ -319,7 +317,7 @@ establishes none of these preservation results.
 ## Counterexample Replay
 
 [Replay](OathKernel/Replay/) provides a separate [point checker](OathKernel/Replay/Counter.lean).
-`--native-ocv` reads OCV1 for a contract point, OCV2 for a typed scalar
+`--ocv` reads OCV1 for a contract point, OCV2 for a typed scalar
 point and OCV3 for arguments that can include views. The consumer fixes
 the linked image, entry, platform, binding, point and observation.
 OCV2 and OCV3 include a statement and proof for the point request.
@@ -341,8 +339,8 @@ from the delivered bytes. The target check separately validates translation
 of the export. For the [native directory layout](../docs/OFFLINE.md#native-oks1-delivery):
 
 ```sh
-"$check" --native-wasm "$wasm_pin" "$wasm_bundle"
-"$check" --native-x64 "$native_pin" "$native_bundle"
+"$check" --wasm "$wasm_pin" "$wasm_bundle"
+"$check" --x64 "$native_pin" "$native_bundle"
 ```
 
 LLVM is the default. For a structural delivery append `--structural`.

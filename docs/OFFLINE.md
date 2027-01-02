@@ -6,10 +6,10 @@ Choose the check according to the question you need to answer:
 
 | Question | Inputs | Command |
 |---|---|---|
-| Does the certificate close this pinned graph? | Reviewed native `.oks` and matching `.okp` or `.okc` | `oath-replay --native-okp1` or `--native-okc1` |
+| Does the certificate close this pinned graph? | Reviewed native `.oks` and matching `.okp` or `.okc` | `oath-replay --okp1` or `--okc1` |
 | Is this still the obligation of the selected Blood source? | Source, entry, mode, any pinned inputs and the certificate | `bloath replay` |
-| Do these two linked scalar entries agree on the reference interval? | Both BIR images, entries, interval, admission witness, oath hash and native pair | `oath-replay --native-okc1` with `--reference` |
-| Does this input reproduce a violation? | Selected BIR, point, binding and `.ocv` | `oath-replay --native-ocv` |
+| Do these two linked scalar entries agree on the reference interval? | Both BIR images, entries, interval, admission witness, oath hash and native pair | `oath-replay --okc1` with `--reference` |
+| Does this input reproduce a violation? | Selected BIR, point, binding and `.ocv` | `oath-replay --ocv` |
 | Does the delivered binary implement the selected export? | Target-specific public inputs and delivery | `bloath-e2ev` or an independent [Lean target check](#check-a-delivered-binary) |
 
 **Check** accepts a certificate against the consumer's pinned inputs.
@@ -22,7 +22,8 @@ standalone Check alone cannot identify the intended source.
 For the project CLI, keep `bin/bloath`, its matching `bin/std-store-oath`
 and the other files in the Blood distribution together. The distribution
 also includes the pure-Blood `bin/bloath-e2ev`. An independent Lean build
-provides `oath-replay`. Use matching versions for the formats below.
+provides `oath-replay`. Use the 0.10.0 versions of both tools for these
+commands.
 
 For a source checkout, prepare the dependencies **before disconnecting**.
 The [bootstrap](../integration/build.blood) uses Blood 0.0.30 and installs
@@ -86,8 +87,8 @@ goal bill or the search cost measures a different operation.
 
 ```sh
 ticks=$(jq -er '.targets[0].jobs[] | select(.role == "target") | .total.ticks' mean/report.json)
-oath-replay --native-okp1 mean/entry.oks mean/entry.okp --fuel "$ticks"
-oath-replay --native-okc1 mean/entry.oks mean/entry.okc --fuel "$ticks"
+oath-replay --okp1 mean/entry.oks mean/entry.okp --fuel "$ticks"
+oath-replay --okc1 mean/entry.oks mean/entry.okc --fuel "$ticks"
 ```
 
 Both invocations check a closed graph. With no `--expect-oath`, Lean
@@ -268,17 +269,16 @@ pin and both codec D streams. For example:
 
 ```sh
 name=library/slices_interval
-oath-replay --native-okc1 "$name.oks" "$name.okc"
-oath-replay --okc "$name.okc"
+oath-replay --okc1 "$name.oks" "$name.okc"
 ```
 
-`--okc` inspects the package on its own and reports frames, ticks,
-residuals and compact lengths. To repeat the compact Check with exactly
-the reported fuel, extract the tick count:
+`--compact` checks the two streams against the fixed pin and reports
+frames, ticks and residuals. Use the reported charge to repeat the Check
+with exactly that much fuel:
 
 ```sh
-bill=$(oath-replay --okc "$name.okc")
-ticks=$(printf '%s\n' "$bill" | sed -n 's/^CHECKED .* frames, \([0-9][0-9]*\) ticks, residual 0,.*/\1/p')
+bill=$(oath-replay --compact "$name.pin" "$name.1" "$name.2")
+ticks=$(printf '%s\n' "$bill" | sed -n 's/^CHECKED compact .* frames, \([0-9][0-9]*\) ticks, residual 0$/\1/p')
 test -n "$ticks"
 oath-replay --compact "$name.pin" "$name.1" "$name.2" --fuel "$ticks"
 ```
@@ -300,7 +300,7 @@ the invocation is:
 
 ```sh
 entry=oath_input:example.packet_channels
-oath-replay --native-okc1 statements.oks proof.okc \
+oath-replay --okc1 statements.oks proof.okc \
   --reference ref.bir impl.bir --reference-entry "$entry" --entry "$entry" \
   --domain 0:255 --witness 4 --expect-oath "$approved"
 ```
@@ -312,7 +312,7 @@ binds the two entry names, admission witness and statement. A project
 ## Replay a counterexample
 
 The [native point reader](../lean/OathKernel/Replay/Counter.lean) checks a
-specific observation on the selected image. Use `--native-ocv` and the
+specific observation on the selected image. Use `--ocv` and the
 consumer's `--entry`, `--platform`, `--binding` and `--point`, followed
 by the mode below. These are the inputs used by the native Replay tests:
 
@@ -352,9 +352,9 @@ target pair. The pure-Blood `--oks1` route checks LLVM output.
 
 ```sh
 bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle" --oks1
-oath-replay --native-wasm "$wasm_pin" "$wasm_bundle"
+oath-replay --wasm "$wasm_pin" "$wasm_bundle"
 bloath-e2ev --native-ground "$native_pin" "$native_bundle" --oks1
-oath-replay --native-x64 "$native_pin" "$native_bundle"
+oath-replay --x64 "$native_pin" "$native_bundle"
 ```
 
 For a structural delivery the Lean modes take `--structural` after the

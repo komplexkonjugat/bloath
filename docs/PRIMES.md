@@ -140,7 +140,7 @@ and a fresh output directory:
 mkdir prime-artifacts
 OATH_NATIVE_MATH_OUT="$PWD/prime-artifacts" BLOOD_NO_VERDICT_CACHE=1 \
   blood test native-math/batch_b_tests.blood --engine native --show-output
-oath-replay --native-okc1 prime-artifacts/primes.oks prime-artifacts/primes.okc
+oath-replay --okc1 prime-artifacts/primes.oks prime-artifacts/primes.okc
 ```
 
 This checks the arithmetic graph. The library has no attachment to the

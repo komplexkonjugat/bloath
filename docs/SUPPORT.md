@@ -154,11 +154,11 @@ even a locally falsified expression may have unknown reachability.
 
 The independent checker needs the selected BIR, entry, platform, binding,
 input and expected observation. Supply them from the consumer's request.
-For the contract case in the [native Replay tests](../lean/Checks/NativeReplayGate.lean),
-`input.bir` and `evidence.ocv` are the corresponding files:
+For the contract case in the [Replay tests](../lean/Checks/NativeReplayGate.lean),
+save the linked image as `input.bir` and the counterexample as `case.ocv`:
 
 ```sh
-oath-replay --native-ocv evidence.ocv input.bir \
+oath-replay --ocv case.ocv input.bir \
   --entry example:example.run_start --platform x86_64-unknown-linux-gnu \
   --binding 814e567321a926eeb92bf29ba88f86202b2021cc549574a8c72bfb6bede74afb \
   --point '[101]' --contract
