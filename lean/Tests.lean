@@ -82,38 +82,62 @@ private def nativeTests (bin : System.FilePath) : IO Unit := do
     let status ← child.wait
     unless status == 0 do throw (IO.userError s!"lake {args} exited {status}")
 
-def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
-  if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")
-  let bin := (← IO.appPath).parent.getD "." / "oath-replay"
-  let r : Runner := ⟨dir,args[1]?.map fun cmd => (bin.toString,cmd)⟩
+private def gatesWasm (bin : System.FilePath) (cmd : Option String) : IO Unit := do
   kernelTests bin
   nativeTests bin
-  Envelopes.tests
+  Envelopes.wasmAndSourceTests
   Checks.Wasm.Optimized.tests
   ScalarExecution.tests
   Checks.Wasm.Instructions.tests
+  Checks.Wasm.Fallback.tests cmd
+  Checks.Wasm.Replay.tests cmd
+
+private def x64SourceFast (bin : System.FilePath) (proofs cmd : Option String) : IO Unit := do
+  Envelopes.x64AndWireTests
   X64TrapCodes.tests
   X64Instructions.tests
-  Checks.Wasm.Fallback.tests args[1]?
   X64ReplayExec.tests
-  Checks.Wasm.Replay.tests args[1]?
-  Checks.Acceptance.tests args[1]?
-  Checks.AcceptanceGates.tests args[1]? bin
+  Checks.Acceptance.tests cmd
+  Checks.AcceptanceGates.tests cmd bin
   Multisite.tests
   Scalars.tests
   Checks.Source.ScalarTests.tests
   Checks.Source.ControlTests.tests
   Checks.Source.NumericTests.tests
-  Checks.Source.AggregateTests.tests
-  Checks.Source.ComposeTests.tests
   Checks.Source.Evaluation.tests
-  SafetyPlans.tests r
   Arrays.tests
   Storage.tests
   Aggregates.tests faultBytes
   CallStack.tests faultBytes
   Floats.tests faultBytes
   Simd.tests faultBytes
-  if let some path := args.head? then
-    Arrays.distribution path args[1]?
+  if let some path := proofs then Arrays.distribution path cmd
+
+def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
+  let list := args == ["--list-suites"]
+  let (selected,paths) := match args with
+    | "--suite" :: name :: rest => (some name,rest)
+    | _ => (none,args)
+  unless list || (paths.length ≤ 2 && !paths.any (·.startsWith "--")) do
+    throw (IO.userError "usage: oath-tests --list-suites | [--suite NAME] [PROOFS_DIR [BLOATH]]")
+  let bin := (← IO.appPath).parent.getD "." / "oath-replay"
+  let cmd := paths[1]?
+  let r : Runner := ⟨dir,cmd.map fun exe => (bin.toString,exe)⟩
+  -- Listing, selecting, and the complete local run share one registry.
+  let suites : List (String × IO Unit) := [
+    ("gates-wasm",gatesWasm bin cmd),
+    ("x64-source-fast",x64SourceFast bin paths.head? cmd),
+    ("source-agg-mem",Checks.Source.AggregateTests.testsMemory),
+    ("source-agg-vec",Checks.Source.AggregateTests.testsAggregate),
+    ("source-compose",Checks.Source.ComposeTests.tests),
+    ("safety-plans",SafetyPlans.tests r)]
+  if list then
+    for (name,_) in suites do IO.println name
+    return
+  if let some name := selected then
+    let some (_,run) := suites.find? (·.1 == name) | throw (IO.userError s!"unknown suite: {name}")
+    run
+    IO.println s!"Checked suite {name}"
+    return
+  for (_,run) in suites do run
   IO.println "Checked OathKernel, BIR, Source, Wasm, x86-64 and acceptance suites"

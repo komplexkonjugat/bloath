@@ -90,7 +90,7 @@ def x64Tests : IO Unit := do
     require "ELF64: Blood cdylib twice" (X64Elf.bloodTwice (← IO.FS.readBinFile path).data)
   IO.println "Checked ELF64 exports, immutable spans, relocations and branch boundaries"
 
-def tests : IO Unit := do
+def wasmAndSourceTests : IO Unit := do
   DirectResults.tests
   Source.tests
   Wasm.tests
@@ -102,6 +102,8 @@ def tests : IO Unit := do
   Wasm.Complete.tests
   Wasm.LLVM.tests
   Wasm.Loops.tests
+
+def x64AndWireTests : IO Unit := do
   x64Tests
   X64Tests.tests
   X64Exec.tests
@@ -159,5 +161,9 @@ def tests : IO Unit := do
       ("branch target",356,5),("callee id",390,2),("argument register",393,10),
       ("argument convention",394,3),("missing Library plan",30,1)] do
     refuse name (b.set i v)
+
+def tests : IO Unit := do
+  wasmAndSourceTests
+  x64AndWireTests
 
 end Checks.Envelopes
