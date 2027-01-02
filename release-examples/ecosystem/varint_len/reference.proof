@@ -1,10 +1,2 @@
-import loops
-import normalize
-import invariants
-
-attach entry := fn(v,h) =>
-    let fit = in_domain64(v,h);
-    let run = fn(f: Nat) => visits(And(Nat,Nat),stride_step(64,7),f,pair(1,v));
-    let ok = stride_loop(64,v,6,7,9,1,fit,refl,refl,refl,refl);
-    let p: pow2(7) == 128 = by_word;
-    rw(fit,symm(p),substitute(1+stride_count(7,9,shr(saturate(64,v,6),7)),run,run,ok,ok))
+// The reference must terminate and return normally even at the largest input.
+attach entry { finish by exits; }
