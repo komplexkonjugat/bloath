@@ -19,7 +19,7 @@ test "verification phases preserve the local commands and split one distribution
     assert unit.len() == 6 && unit[1] == full[2] && unit[2] == full[3] && unit[3] == full[4]
     assert std.text.join(unit[4]," ") == "test kernel declarative native-math proofcli prover oath --engine native --timeout 240 --all-errors --json"
     assert fast[2].contains("declarative/parser_tests.blood")
-    assert unit[2].contains("declarative")
+    assert std.text.join(unit[2]," ") == "test kernel prover --engine vm --timeout 120 --all-errors --json"
     for step in [full[2].clone(),full[5].clone(),unit[1].clone(),unit[4].clone()] {
         assert step.contains("declarative") && step.contains("native-math") && !step.contains("proof")
     }
@@ -42,8 +42,8 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("111","110")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","482")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","483")) is .Some
+    assert summary("native",row.replace("vm","native").replace("111","734")) is .None
+    assert summary("native",row.replace("vm","native").replace("111","735")) is .Some
     let focused = row.replace("vm","native").replace("111","25")
     assert summary("native",focused,.Fast) is .Some
     assert summary("native",focused.replace("25","24"),.Fast) is .None

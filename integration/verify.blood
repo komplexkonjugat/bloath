@@ -7,6 +7,9 @@ namespace verify
 @derive(Copy)
 enum Phase { Full, Fast, Unit, Integration, Bench }
 
+const UNIT_MIN: u64 = 595
+const INTEGRATION_MIN: u64 = 140
+
 fn parse_phase(options: Vec<str>) -> Option<Phase> {
     if options.len() == 0 { return .Some(.Full) }
     if options.len() != 1 { return .None }
@@ -37,10 +40,10 @@ fn summary(action: str, json: str, phase: Phase = .Full, pure: bool = false) -> 
     if engine != action || (engine != "vm" && engine != "native") { return .None }
     let minimum = if pure { 9u64 } else if engine == "vm" { 111u64 } else {
         match phase {
-            .Full => 483u64
+            .Full => UNIT_MIN + INTEGRATION_MIN
             .Fast => 25u64
-            .Unit => 595u64
-            .Integration => 140u64
+            .Unit => UNIT_MIN
+            .Integration => INTEGRATION_MIN
             .Bench => return .None
         }
     }
@@ -66,7 +69,7 @@ fn commands(phase: Phase) -> Vec<Vec<str>> {
                     "oath/build_tests.blood","integration/verify_tests.blood","--engine","native","--timeout","60","--all-errors","--json"])
     }
     if phase is .Full || phase is .Unit {
-        steps.push(["test","kernel","declarative","prover","--engine","vm","--timeout","120","--all-errors","--json"])
+        steps.push(["test","kernel","prover","--engine","vm","--timeout","120","--all-errors","--json"])
         steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
         let native: Vec<str> = ["test","kernel","declarative","native-math","proofcli","prover","oath"]
         if phase is .Full { native.push("integration") }
