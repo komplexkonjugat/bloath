@@ -46,6 +46,20 @@ priv fn Checker.transition_step(mut c: Checker, fold: u32) -> Option<u16> {
     if result == 65535 { .None } else { .Some(result) }
 }
 
+// The same passing guard often occurs once per iteration. Prove its
+// continuation law once with a free tail, then instantiate that tail.
+priv fn Checker.pass_law(mut c: Checker, cell: u32, projection: u32) -> Option<u16> {
+    let tail = c.d.add(.Var(59))
+    let at = c.d.add(.Fork(cell,tail))
+    let fold = c.d.progress(at)
+    let p = c.transition_step(fold) ?? return .None
+    let top = c.d.add(.Top)
+    let pass = c.reduce(top,c.conclusion(p).b)
+    let step = c.trans(p,pass)
+    if step == 65535 { return .None }
+    .Some(c.lift_eq(step,projection))
+}
+
 // Work backwards, retaining the empty fold's actual missing-exit value.
 // Only an earlier stopping branch can make that value unreachable.
 fn Checker.progress_field(mut c: Checker, fold: u32, left: bool) -> Option<u16> {
@@ -56,11 +70,15 @@ fn Checker.progress_field(mut c: Checker, fold: u32, left: bool) -> Option<u16> 
     let projection = c.d.field(left,var)
     let project = c.field_law(left) ?? return .None
     let same = c.constant_choice() ?? return .None
+    let passes = Map.new<u32,u16>()
     let stack: Vec<u32> = []
     let trace = f.a
     while c.node(trace).op == 2 {
         if stack.len() >= oath_kernel.CAP { return .None }
         stack.push(c.d.progress(trace))
+        let cell = c.node(c.node(trace).a)
+        if cell.op != 2 { return .None }
+        if c.node(cell.a).op == 0 { trace = c.d.bit(false); break }
         trace = c.node(trace).b
     }
     let end = c.d.progress(trace)
@@ -70,16 +88,24 @@ fn Checker.progress_field(mut c: Checker, fold: u32, left: bool) -> Option<u16> 
         let id = stack.pop() ?? return .None
         if !c.s.enter() { return .None }
         c.s.depth -= 1
+        let at = c.node(c.node(id).a)
+        if c.node(c.node(at.a).a).op == 2 {
+            let law = passes.get_cloned(at.a) ?? {
+                let i = c.pass_law(at.a,projection) ?? return .None
+                passes.insert(at.a,i)
+                i
+            }
+            let more = c.specialize(law,59,at.b)
+            tail = c.trans(more,tail)
+            if tail == 65535 { return .None }
+            continue
+        }
         let p = c.transition_step(id) ?? return .None
         let n = c.node(c.conclusion(p).b)
-        if c.node(n.a).op is 0 | 2 {
+        if c.node(n.a).op == 0 {
             let step = c.reduce(top,c.conclusion(p).b)
             let here = c.trans(p,step)
-            if c.node(n.a).op == 0 { tail = c.component_eq(here,left) }
-            else {
-                let more = c.lift_eq(here,projection)
-                tail = c.trans(more,tail)
-            }
+            tail = c.component_eq(here,left)
         } else {
             let q = c.lift_eq(p,projection)
             let law = c.specialize(project,10,n.a)
