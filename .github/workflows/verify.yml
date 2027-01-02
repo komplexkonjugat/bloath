@@ -194,22 +194,165 @@ jobs:
             build/goals/
           if-no-files-found: error
 
-  lean-certify:
-    needs: build-dist
+  # Build alongside Blood. Use the Git tree (including paths and modes) so
+  # deleting or renaming a module always invalidates its compiled imports.
+  lean-build:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
-    env:
+    env: &lean-env
       LEAN_NUM_THREADS: "2"
+    outputs:
+      artifact: ${{ steps.pack.outputs.artifact }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - *checkout
+      - &lean
+        uses: ./.github/actions/setup-lean
+        with:
+          cache-build: 'false'
+      - name: Identify the pinned toolchain and Lean source tree
+        id: source
+        run: |
+          test "$(lean --githash)" = 6be762c4573d467cf3159beda61a8e74cc269a36
+          tree=$(git rev-parse HEAD:lean)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: lake
+        with:
+          path: lean/.lake/build
+          key: lake-tree-linux-${{ runner.arch }}-${{ steps.source.outputs.tree }}
+      - name: Start clean unless the entire source tree matches
+        if: steps.lake.outputs.cache-hit != 'true'
+        working-directory: lean
+        run: lake clean
+      - name: Build the full target list from Verify.lean
+        working-directory: lean
+        run: |
+          lake build Oath OathKernel Checks.AxiomAudit Oath.BIR.Counting Oath.BIR.Validate \
+            Checks.{Views,Multisite,Scalars,Arrays,Storage,Aggregates,CallStack,Floats,Simd} \
+            Checks.{Certificates,LoopCertificates,CallCertificates,SafetyPlans,ReleaseCases,WordCases} \
+            Checks.Wasm Checks.Wasm{Execution,Structural,Linear,Heap,Float,Wrappers,Complete} \
+            Checks.Wasm{LLVM,LLVMLoops,LLVMOptimized,Fallback,Replay} \
+            Checks.X64{Elf,Decode,Machine,Vector,ABI,Structural,Storage,Heap,Numeric,Shared} \
+            Checks.X64{LLVM,Loops,Calls,Fallback,Replay} Checks.NativeWireTests \
+            Checks.{Expressiveness,ScalarAdequacy,LoopsAdequacy}Gate \
+            oath-replay-gate oath-replay oath-tests oath-inventory
+      - name: Pack the build before any Refusal kernel replay
+        id: pack
+        run: |
+          test ! -e lean/.lake/build/lib/lean/Refusal.olean
+          tar -I 'zstd -T0 -1' -cf "$RUNNER_TEMP/lean.tar.zst" lean/.lake/build
+          echo "artifact=lean-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/lean.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/lean.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # The comparator builds its own disposable project from source.
+  lean-comparator:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - *lean
+      - name: Install bubblewrap for the sandboxed comparison
+        run: |
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Compare acceptance statements and check all six configurations
+        working-directory: lean
+        run: LEAN_NUM_THREADS=1 lean -DwarningAsError=true --run Checks/AcceptanceComparator.lean
+
+  lean-audit:
+    needs: lean-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - *lean
+      - &download-lean
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.lean-build.outputs.artifact }}
+          path: ${{ runner.temp }}
+      - &unpack-lean
+        name: Verify and restore the exact Lean build
+        id: restore-lean
+        env:
+          LEAN_SHA256: ${{ needs.lean-build.outputs.sha256 }}
+        run: |
+          echo "$LEAN_SHA256  $RUNNER_TEMP/lean.tar.zst" | sha256sum -c -
+          test ! -e lean/.lake/build
+          tar --zstd -xpf "$RUNNER_TEMP/lean.tar.zst"
+      - name: Audit operational imports, axioms, expressiveness and adequacy
+        working-directory: lean
+        run: |
+          lake env lean -DwarningAsError=true Checks/OperationalImports.lean
+          lake env lean -DwarningAsError=true -M 4096 Audit.lean
+          for gate in ExpressivenessGate ScalarAdequacyGate LoopsAdequacyGate; do
+            lake env lean -DwarningAsError=true --run "Checks/$gate.lean"
+          done
+
+  lean-external-nanoda:
+    needs: [lean-build, build-dist]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - *lean
+      - *download-lean
+      - *unpack-lean
+      - *download
+      - *unpack
+      # External.lean exports Refusal alongside the universal theorems.
+      - name: Replay Refusal in a fresh process below 3.5 GiB peak RSS
+        working-directory: lean
+        run: |
+          rss="$RUNNER_TEMP/refusal.rss"
+          unset OATH_PROOFS
+          lake env /usr/bin/time -o "$rss" -f '%M' \
+            lean -DwarningAsError=true -s 131072 -j 1 -M 4096 \
+            -o .lake/build/lib/lean/Refusal.olean Refusal.lean
+          peak=$(cat "$rss")
+          echo "Refusal: peak RSS $peak KiB"
+          [[ "$peak" =~ ^[0-9]+$ ]]
+          (( 10#$peak > 0 && 10#$peak < 3670016 ))
+      - name: Check the theorem inventory and dependency closure with nanoda
+        working-directory: lean
+        run: OATH_PROOFS=../build/bloath/proofs lean -DwarningAsError=true --run External.lean
+
+  lean-replay-and-tests:
+    needs: [lean-build, build-dist]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
     steps:
       - *checkout
       - uses: ./.github/actions/setup-blood
-      - uses: ./.github/actions/setup-lean
+      - *lean
       - *download
       - *unpack
-      - name: Build incrementally and rerun the audit, kernel smoke suite, standalone tests and nanoda
+      - *download-lean
+      - *unpack-lean
+      - name: Run standalone tests, live Blood vectors and oath-replay-gate
         working-directory: lean
-        run: lean --run Verify.lean --keep-lake --external ../build/bloath/proofs ../build/bin/bloath
+        run: .lake/build/bin/oath-tests ../build/bloath/proofs ../build/bin/bloath
+      # Once both builds are ready, report each independent failure.
       - name: Check and replay the border laws from the release example
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
         run: |
           set -eo pipefail
           for law in runs tiles; do
@@ -228,6 +371,7 @@ jobs:
             done
           done
       - name: Check the tile border against a definition and a Blood reference
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
         run: |
           set -eo pipefail
           src=build/border-project
@@ -268,6 +412,7 @@ jobs:
             exit 1
           fi
       - name: Replay the native tile border laws in both proof formats
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
         run: |
           set -eo pipefail
           # Native imports use one flat project directory plus the pinned math catalog.
@@ -285,3 +430,16 @@ jobs:
             --okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
             --okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"
+
+  # Keep the existing required status. Only a successful docs-only
+  # classification may skip certification, even if a prerequisite failed.
+  lean-certify:
+    needs: [changes, build-dist, lean-build, lean-comparator, lean-audit, lean-external-nanoda, lean-replay-and-tests]
+    if: always() && (needs.changes.result != 'success' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every certification job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length > 0 and all(.[]; . == "success")' <<< "$RESULTS"
