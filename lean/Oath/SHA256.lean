@@ -14,26 +14,27 @@ private def rounds : Array UInt32 := #[
   0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
   0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]
 
--- Stock UInt32 bitwise definitions use unbounded Nat.bitwise. Specify
--- precisely 32 digits here. Audit checks each compiler substitution
--- against the corresponding stock function for all inputs.
+-- Stock UInt32 bitwise definitions use unbounded Nat.bitwise. Compute
+-- precisely 32 digits in the constructive checker.
 namespace SHA256
 open BIR.Generic
 
 def word (op : Bool → Bool → Bool) (x y : UInt32) : UInt32 :=
   UInt32.ofNatLT (bits op 32 x.toNat y.toNat) (bits_range ..)
 
-@[implemented_by UInt32.land] def band (x y : UInt32) := word and x y
-@[implemented_by UInt32.lor] def bor (x y : UInt32) := word or x y
-@[implemented_by UInt32.xor] def bxor (x y : UInt32) := word Bool.xor x y
-@[implemented_by UInt32.complement] def bnot (x : UInt32) := UInt32.ofNat (UInt32.size - 1 - x.toNat)
+def band (x y : UInt32) := word and x y
+def bor (x y : UInt32) := word or x y
+def bxor (x y : UInt32) := word Bool.xor x y
+def bnot (x : UInt32) := UInt32.ofNat (UInt32.size - 1 - x.toNat)
 
 end SHA256
 open SHA256
 
-@[inline] private def rotr (x n : UInt32) := bor (x >>> n) (x <<< (32 - n))
-
-def sha256 (bytes : ByteArray) : ByteArray := Id.run do
+-- The inventory hashes millions of expression nodes. It supplies stock
+-- machine operations here and proves equality with sha256 separately.
+@[specialize] def SHA256.hashWith (band bor bxor : UInt32 → UInt32 → UInt32)
+    (bnot : UInt32 → UInt32) (bytes : ByteArray) : ByteArray := Id.run do
+  let rotr := fun (x n : UInt32) => bor (x >>> n) (x <<< (32 - n))
   let mut data := bytes.push 0x80
   for _ in List.range ((119 - bytes.size % 64) % 64) do data := data.push 0
   for i in List.range 8 do data := data.push ((bytes.size * 8) >>> (56 - 8*i)).toUInt8
@@ -77,5 +78,7 @@ def sha256 (bytes : ByteArray) : ByteArray := Id.run do
   for x in state do
     for s in [24,16,8,0] do digest := digest.push (x >>> (s : UInt32)).toUInt8
   return digest
+
+def sha256 := SHA256.hashWith band bor bxor bnot
 
 end Oath
