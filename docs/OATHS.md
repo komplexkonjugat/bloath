@@ -8,210 +8,128 @@ what the consumer will accept.
 
 ## Direct Blood-reference oaths
 
-Consider a one-tile border around an `n` by `n` square. Count four edges,
-assigning one corner to each. The [reference](../release-examples/border/edges.blood)
-is short enough to review directly:
+How many slots should a hash table allocate for `n` entries? The
+[`slots_of` reference](../release-examples/ecosystem/slots_of/reference.blood)
+starts at 64 and doubles until the load is at most three quarters:
 
 ```blood
-namespace tiles
-
 @oath
-pub fn edges(n: i64) -> i64 requires 0 <= n && n <= 1_000_000 {
-    4 * (n + 1)
+pub fn slots_of(n: u64) -> u64 requires n <= 3_458_764_513_820_540_928 {
+    let size: u64 = 64
+    while size * 3 < n * 4 { size *= 2 }
+    size
 }
 ```
 
-The [replacement](../release-examples/border/frame.blood) subtracts the
-area of the inner square from the outer square:
-
-```blood
-namespace tiles
-
-@oath
-pub fn frame(n: i64) -> i64 {
-    let side = n + 2
-    side * side - n * n
-}
-```
-
-At `n = 5` the answers are `4 * 6 = 24` and `49 - 25 = 24`. This is a
-useful **admission witness**: a real permitted input on which the reference
-returns normally. The proof still has to cover the inclusive range from
-zero through one million. In particular it must justify both products
-before the subtraction, even though the simplified answer is linear.
+At 48 entries the initial allocation suffices. At 49 it doubles to 128.
+The [rewrite](../release-examples/ecosystem/slots_of/slots_of.blood)
+returns early through 48. Above 48 it computes `n + (n - 1) / 3`, sets
+all bits below the highest set bit and adds one. The intermediate sum
+equals `ceil(4*n/3) - 1`. Subtracting one before rounding matters when
+the required size is already a power of two.
 
 ### Review and pin a snapshot
 
-Run from the repository root. `bloath emit` lets you inspect the linked
-Blood intermediate representation (BIR v33) before proving anything.
-It runs no proof search and never reports `PROVED`. The second command
-computes the candidate oath hash without changing `oath.lock`.
+Run from the repository root. Read the source and inspect its linked Blood
+intermediate representation (BIR). `emit` runs no proof search. `--hash-only`
+lets you review the oath hash without writing a lock.
 
 ```sh
-d=release-examples/border
-bloath emit "$d/edges.blood" tiles.edges --out edges.bir --json
-bloath pin "$d/edges.blood" tiles.edges --witness 5 --hash-only --json
+d=release-examples/ecosystem/slots_of
+fn=example.slots_of
+bloath emit "$d/reference.blood" "$fn" --out slots-ref.bir --json
+bloath pin "$d/reference.blood" "$fn" --witness 49 --hash-only --json
 ```
 
-Review the linked definition, its argument and result types, both interval
-endpoints, the admission witness and the reported oath hash. When ready to
-record the decision, run the following in a working copy:
+Check `inputs`, `result`, `domain`, `witness`, `value` and `oath_hash`.
+The **admission witness** 49 must return 128. It shows a permitted input
+exists. Agreement at 49 alone leaves all other inputs open.
+
+The package already includes a reviewed `oath.lock`. To create a separate
+lock from scratch, copy the sources and attachment into a fresh directory.
+The package descriptor excludes `reference.blood` from the candidate build.
 
 ```sh
-bloath pin "$d/edges.blood" tiles.edges --as tiles.frame --witness 5
-bloath prove "$d/frame.blood" tiles.frame --out border.okp
-bloath replay "$d/frame.blood" tiles.frame border.okp
+project=$(mktemp -d)
+cp "$d/"*.blood "$d/slots_of.proof" "$project/"
+bloath pin "$d/reference.blood" "$fn" --as "$fn" --project "$project" --witness 49
 ```
 
-`--as` binds the reviewed baseline to the name used by the candidate.
-For a separate candidate project, pass `--project DIR` when writing the
-pin. `--hash-only` cannot be combined with either option. Keep the resulting
-lock under independent review. Running `pin` again changes the baseline.
-
-For a separate safety check, `bloath prove [PATH] FUNCTION --safety --out FILE.okp`
-binds a certificate to the current implementation and any selected pin.
-It establishes safety on admitted inputs. Agreement with the reference
-still needs the comparison above. See [offline safety Replay](OFFLINE.md#replay-a-safety-certificate).
-
-The [lock reader](../oath/lock.blood) restores the saved source and proof
-inputs, recompiles the snapshot and recovers the signature. The lock
-checksum detects damage. Approval comes from the reviewed snapshot or a
-separately approved oath hash. Use `--witness N` when pinning the reference
-and `--expect-oath HASH` when checking the pinned candidate. A comparison
-with `--reference PATH` requires a candidate without a saved baseline.
+`--as` selects the candidate name and `--project` selects the lock's
+directory. A later `pin` can change the baseline. Keep the approved oath
+hash separately. The [lock reader](../oath/lock.blood) restores the saved
+inputs and checks their integrity. Approval remains a consumer decision.
 
 ### What the interval covers
 
 The [unary reference reader](../oath/reference_domain.blood) checks a word
-input, a compatible result and inclusive bounds written against the
-argument. The endpoints must agree with the actual linked branches and
-entry rejections. An unsigned input can use the full range. A signed
-reference in this profile needs a nonnegative lower bound. If omitted,
-the admission witness defaults to the lower endpoint. Empty intervals,
-unsupported predicates and out-of-range witnesses are refused.
+input, a compatible result and inclusive bounds against the linked entry
+branches. A signed reference in this profile needs a nonnegative lower
+bound. The admission witness defaults to the lower endpoint. Empty
+intervals, unsupported predicates and out-of-range witnesses are refused.
 
-On the reference interval both functions must return normally with the
-same value. This alone gives no permission to optimize an unrestricted
-export outside the interval. `tiles.frame` illustrates why: its source
-does not reject inputs larger than one million. See
+Here the upper endpoint is `3 * 2^60`. The final capacity is `2^62`, and
+both products in the loop comparison fit in a `u64`. Agreement on that
+interval gives no permission to change what an unrestricted caller sees
+above it. Both versions keep the same entry guard. See
 [export coverage](OPTIMIZATION.md#which-edits-qualify).
 
 ## Review the oath
 
-An **oath manifest** (`.oath`) can select mathematical definitions instead
-of a reference implementation. The [tile oath manifest](../release-examples/border/frame.oath)
-names the domain and perimeter function, the target, the argument and
-result types and the admission witness. Read the manifest alongside the
-[specification](../release-examples/border/spec.proof) and
-[bounds](../release-examples/border/bounds.proof).
+For a project pin, review the saved reference and its source closure.
+For a mathematical **oath manifest** (`.oath`), review the selected
+definitions and their imports. Ask the same questions in either case:
 
-Check the definitions and their imports before approving the candidate
-oath hash. Review the following points whenever an implementation changes:
-
-1. **Domain:** which values or input combinations must work? In particular,
-   could an implementation reject inputs the oath requires it to handle?
-2. **Observation:** must it return the exact value, stay within a bound,
-   preserve a particular failure or leave an owner unchanged?
-3. **Representation:** do values fit at every intermediate operation and
-   at the published return type?
-4. **Admission:** can the consumer exhibit a permitted input? A proof of an
-   implication alone cannot establish that its premise is possible.
-
-[Slice oaths](SLICES.md) additionally distinguish the safety domain, result
-bound and condition for an exact answer. For example, `Sorted` can be a
-condition for the insertion position while all admitted reads still have
-to be safe on unsorted inputs.
+1. **Domain:** which inputs must work? Can the replacement reject any of them?
+2. **Observation:** must it return the exact value, preserve a failure or
+   leave an owner unchanged?
+3. **Representation:** do intermediate operations and the result fit?
+4. **Admission:** which permitted input and result did the consumer check?
 
 ## Read the native proofs
 
-The native standard library is in [`math/`](../math/).
-The following are library definitions and laws. An attachment for a
-selected function must prove the consumer's independently reconstructed
-obligation. Copying a mathematical definition into a proof does not bind it
-to the implementation.
+Each [ecosystem package](../release-examples/ecosystem/) has an attachment
+for the selected entry. A theorem from the [math library](../math/) can
+justify a step only when it applies to the reconstructed obligation.
 
-### Tile border
-
-[Areas](../math/border/areas.proof) defines the two calculations:
-
-```text
-let four = words.plus(words.two,words.two);
-fn square(slot,n) = product.mul(slot,n,n);
-fn outer(n) = words.plus(n,words.two);
-fn perimeter(slot,n) = product.mul(slot,four,words.plus(n,words.one));
-fn area(slot,n) = unsigned.sub(square(slot,outer(n)),square(slot,n));
-```
-
-`difference` proves the arithmetic identity. `border_fits` bounds the
-intermediate calculations. [Edges](../math/border/edges.proof)
-checks the guarded edge count. [Frame](../math/border/frame.proof)
-uses `entry`, `equal_runs` and `live` to relate the guarded computations
-and exhibit admission at five.
-
-### Doubling a bounded input
-
-For `0 <= x <= 1_000_000`, compare four ways to return `2*x`:
-
-| Blood implementation | Native proof and the important intermediate fact |
+| Attachment | What to look for |
 |---|---|
-| [Addition](../examples/oaths/double.blood) | [Specification](../math/oaths/spec.proof) and [bounds](../math/oaths/bounds.proof): the doubled value fits |
-| [Loop](../examples/oaths/repeated.blood) | [Induction](../math/oaths/induction.proof): after `i` visits, `i <= x` and the total is `i+i`. Both updates fit and `x-i` decreases. |
-| [Two recursive calls](../examples/oaths/bisect.blood) | [Bisection](../math/oaths/bisection.proof): both `n/2` and `n-n/2` are smaller on the recursive arm, including for odd `n` |
-| [Recursive pair](../examples/oaths/split.blood) | [Parts](../math/oaths/parts.proof): reconstruct the input from the child's doubled component and the remainder, then return the correct projection |
-
-[Division](../math/oaths/divide.proof) supplies the common quotient,
-remainder and guarded final addition. The recursive proofs only use results
-from a checked prefix of smaller ranks. A missing child result cannot be
-treated as a successful return.
+| [`slots_of`](../release-examples/ecosystem/slots_of/slots_of.proof) | The early return and every doubling threshold, including the last permitted allocation |
+| [`varint_len`](../release-examples/ecosystem/varint_len/varint_len.proof) | The reference shifts seven bits per iteration and starts at one byte |
+| [`ilog`](../release-examples/ecosystem/ilog/ilog.proof) | The reference shifts one bit and returns zero for zero |
+| [`frame_samples`](../release-examples/ecosystem/frame_samples/frame_samples.proof) | Equal exits for the branch and lookup implementations over every byte |
+| [`value_size`](../release-examples/ecosystem/value_size/value_size.proof) | Twice the count of low-byte bits, independent of every higher bit |
 
 ## Check a substitution
 
-Choose the comparison that matches the required observation:
+After reviewing the capacity reference, use the expected hash for that
+snapshot. The following commands select the checked-in project. Substitute
+`"$project"` for `"$d"` to check your separately created lock.
 
-* **Same typed interface and exits.** `bloath check --mode typed`
-  compares two marked definitions of the same name. Save
-  `attach entry { finish by exits; }` as `exits.proof`. For two files
-  defining `macos.carbon_mods` as in the
-  [modifier example](../oath/native_boundary_tests.blood), run:
+```sh
+d=release-examples/ecosystem/slots_of
+approved=04422eea327ccf0d187207719be8ac53f1eb6459359018d5175d0fd74b300f2e
+bloath prove "$d" example.slots_of --mode typed --budget 0 \
+  --expect-oath "$approved" --out slots.okp
+bloath replay "$d" example.slots_of slots.okp --mode typed \
+  --expect-oath "$approved" --budget 0
+```
 
-  ```sh
-  bloath check candidate.blood macos.carbon_mods --mode typed \
-    --reference reference.blood --proof exits.proof --json
-  ```
-
-  This comparison includes entry rejection, failures and owner state. A
-  narrower precondition on one side can therefore break equivalence.
-* **Pinned reference.** The [comparison commands](../oath/author_cli.blood)
-  reopen the reference saved in `oath.lock` for the selected function.
-  For the [varint example](../release-examples/ecosystem/varint_len/),
-  set `approved` to the oath hash you reviewed independently. The
-  [attachment](../release-examples/ecosystem/varint_len/varint_len.proof)
-  relates the reference loop to the candidate's word operations.
-
-  ```sh
-  d=release-examples/ecosystem/varint_len
-  bloath prove "$d" example.pb_varint_len --mode u64 \
-    --expect-oath "$approved" --out pair.okp
-  bloath replay "$d" example.pb_varint_len pair.okp --mode u64 \
-    --expect-oath "$approved" --budget 0
-  ```
-
-For an example with a different loop on each side of the comparison
-boundary, follow the [varint attachment](PROOFS.md#attaching-a-proof-to-a-blood-function).
-For a caller that reuses a helper, see [midpoint replacement](SLICES.md#substitute-a-helper).
+Source Replay reconstructs the comparison and checks the certificate.
+A [safety certificate](OFFLINE.md#replay-a-safety-certificate) alone cannot
+establish agreement. For a different comparison, follow the
+[varint loop](BRIDGE.md#one-bounded-loop) and its [offline Replay](OFFLINE.md#replay-from-source).
 
 ## What identifies the result
 
 | Identity | What to keep |
 |---|---|
 | Project reference oath hash | The model, interface, inclusive interval and exact reference BIR. The admission witness is checked separately. |
-| Scalar oath manifest hash | The input and result types and checked domain and result definitions, including relevant dependencies. File paths alone do not identify their meaning. |
+| Scalar oath manifest hash | Input and result types, checked domain and result definitions, including relevant dependencies. |
 | Native standalone pin | The exact subject, public graph and final request in the consumer's `.oks`. The native role determines how a supplied oath hash is checked. |
-| Native Lean reference request | Both entry names, the admission witness, reference image and native statement, bound by the [reference hash](../lean/OathKernel/Replay/Pin.lean) |
+| Native Lean reference request | Both entry names, the admission witness, reference image and native statement, bound by the [reference hash](../lean/OathKernel/Replay/Pin.lean). |
 | Certificate and program | Keep the exact proof bytes, source closures, linked images and any selected edits or final binaries with the corresponding consumer inputs. |
 
-These identities serve different checks. In particular, do not pass a
-project reference digest as the native Lean reference request hash.
-Use [standalone Check](OFFLINE.md) for a certificate against the approved
-pin, and source Replay to check that the implementation still gives rise
-to that obligation. Missing inputs or a refused proof leave `UNKNOWN`.
+These identities serve different checks. A project reference digest cannot
+stand in for a native Lean reference request hash. Missing inputs or a
+refused proof leave `UNKNOWN`.

@@ -8,41 +8,39 @@ third decision: **end-to-end verification**.
 
 ## 1. Choose the reference
 
-The [prime-counting reference](../release-examples/prime_count_reference.blood)
-tests candidate divisors. The [replacement](../release-examples/prime/prime_count_efficient.blood)
-marks composite odd numbers in a packed array. Both take `n: u32` and
-require `n <= 10_000_000`. The promised result counts primes **through**
-`n`, including `n` itself if prime. The endpoint and result type matter
-to the proof and to the caller.
+The [Opus packet reference](../release-examples/ecosystem/frame_samples/reference.blood)
+decodes the frame duration from a header byte and returns the sample count
+at 48 kHz. The [replacement](../release-examples/ecosystem/frame_samples/frame_samples.blood)
+uses packed tables. All 256 input bytes matter, including the headers
+that select the longest duration of 2,880 samples.
 
 ## 2. Review and pin the oath
 
-Work in a separate copy of [the release examples](../release-examples/).
-Run these project commands there. Inspect the first result before writing
-the lock with the second command:
+Start at the repository root. Inspect the reference without changing
+the checked-in lock:
 
 ```sh
-bloath pin prime_count_reference.blood --witness 6 --hash-only --json
-bloath pin prime_count_reference.blood --witness 6 \
-  --as example.prime_count_efficient --project prime
+d=release-examples/ecosystem/frame_samples
+fn=example.frame_samples
+bloath pin "$d/reference.blood" "$fn" --witness 24 --hash-only --json
 ```
 
-At six the reference must return three. Keep the approved oath hash
-outside the producer's output and review `prime/oath.lock` independently.
-The [pinning guide](OATHS.md) explains what is covered by the hash.
+Header 24 selects 2,880 samples. Check the `u8` domain, `u64` result
+and saved reference. Keep the approved oath hash separately. The
+[pinning guide](OATHS.md#review-and-pin-a-snapshot) explains how to
+create a new lock in a working copy.
 
 ## 3. Prove the replacement
 
-Before removing any checks, establish agreement on the entire pinned
-domain. A local array-bounds proof alone would admit a wrong update mask.
-The [prime guide](PRIMES.md) describes the mathematical obligations and
-the boundary between reusable lemmas and executable comparisons.
+Check the [attachment](../release-examples/ecosystem/frame_samples/frame_samples.proof)
+against both linked entries. A wrong table constant can give a wrong
+answer even when every shift count is in range.
 
-For a smaller runnable native comparison, use
-[the varint example](PROOFS.md#attaching-a-proof-to-a-blood-function).
-Its `summarize` step proves a recurrence about the selected reference loop;
-the final `lanes` step proves the same result for the candidate. A summary
-alone never authorizes a rewrite.
+```sh
+approved=878fb2d11d6734c77ecffe13601e1ffb1bb5b56f98ae850271126b55584153ea
+bloath prove "$d" "$fn" --mode typed --budget 0 --expect-oath "$approved" --out packet.okp
+bloath replay "$d" "$fn" packet.okp --mode typed --budget 0 --expect-oath "$approved"
+```
 
 ## 4. Inspect the original program
 
@@ -52,8 +50,8 @@ the program falls outside the supported fragment. It runs no proof search.
 Only the separate `prove` command below can return `PROVED`.
 
 ```sh
-bloath emit prime example.prime_count_efficient --out prime.bir --json
-bloath prove prime --explain-opt --json > inventory.json
+bloath emit "$d" "$fn" --out packet.bir --json
+bloath prove "$d" "$fn" --expect-oath "$approved" --explain-opt --json > inventory.json
 jq '{verdict, oath_hash, optimization}' inventory.json
 ```
 
@@ -80,7 +78,7 @@ coordinates even when the arithmetic looks identical.
 
 | Explicit edit profile | Examples of eligible changes | Necessary proof |
 |---|---|---|
-| Scalar arithmetic | Checked `i64` addition, subtraction or multiplication to `NoWrap`; checked remainder to `NonZero` | The operation is safe at the selected point on every reaching path |
+| Scalar arithmetic | Checked `i64` addition, subtraction or multiplication to `NoWrap`; checked remainder to `NonZero`; library `u64` subtraction to `NoWrap` | The operation is safe at the selected point on every reaching path |
 | Owned byte array | Checked indexed `u8` load or store to a proved access | The index is in range and the access and ownership information match |
 | Read-only view | Checked `u32` load or addition to a proved access or `NoWrap` | Read bound or arithmetic bound, with the same source, destination and path |
 
@@ -104,17 +102,16 @@ and candidate digests and the source proof to the transaction. Inspect
 the selected transformation at the intermediate representation. A public
 export also needs coverage for all calls permitted by its interface.
 
-For instance, an interval proof with upper bound ten million is sufficient
-only where that bound holds. An exported function can enforce the same
-entry restriction, preserving rejection before any affected instruction.
-Dropping the entry guard can leave the interval theorem true and the
-export uncovered. In that case expect a coverage refusal.
+For instance, the [`slots_of` reference](../release-examples/ecosystem/slots_of/reference.blood)
+admits `n <= 3 * 2^60`. Both implementations reject larger inputs before
+any affected operation. Dropping that guard could leave agreement on the
+interval intact while exposing an uncovered path through the export.
 
 ## 7. Emit the library
 
 ```sh
-bloath build prime --release --explain -o prime.so
-bloath build prime --target wasm32-unknown-unknown --release -o prime.wasm
+bloath build "$d" --release --explain -o packet.so
+bloath build "$d" --target wasm32-unknown-unknown --release -o packet.wasm
 ```
 
 ### Which functions can the build change?
@@ -131,8 +128,8 @@ Use a new directory for each comparison. `--compare` takes the place of
 `-o`. Both builds use the same target and compilation flags.
 
 ```sh
-bloath build prime --release --compare dist-native
-bloath build prime --release --target wasm32-unknown-unknown --compare dist-wasm
+bloath build "$d" --release --compare dist-native
+bloath build "$d" --release --target wasm32-unknown-unknown --compare dist-wasm
 ```
 
 Compare `baseline.so` with `optimized.so`, or `baseline.wasm` with
@@ -141,23 +138,28 @@ bytes are a valid outcome of a successful build.
 
 ### Compare one edit at a time
 
-For an inventory identifying the outer candidate read as `0.8.13`:
+Inspect the packet decoder's second shift. In the Blood 0.0.30 inventory
+the operation is `ShrChecked` at `0.0.25` with reason `shift disabled`.
+This is a refusal control. Confirm the location before asking for the edit:
 
 ```sh
-bloath prove prime --opt 0.8.13 --opt-out outer-native --json > outer.json
-jq '.optimization | {stage, reason, applied, checks, release}' outer.json
+jq '.optimization.checks[] | select(.operation.before == "ShrChecked")' inventory.json
+bloath prove "$d" "$fn" --expect-oath "$approved" --opt 0.0.25 --json > shift.json
+jq '{verdict, edit: .optimization.o1, reason: .optimization.reason}' shift.json
 ```
 
-`--opt-out` writes `original.bir` and `candidate.bir` on successful
+Expect exit 2: the proof is `PROVED` and the edit is `refused`.
+For an eligible site, `--opt-out` writes `original.bir` and `candidate.bir` on successful
 publication. For a selected export it also requests the linked comparison.
 `--release PATH`, `--symbol EXPORT` and `--target TRIPLE` override the
 release choices. Keep the exact files and hashes with the report.
 
 ### Require an optimized build in CI
 
-The exit code of `prove` describes the proof. If CI requires a changed
-executable, also test the optimization result. For the preceding example,
-set `approved` to the independently reviewed reference oath hash:
+If CI requires a changed executable, check both the command status and
+the optimization result. For an eligible request with `--opt-out native`
+and a report saved as `edit.json`, test the independently approved oath
+hash and the exact installed bytes. The refused shift cannot pass this gate.
 
 ```sh
 set -eu
@@ -167,27 +169,15 @@ jq -e --arg pin "$approved" '
   .optimization.release.target == "x86_64-unknown-linux-gnu" and
   .optimization.release.binary_changed == true and
   .optimization.release.optimized.file == "optimized.so"
-' outer.json
-digest=$(jq -er '.optimization.release.optimized.sha256' outer.json)
-printf '%s  outer-native/optimized.so\n' "$digest" | sha256sum -c -
+' edit.json
+digest=$(jq -er '.optimization.release.optimized.sha256' edit.json)
+printf '%s  native/optimized.so\n' "$digest" | sha256sum -c -
 ```
 
 `applied` becomes true only after successful publication of different
 linked binaries. A digest difference alone says nothing about runtime
 or which machine instructions survived. Measure the selected binaries
 on the intended workload separately.
-
-### Binary search
-
-For [the search export](../release-examples/search/export.blood) inspect
-the read of `xs[mid]` and the separate `mid + 1` update. The caller needs
-`mid < hi <= xs.len` and room for the increment. These bounds hold
-independently of sortedness. A [sorted insertion-position proof](SLICES.md#separate-safety-from-sortedness)
-has a different domain. Use the all-input safety argument for the export.
-
-```sh
-bloath build search --release --explain --compare dist-search
-```
 
 ## Require a checked translation
 
@@ -223,10 +213,12 @@ for the pure-Blood `bloath-e2ev` and independent Lean entry points.
 
 ## Faulty bitmask
 
-The [wrong-mask implementation](../examples/primes/mask.blood) demonstrates
-why agreement comes first. At `n = 9`, the write should mark nine. Using
-the bit for three instead leaves nine unmarked. The allowed input therefore
-returns five instead of four. Both bit positions fit in the byte.
+In [`value_size`](../release-examples/ecosystem/value_size/value_size.blood),
+changing the mask from `0x10042108421` to `0x10042108420` drops bit zero.
+With input `1` the [reference](../release-examples/ecosystem/value_size/reference.blood)
+counts one bit and returns two. The altered expression returns zero.
+The [comparison tests](../oath/native_showcase_tests.blood) exercise all
+256 low bytes with high bits set and reject the changed mask.
 
 Keep the counterexample, selected image and expected result together.
 Reproduce the point before calling the result `REFUTED`. If a proof method

@@ -2,21 +2,20 @@ import Checks.Support
 import Checks.SourceResolution
 import Oath.Source
 
-/- Run on the checkout's source bytes. Include descriptors and test
+/- Run on the checkout's source bytes. Include descriptors and reference
    files; neither is an excuse to stop at the last recognized function. -/
 namespace Checks.Source
 open Oath.Source
 
-private def midpointShape (items : List Top) : Bool := items.any fun item => Id.run do
-  let .decl ⟨attrs,_,[name],.function f⟩ := item | return false
-  let [.requires (.binary lt _ _), .ensures (some r) _, .ensures (some s) _] := f.contracts
-    | return false
-  let .block [.binary plus (.name lo) (.binary div (.binary sub (.name hi) (.name lo')) (.literal two))]
-    := f.body | return false
-  return name == bytes "midpoint" && attrs.any (·.path == [bytes "oath"]) &&
-    f.params.map (·.name) == [lo,hi] && lt == bytes "<" && r == bytes "result" && r == s &&
-    lo == bytes "lo" && lo == lo' && hi == bytes "hi" && two == bytes "2" &&
-    plus == bytes "+" && div == bytes "/" && sub == bytes "-"
+private def slotsShape (items : List Top) : Bool := items.any fun item => Id.run do
+  let .decl ⟨attrs,.pub,[name],.function f⟩ := item | return false
+  let [.requires (.binary le (.name n) (.literal limit))] := f.contracts | return false
+  let .block [.binding ..,.whileLoop (.binary lt (.binary mul (.name size) (.literal three))
+      (.binary mul' (.name arg) (.literal four))) _,.name result] := f.body | return false
+  return name == bytes "slots_of" && attrs.any (·.path == [bytes "oath"]) &&
+    f.params.map (·.name) == [n] && n == arg && size == result &&
+    limit == bytes "3_458_764_513_820_540_928" && le == bytes "<=" &&
+    lt == bytes "<" && mul == bytes "*" && mul' == mul && three == bytes "3" && four == bytes "4"
 
 private def corpus (dir : System.FilePath) (minimum : Nat) : IO (Nat × Nat) := do
   let mut files := 0
@@ -33,8 +32,8 @@ private def corpus (dir : System.FilePath) (minimum : Nat) : IO (Nat × Nat) := 
     | .module items =>
       require s!"expected declarations: {entry.path}" (entry.fileName != "package.blood" &&
         items.any fun i => i matches .decl _)
-      if entry.fileName == "midpoint.blood" then
-        require "midpoint name, clauses and body" (midpointShape items)
+      if dir.fileName == some "slots_of" && entry.fileName == "reference.blood" then
+        require "slots_of domain, products and loop result" (slotsShape items)
       for i in items do
         if let .decl ⟨_,_,_,.function _⟩ := i then functions := functions + 1
     files := files + 1
@@ -203,10 +202,8 @@ def tests : IO Unit := do
     require "ill-formed bytes even in comments" (lex ([47,47] ++ b)).isNone
   let mut files := 0
   let mut functions := 0
-  for (dir,minCount) in [("../examples",12),("../release-examples/prime",2),
-      ("../release-examples/search",2),("../examples/oaths",4),("../examples/primes",7),
-      ("../examples/slices",1),("../release-examples/border",2),("../release-examples/guarded",2)] do
-    let (n,f) ← corpus dir minCount
+  for (dir,_) in ResolutionTests.entries do
+    let (n,f) ← corpus (ResolutionTests.ecosystem / dir) 3
     files := files + n
     functions := functions + f
   IO.println s!"Checked Blood source: {files} complete files, {functions} functions, spans and refusal controls"

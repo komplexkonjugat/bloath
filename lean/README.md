@@ -4,8 +4,9 @@ The [Blood kernel](../kernel/core/) checks a proof graph. This directory
 defines the mathematics of the checks in Lean, proves theorems about
 acceptance and provides an independent executable, `oath-replay`.
 The consumer still decides which specification, inputs and program to
-check. For example, a theorem about an insertion position for sorted
-inputs cannot authorize an unchecked read on every slice.
+check. For example, the [capacity calculation](../release-examples/ecosystem/slots_of/)
+has an input bound. Agreement up to that bound cannot authorize changes
+on larger inputs.
 
 | Start here | Question |
 |---|---|
@@ -26,11 +27,11 @@ check=.lake/build/bin/oath-replay
 ```
 
 The [offline walkthrough](../docs/OFFLINE.md) generates the two native
-certificates for `example.midpoint` in `../mean/`. For those files:
+certificates for `example.pb_varint_len` in `../varint/`. For those files:
 
 ```sh
-"$check" --okc1 ../mean/entry.oks ../mean/entry.okc
-"$check" --okp1 ../mean/entry.oks ../mean/entry.okp
+"$check" --okc1 ../varint/entry.oks ../varint/entry.okc
+"$check" --okp1 ../varint/entry.oks ../varint/entry.okp
 ```
 
 Both require the consumer's statement and a closed graph. With no
@@ -42,16 +43,15 @@ is part of the identity. Selecting the view role alone adds no execution
 theorem about a particular read.
 
 For the [library exports](../docs/OFFLINE.md#check-the-native-library-exports),
-check the certificate against the statement, then check the compact
-streams against the independent graph pin:
+check the certificate against the independently selected statement:
 
 ```sh
-name=../library/slices_interval
+name=../library/foundations
 "$check" --okc1 "$name.oks" "$name.okc"
-"$check" --compact "$name.pin" "$name.1" "$name.2"
 ```
 
-`--compact` compares the expanded public stream with the supplied fixed
+Given separate raw streams, `--compact PIN PUBLIC PROOF` compares the
+expanded public stream with the supplied fixed
 pin and reports the graph charge. Repeat with `--fuel N` at the end.
 Exact fuel suffices; one tick less must fail. The limit is 16,000,000
 ticks. [Codec.checked](OathKernel/Codec.lean)
@@ -65,12 +65,12 @@ There are separate routes for different requests:
 
 * **Source Replay:** [`bloath replay`](../oath/author_replay.blood)
   relinks the source, reconstructs the obligation and checks the supplied
-  certificate against it. See [the midpoint example](../docs/OFFLINE.md#replay-from-source).
+  certificate against it. See [the varint example](../docs/OFFLINE.md#replay-from-source).
 * **Scalar reference Replay:** add `--reference REF.bir IMPL.bir`,
   `--reference-entry PKG:NAME`, `--entry PKG:NAME`, `--domain L:H`,
   `--witness N` and `--expect-oath HASH`, in that order, to the native
-  pair command. The [worked example](../docs/OFFLINE.md#use-blood-as-the-reference)
-  uses a byte argument. `CLI.compared` recovers the native reference
+  pair command. The [reference guide](../docs/OFFLINE.md#use-blood-as-the-reference)
+  distinguishes this request from a project pin. `CLI.compared` recovers the native reference
   oath hash and the result of the two-image comparison.
 * **Site authorization:** the [safety plan reader](Main.lean) takes the
   original BIR and consumer-selected entry. For a changed image, supply
@@ -231,22 +231,21 @@ The [integer semantics](Oath/BIR/Generic/Arithmetic.lean) distinguish
 checked and wrapping arithmetic. Division and remainder have separate
 zero and signed-minimum cases. A shift needs the correct comparison of
 its count with the operand width. The [word tests](Checks/WordCases.lean)
-exercise concrete encodings. For example, the [midpoint proof](../docs/BRIDGE.md#ordered-mean-contract)
-needs a safe narrow computation and equality to a separately widened sum.
+exercise concrete encodings. The [packet decoder](../release-examples/ecosystem/frame_samples/)
+uses two computed shift counts. Both must fit even when the final mask
+discards most of the shifted bits.
 
-### Owned arrays and prime counting
+### Owned arrays
 
 [Array semantics](Oath/BIR/Generic/Arrays.lean) specify the actual slot,
 width, length and index. `load_step`, `store_step`, `store_frame` and
 `read_after_write` distinguish the addressed cell from the rest of the
 array. An immutable slice cannot supply a writable owner.
 
-[Counting](Oath/BIR/Counting.lean) relates a bounded factor search to
-primality. The [native Blood proofs](../math/primes.proof) derive
-the inclusive count recurrence. A [packed sieve](../docs/PRIMES.md#what-each-bit-means)
-also needs an invariant relating each bit to the candidates already
-marked, together with arithmetic and storage safety for the linked loops.
-An arithmetic library Check alone establishes no array invariant.
+The [array checks](Checks/Arrays.lean) compare live reads and writes with
+out-of-bounds accesses and invalid ownership. A checked access can trap.
+Marking that same access as proved without establishing the bound leaves
+a gap in the modeled execution.
 
 ## Loops and recursive calls
 
@@ -277,14 +276,13 @@ program or make an unfinished continuation a successful exit.
 
 [Views](OathKernel/LoopsAdequacy/Views.lean) recovers the initial and
 visit paths from the same image as the selected helper. `View.LeafRule`
-requires the two-argument midpoint contract on ordered arguments and
+requires the two-argument helper contract on ordered arguments and
 denial on the remaining pairs. `View.Spec.post` always requires the
 result bound and adds exact equality under the specified condition.
 
 `native_immutable_pair` uses a common result on the safety domain, even
-where conditional exactness alone would leave the answer open. This
-matters for [replacing a midpoint helper](../docs/SLICES.md#substitute-a-helper)
-on unsorted input. A reproduced trap in the safety domain already
+where conditional exactness alone would leave the answer open.
+A reproduced trap in the safety domain already
 contradicts a positive result. A value mismatch additionally needs
 the exactness condition.
 
@@ -325,7 +323,7 @@ OCV2 and OCV3 include a statement and proof for the point request.
 `Counter.refutation` shows that execution violates the selected claim.
 The specializations `contract_refuted`, `scalar_refuted` and
 `views_refuted` record the additional premises needed to exclude the
-corresponding positive claim. See [the three concrete cases](../docs/OFFLINE.md#replay-a-counterexample).
+corresponding positive claim. See [point Replay](../docs/OFFLINE.md#replay-a-counterexample).
 Rejection of a certificate alone leaves `UNKNOWN`.
 
 ## Final-binary Replay

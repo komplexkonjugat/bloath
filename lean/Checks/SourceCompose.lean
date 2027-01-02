@@ -271,54 +271,51 @@ private def forgedGuards (cmd : String) (dir : System.FilePath) : IO Unit := do
         !Oath.Source.Numeric.check s pair.candidate && !checkWords s pair.candidate [width,width])
 
 private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
-  let root := "../release-examples/"
-  let reference := "prime_count_reference.blood"
-  let pin := "3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362"
-  -- Keep the lock and its captured proof closure out of the checkout.
-  -- Both counts use the same deterministic, flat mathematical library.
-  let trial := dir / "trial"
-  IO.FS.createDirAll trial
-  for leaf in [reference,"prime_count_reference.proof"] do
-    IO.FS.writeBinFile (trial / leaf) (← IO.FS.readBinFile (root ++ leaf))
-  for entry in ← (System.FilePath.mk (root ++ "prime")).readDir do
-    if entry.path.extension == some "proof" then
-      IO.FS.writeBinFile (trial / entry.fileName) (← IO.FS.readBinFile entry.path)
-  for (pkg,name,filename,block,pc) in [("prime","prime_count_efficient","prime_count_efficient.blood",8,13),
-      ("","prime_count_reference",reference,6,2),("search","binary_search","export.blood",3,6)] do
-    let base := (dir / name).toString
-    let path := root ++ (if pkg.isEmpty then filename else pkg)
-    let s ← if pkg.isEmpty then direct path "direct" name else do
-      pure (Selection.mk .linux64 ⟨bytes "example",[bytes "example",bytes name]⟩
-        [("package.blood",← file (path ++ "/package.blood"))] [(filename,← file (path ++ "/" ++ filename))])
-    let project := if pkg.isEmpty then trial else dir / pkg
-    if !pkg.isEmpty then
-      IO.FS.createDirAll project
-      for entry in ← (System.FilePath.mk path).readDir do
-        if entry.path.extension == some "proof" || entry.fileName ∈ ["package.blood",filename] then
-          IO.FS.writeBinFile (project / entry.fileName) (← IO.FS.readBinFile entry.path)
-    let prime := pkg != "search"
-    if prime then
-      let fn := (if pkg.isEmpty then "direct." else "example.") ++ name
-      let pinned ← IO.Process.output {cmd,args := #["pin",(trial / reference).toString,
-        "--as",fn,"--project",project.toString,"--witness","5"]}
-      require s!"{name}: pin {pinned.stderr} {pinned.stdout}"
-        (pinned.exitCode == 0 && pinned.stdout.trimAscii.toString == pin)
-    let extra := if prime then #["--expect-oath",pin] else #[]
-    let src := if pkg.isEmpty then project / filename else project
-    let args := #["prove",src.toString,"--emit-bir","--out",base ++ ".okp","--budget","0",
-      "--opt",s!"0.{block}.{pc}","--json"] ++ extra
+  let root : System.FilePath := ".." / "release-examples" / "ecosystem"
+  for (pkg,name,pin,cases) in [
+      ("varint_len","pb_varint_len","32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2",
+        [(127,1),(128,2),(2^64-1,10)]),
+      ("ilog","ilog","bbe6b2f437170a010260b64085f5b16e6ab548dddfa8c84ff0589a0267f04f4f",
+        [(0,0),(1,1),(2^63,64)]),
+      ("frame_samples","frame_samples","878fb2d11d6734c77ecffe13601e1ffb1bb5b56f98ae850271126b55584153ea",
+        [(24,2880),(104,960),(128,120)])] do
+    let path := root / pkg
+    let project := dir / pkg
+    IO.FS.createDirAll project
+    -- Keep the reference outside the temporary package. This gives both
+    -- readers the same descriptor without needing an unloaded file list.
+    let descriptor := (← IO.FS.readFile (path / "package.blood")).replace
+      "    unloaded: [\"reference.blood\"]\n" ""
+    IO.FS.writeFile (project / "package.blood") descriptor
+    let filename := pkg ++ ".blood"
+    for leaf in [filename,pkg ++ ".proof","oath.lock"] do
+      IO.FS.writeBinFile (project / leaf) (← IO.FS.readBinFile (path / leaf))
+    let base := (project / "entry").toString
+    let args := #["prove",project.toString,"example." ++ name,"--emit-bir","--out",base ++ ".okp",
+      "--budget","0","--expect-oath",pin,"--explain-opt","--json"]
     let res ← IO.Process.output {cmd,args}
     require s!"{name}: {res.stderr} {res.stdout}" (res.exitCode == 0)
-    let wire ← file (base ++ ".bir")
-    let route := if pkg.isEmpty then Route.integer else .mixed
-    let m ← validate name s route wire
-    let pair ← patch m wire ⟨m.entry,block,pc⟩
+    let impl ← file (base ++ ".bir")
     let report ← IO.ofExcept (Lean.Json.parse res.stdout)
     let opt ← IO.ofExcept (report.getObjVal? "optimization")
-    for (key,bs) in [("original_sha256",wire),("candidate_sha256",pair.candidate)] do
-      let digest ← IO.ofExcept (opt.getObjValAs? String key)
-      require s!"{name}: {key}" (digest == Oath.BIR.Pin.hex (Oath.sha256 ⟨(bs.map Nat.toUInt8).toArray⟩))
-    require s!"{name}: edit" (release s pair && !release s {pair with requests := []})
+    let digest ← IO.ofExcept (opt.getObjValAs? String "original_sha256")
+    let approved ← IO.ofExcept (report.getObjValAs? String "oath_hash")
+    require s!"{name}: selected export"
+      (digest == Oath.BIR.Pin.hex (Oath.sha256 ⟨(impl.map Nat.toUInt8).toArray⟩) &&
+       approved == pin)
+    let candidate : Selection := ⟨.linux64,⟨bytes "example",[bytes "example",bytes name]⟩,
+      [("package.blood",bytes descriptor)],[(filename,← file (project / filename).toString)]⟩
+    let reference ← direct (path / "reference.blood").toString "example" name
+    let ref ← file (base ++ ".ref.bir")
+    let original ← validate name reference .integer ref
+    let replacement ← validate name candidate .mixed impl
+    -- Exercise physical batch validation independently of CLI edit policy.
+    -- The loops have a checked increment; the packet lookup has a checked shift.
+    let (s,m,wire,route,block,pc) := if pkg == "frame_samples" then
+      (candidate,replacement,impl,Route.mixed,0,25) else (reference,original,ref,.integer,3,7)
+    let pair ← patch m wire ⟨m.entry,block,pc⟩
+    require s!"{name}: edit" (release s pair && !release s {pair with requests := []} &&
+      !release s {pair with candidate := wire})
     let leaf : Oath.Ground.GroundGate.Leaf := ⟨bytes name,[],"x86_64-unknown-linux-gnu",
       ⟨wire,wire,[]⟩,pair⟩
     let key : Oath.Ground.GroundGate.Key :=
@@ -328,13 +325,12 @@ private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
       !forKey key s.entry s.descriptors {leaf with unit := []} &&
       !forKey {key with leaves := [changed]} s.entry s.descriptors changed)
     let edited ← decode name pair.candidate
-    if prime then
-      compareRuns name s route m edited [.word 17] (.word 7)
-      compareRuns name s route m edited [.word 10000001] .denied
-    else
-      compareRuns name s route m edited [.slice 32 [2,5,5,19,100],.word 5] (.word 1)
-      compareRuns name s route m edited [.slice 32 [],.word 1] (.word 0)
-      let _ ← refuse "elided load without evidence" s pair.candidate
+    for (input,expected) in cases do
+      compareRuns name s route m edited [.word input] (.word expected)
+      if pkg == "frame_samples" then
+        compareRuns name reference .integer original original [.word input] (.word expected)
+      else
+        compareRuns name candidate .mixed replacement replacement [.word input] (.word expected)
 
 private def latches (cmd : String) (dir : System.FilePath) : IO Unit := do
   let path := "Checks/source/compose.blood"
