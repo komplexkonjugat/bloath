@@ -1,75 +1,134 @@
-import scan
+import bounds
+import primes
+import divisors
+import marks
 import crossing
+import million
 
-def Row -> Type { And(Bytes,Nat) }
-def Next(n: Nat, p: Nat, outer: Row -> Run) -> Type {
-    forall(a: Bytes) -> Rows(n,p+1,a) -> Returns(Answer(n),outer(pair(a,p+1)))
-}
-def advance_row(a: Bytes, p: Nat, outer: Row -> Run) -> Run {
-    guard(I64NatBool(p+1),outer(pair(a,p+1)))
-}
-theorem next_row(n: Nat, a: Bytes, p: Nat, outer: Row -> Run, cap: Small(n), go: Le(p,n),
-                 again: Next(n,p,outer), h: Rows(n,p+1,a)) -> Returns(Answer(n),advance_row(a,p,outer)) {
-    visit_guard(Answer(n),I64NatBool(p+1),outer(pair(a,p+1)),increment_ok(p,smaller(p,n,go,cap)),again(a,h))
-}
-theorem stride_ok(n: Nat, j: Nat, p: Nat, cap: Small(n), inside: Le(j,n), go: Le(p,n))
-    -> Holds(I64NatBool(j+p)) {
-    let bound = plus_mono(j,p,10000000,10000000,smaller(j,n,inside,cap),smaller(p,n,go,cap));
-    let fits: I64Nat(10000000+10000000) = rw(num_add(10000000,10000000),
-        i64_bound(20000000,num_bound(20000000,63)));
-    i64_below(j+p,10000000+10000000,bound,fits)
-}
+// Evaluate the byte at t after i writes of row p, starting at p*p.
+// Later writes beyond t have no effect on the projection.
+fn factor(p,i) = bounds.plus(p,i);
+fn index(slot,p,i) = bounds.mul(slot,p,factor(p,i));
+fn writes(slot,inner,v,p,t0,i) = fold(i,v,cell,
+    marks.put(right(right(cell)),index(slot,p,right(fst(cell))),t0));
+fn sweep(slot,inner,v,p,t0) = writes(slot,inner,v,p,t0,t0);
 
-// The inner state is (marked, p, j). A write changes exactly one byte;
-// on exit the outer continuation receives the entire resulting array.
-def InRow(n: Nat, a: Bytes, p: Nat, j: Nat, outer: Row -> Run) -> Type {
-    And(Le(p,n),And(Next(n,p,outer),And(Divisor(j,p),Partial(n,p,j,a))))
+lemma stride_ok(slot,inner,n,j,p)
+requires h: bounds.Le(n,million.limit(slot)); requires inside: bounds.Le(j,n); requires go: bounds.Le(p,n);
+ensures bounds.I64Nat(slot,bounds.plus(j,p)); {
+    have cap: bounds.Small(slot,n) by million.small_domain;
+    have u: bounds.Le(n,bounds.pow2(slot,bounds.bits29)) by bounds.cursor_bound {i:n}
+        where { h by bounds.cursor {i:n}; };
+    have a: bounds.Le(j,bounds.pow2(slot,bounds.bits29)) by
+        bounds.le_trans {a:j,b:n,c:bounds.pow2(slot,bounds.bits29)};
+    have b: bounds.Le(p,bounds.pow2(slot,bounds.bits29)) by
+        bounds.le_trans {a:p,b:n,c:bounds.pow2(slot,bounds.bits29)};
+    finish by bounds.room {x:bounds.plus(j,p),k:bounds.bits30} where { h by {
+        rewrite bounds.power_step {x:nil,j:bounds.bits29} forward at lhs;
+        finish by bounds.plus_mono {a:j,b:p,c:bounds.pow2(slot,bounds.bits29),d:bounds.pow2(slot,bounds.bits29)};
+    }; };
 }
-def marking(n: Nat, outer: Row -> Run, s: Triple) -> Type {
-    InRow(n,fst(s),fst(snd(s)),snd(snd(s)),outer)
+lemma joined(slot,inner,n,p,j,v,t0,q)
+requires update: crossing.Partial(slot,inner,n,p,bounds.plus(j,p),marks.put(v,j,t0),t0);
+requires multiple: bounds.Composite(slot,bounds.plus(j,p),p,bounds.inc(q));
+requires access: bounds.Lt(j,million.length(slot));
+requires ok: bounds.I64Nat(slot,bounds.plus(j,p));
+requires rank: bounds.Lt(bounds.left(n,bounds.plus(j,p)),bounds.left(n,j));
+ensures crossing.Partial(slot,inner,n,p,bounds.plus(j,p),marks.put(v,j,t0),t0) &&
+    bounds.Composite(slot,bounds.plus(j,p),p,bounds.inc(q)) && bounds.Lt(j,million.length(slot)) &&
+    bounds.I64Nat(slot,bounds.plus(j,p)) && bounds.Lt(bounds.left(n,bounds.plus(j,p)),bounds.left(n,j)); {
+    finish by logic;
 }
-def store(a: Bytes, p: Nat, j: Nat, more: Triple -> Run) -> Run {
-    guard(lt(j,1000001),guard(I64NatBool(j+p),more(pair(put(a,j),pair(p,j+p)))))
+lemma mark_progress(slot,inner,outer,frame,depth,n,p,j,v,t0,q)
+requires h: bounds.Le(n,million.limit(slot)); requires inside: bounds.Le(j,n); requires go: bounds.Le(p,n);
+requires row: bounds.Composite(slot,j,p,q); requires prev: crossing.Partial(slot,inner,n,p,j,v,t0);
+ensures crossing.Partial(slot,inner,n,p,bounds.plus(j,p),marks.put(v,j,t0),t0) &&
+    bounds.Composite(slot,bounds.plus(j,p),p,bounds.inc(q)) && bounds.Lt(j,million.length(slot)) &&
+    bounds.I64Nat(slot,bounds.plus(j,p)) && bounds.Lt(bounds.left(n,bounds.plus(j,p)),bounds.left(n,j)); {
+    have update: crossing.Partial(slot,inner,n,p,bounds.plus(j,p),marks.put(v,j,t0),t0) by crossing.write_byte;
+    have multiple: bounds.Composite(slot,bounds.plus(j,p),p,bounds.inc(q)) by crossing.row_stride;
+    have access: bounds.Lt(j,million.length(slot)) by million.in_bounds {i:j};
+    have ok: bounds.I64Nat(slot,bounds.plus(j,p)) by stride_ok;
+    have rank: bounds.Lt(bounds.left(n,bounds.plus(j,p)),bounds.left(n,j)) by
+        bounds.decreases {i:j,j:bounds.plus(j,p)} where { step by crossing.stride_positive; };
+    finish by joined;
 }
-def mark(n: Nat, outer: Row -> Run, s: Triple, more: Triple -> Run) -> Run {
-    let a = fst(s);
-    let p = fst(snd(s));
-    let j = snd(snd(s));
-    branch(le(j,n),store(a,p,j,more),advance_row(a,p,outer))
+lemma first(slot,inner,p) ensures index(slot,p,nil) == bounds.mul(slot,p,p); {
+    rewrite bounds.sum_nil {x:p} forward at lhs;
+    finish by bounds.mul_clean {a:p,b:p};
 }
-theorem after_write(n: Nat, a: Bytes, p: Nat, j: Nat, outer: Row -> Run, h: InRow(n,a,p,j,outer))
-    -> InRow(n,put(a,j),p,j+p,outer) {
-    let at = fst(snd(snd(h)));
-    pair(fst(h),pair(fst(snd(h)),pair(row_stride(p,j,at),write_byte(n,p,j,a,at,snd(snd(snd(h)))))))
+lemma next(slot,inner,p,label,i) ensures index(slot,p,fork(label,i)) == bounds.plus(index(slot,p,i),p); {
+    rewrite bounds.sum_fork {tag:label,x:p,y:i} forward at lhs;
+    rewrite bounds.mul_right {tag:nil,a:p,b:factor(p,i)} forward at lhs;
+    finish by bounds.comm {x:p,y:index(slot,p,i)};
 }
-theorem mark_progress(n: Nat, outer: Row -> Run, h: Holds(D(n)))
-    -> Progress(Triple,marking(n,outer),distance(n),Answer(n),mark(n,outer)) {
-    fn(s,more,ok,resume) =>
-    let a = fst(s);
-    let p = fst(snd(s));
-    let j = snd(snd(s));
-    let next: Triple = pair(put(a,j),pair(p,j+p));
-    let cap = small_domain(n,h);
-    visit_branch(Answer(n),le(j,n),store(a,p,j,more),advance_row(a,p,outer),
-        fn(go) =>
-            let less = decreases(n,j,j+p,go,stride_positive(p,j,fst(snd(snd(ok)))));
-            visit_guard(Answer(n),lt(j,1000001),guard(I64NatBool(j+p),more(next)),in_bounds(n,j,h,go),
-                visit_guard(Answer(n),I64NatBool(j+p),more(next),stride_ok(n,j,p,cap,go,fst(ok)),
-                    resume(next,after_write(n,a,p,j,outer,ok),less))),
-        fn(e) => next_row(n,a,p,outer,cap,fst(ok),fst(snd(ok)),
-            end_row(n,p,j,a,not_le(j,n,e),snd(snd(snd(ok))))))
+lemma multiple(slot,inner,p,i) requires lo: bounds.Le(bounds.two,p);
+ensures bounds.Composite(slot,index(slot,p,i),p,factor(p,i)); {
+    have fit: bounds.Le(p,factor(p,i)) by bounds.sum_le {x:p,y:i};
+    rewrite bounds.clean_mul {x:p,y:factor(p,i)} forward at goal;
+    finish by auto;
 }
-def run_row(n: Nat, a: Bytes, p: Nat, k: Nat, outer: Row -> Run) -> Run {
-    guard(I64NatBool(p*p),visits(Triple,mark(n,outer),k,pair(a,pair(p,p*p))))
+lemma beyond(slot,inner,p,t0) requires lo: bounds.Le(bounds.two,p);
+ensures bounds.Lt(t0,index(slot,p,t0)); {
+    have pos: bounds.Lt(nil,p) by bounds.weaken {a:bounds.one,b:p};
+    have start: bounds.Le(t0,bounds.plus(t0,nil)) by {
+        rewrite bounds.sum_nil {x:t0} forward at lhs;
+        rewrite bounds.right_le {a:t0,b:t0} forward at lhs;
+        finish by bounds.le_refl {a:t0};
+    };
+    have lt: bounds.Lt(t0,factor(p,t0)) by {
+        rewrite bounds.comm {x:p,y:t0} forward at lhs;
+        finish by bounds.below_upper {x:t0,y:bounds.plus(t0,nil),z:bounds.plus(t0,p)}
+            where { b by bounds.plus_strict {a:t0,b:nil,c:p}; };
+    };
+    finish by bounds.lt_le {a:t0,b:factor(p,t0),c:index(slot,p,t0)} where { v by {
+        rewrite bounds.mul_comm {a:p,b:factor(p,t0)} forward at lhs;
+        finish by primes.below_product {d:factor(p,t0),q:p};
+    }; };
 }
-theorem mark_total(n: Nat, a: Bytes, p: Nat, outer: Row -> Run, h: Holds(D(n)), go: Le(p,n),
-                   lo: Le(2,p), bound: Cursor(p), rows: Rows(n,p,a), again: Next(n,p,outer))
-    -> Returns(Answer(n),run_row(n,a,p,Succ(Succ(n)),outer)) {
-    let start: Triple = pair(a,pair(p,p*p));
-    let first: Divisor(p*p,p) = pair(lo,pair(p,pair(le_refl(p),refl)));
-    let init: marking(n,outer,start) = pair(go,pair(again,pair(first,begin_row(n,p,a,rows))));
-    let step = mark(n,outer);
-    let ok = loop_bound(Triple,marking(n,outer),distance(n),Answer(n),step,mark_progress(n,outer,h),
-        Succ(n),start,init,sub_bound(p*p,Succ(n)));
-    visit_guard(Answer(n),I64NatBool(p*p),visits(Triple,step,Succ(Succ(n)),start),square_ok(p,bound),ok)
+lemma writes_next(slot,inner,outer,v,p,t0,label,i)
+ensures writes(slot,inner,v,p,t0,fork(label,i)) == marks.put(writes(slot,inner,v,p,t0,i),index(slot,p,i),t0); {
+    have idx: right(fst(fork(fork(label,i),fork(writes(slot,inner,v,p,t0,label),writes(slot,inner,v,p,t0,i))))) == i
+        by compute;
+    have prev: right(right(fork(fork(label,i),fork(writes(slot,inner,v,p,t0,label),writes(slot,inner,v,p,t0,i)))))
+        == writes(slot,inner,v,p,t0,i) by compute;
+    calc step {
+        from writes(slot,inner,v,p,t0,fork(label,i));
+        == marks.put(right(right(fork(fork(label,i),fork(writes(slot,inner,v,p,t0,label),writes(slot,inner,v,p,t0,i))))),
+            index(slot,p,right(fst(fork(fork(label,i),fork(writes(slot,inner,v,p,t0,label),writes(slot,inner,v,p,t0,i)))))),
+            t0) by compute;
+        == marks.put(writes(slot,inner,v,p,t0,i),index(slot,p,i),t0) by congr using [idx,prev];
+    }
+    finish by step;
+}
+lemma invariant(slot,inner,outer,frame,depth,v,k,t0,i)
+ensures writes(slot,inner,v,divisors.probe(k),t0,i) ==
+    crossing.row_bit(slot,divisors.probe(k),index(slot,divisors.probe(k),i),t0,v); {
+    induction i {
+        nil => {
+            have init: writes(slot,inner,v,divisors.probe(k),t0,nil) == v by compute;
+            rewrite init forward at lhs;
+            rewrite first {p:divisors.probe(k)} forward at rhs;
+            rewrite crossing.initial_point {g:bounds.le(bounds.mul(slot,divisors.probe(k),divisors.probe(k)),t0),
+                r:bounds.remainder(slot,t0,divisors.probe(k)),x:v} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have row: bounds.Composite(slot,index(slot,divisors.probe(k),j),divisors.probe(k),factor(divisors.probe(k),j))
+                by multiple {p:divisors.probe(k),i:j} where { lo by divisors.lower; };
+            rewrite writes_next {p:divisors.probe(k),label:tag,i:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite next {p:divisors.probe(k),label:tag,i:j} forward at rhs;
+            rewrite crossing.advance_bit {p:divisors.probe(k),j:index(slot,divisors.probe(k),j),
+                q:factor(divisors.probe(k),j),x:v} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+lemma mark_total(slot,inner,outer,frame,depth,v,k,t0)
+ensures sweep(slot,inner,v,divisors.probe(k),t0) == select(divisors.test(slot,t0,divisors.probe(k)),bounds.one,v); {
+    rewrite invariant {i:t0} forward at lhs;
+    finish by bounds.fail_le {a:index(slot,divisors.probe(k),t0),b:t0,x:v,
+        y:select(divisors.test(slot,t0,divisors.probe(k)),bounds.one,v)}
+        where { h by beyond {p:divisors.probe(k)} where { lo by divisors.lower; }; };
 }
