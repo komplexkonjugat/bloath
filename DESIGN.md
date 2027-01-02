@@ -20,7 +20,7 @@ Blood functions and a check of a delivered binary have different subjects.
 
 ## From source to a consumer job
 
-1. Select an opted-in entry and link its callees. The native driver resolves
+1. Select an opted-in entry and link its callees. Bloath resolves
    the marked definition, including a selected method instance, in the
    [compiler checkout](oath/native_method.blood). The verification boundary
    follows reachable code. A proof file cannot nominate extra entry points.

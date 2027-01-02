@@ -7,7 +7,7 @@ Choose the check according to the question you need to answer:
 | Question | Inputs | Command |
 |---|---|---|
 | Does the certificate close this pinned graph? | Reviewed native `.oks` and matching `.okp` or `.okc` | `oath-replay --native-okp1` or `--native-okc1` |
-| Is this still the obligation of the selected Blood source? | Source, entry, mode, native statement and certificate | `./native replay` |
+| Is this still the obligation of the selected Blood source? | Source, entry, mode, any pinned inputs and the certificate | `bloath replay` |
 | Do these two linked scalar entries agree on the reference interval? | Both BIR images, entries, interval, admission witness, oath hash and native pair | `oath-replay --native-okc1` with `--reference` |
 | Does this input reproduce a violation? | Selected BIR, point, binding and `.ocv` | `oath-replay --native-ocv` |
 | Does the delivered binary implement the selected export? | Target-specific public inputs and delivery | `bloath-e2ev` or an independent [Lean target check](#check-a-delivered-binary) |
@@ -36,23 +36,7 @@ export PATH="$PWD/build/bin:$PATH"
 bloath --version
 ```
 
-For the following native examples build the [source driver](../oath/native_entry.blood)
-from the same checkout. It is a separate executable with its own standard
-library store. Use a fresh store path.
-
-```sh
-blood build oath.native.main --dev -o ./native
-./native build --std-store "$PWD/native-std"
-```
-
-In a shell dedicated to the native examples, set:
-
-```sh
-export BLOOD_STD_STORE="$PWD/native-std"
-```
-
-Run the other Blood tools in a separate shell or unset `BLOOD_STD_STORE`
-first. To build the independent checker with the pinned Lean toolchain:
+To build the independent checker with the pinned Lean toolchain:
 
 ```sh
 (cd lean && lake build oath-replay)
@@ -72,18 +56,17 @@ checkout. Save the following headerless text as `mean.proof`:
 attach entry { finish by midpoint; }
 ```
 
-Run these commands from the repository root in the native shell. Use a
-fresh directory for outputs. `check` prints a JSON v2 report. The three
-other operations write binary data to standard output.
+Run from the repository root. `bloath check` reports the proof goals.
+Each `bloath prove` invocation writes the file selected by its suffix:
 
 ```sh
 set -eu
 mkdir mean
 src=examples/midpoint.blood
-./native check midpoint example.midpoint "$src" mean.proof > mean/report.json
-./native oks midpoint example.midpoint "$src" mean.proof > mean/entry.oks
-./native okp midpoint example.midpoint "$src" mean.proof > mean/entry.okp
-./native okc midpoint example.midpoint "$src" mean.proof > mean/entry.okc
+bloath check "$src" example.midpoint --mode midpoint --proof mean.proof --json > mean/report.json
+for ext in oks okp okc; do
+  bloath prove "$src" example.midpoint --mode midpoint --proof mean.proof --out "mean/entry.$ext"
+done
 ```
 
 Review the entry, domain, widened result and both interval bounds. The
@@ -118,15 +101,17 @@ the role separately.
 ## Replay from source
 
 ```sh
-./native replay midpoint example.midpoint "$src" mean/entry.oks mean/entry.okc
-./native replay midpoint example.midpoint "$src" mean/entry.oks mean/entry.okp
+bloath replay "$src" example.midpoint mean/entry.okc --mode midpoint --budget 0
+bloath replay "$src" example.midpoint mean/entry.okp --mode midpoint --budget 0
 ```
 
-The driver links the selected marked definition again and reconstructs
-the obligation. Replay needs no `.proof` script. Keep the `.okc` suffix:
-it selects OKC1, while other suffixes select OKP1. A successful Replay
-prints `PROVED` and exits zero. Unsupported requests, changed inputs,
-proof refusals and exhausted limits give `UNKNOWN` and exit 2.
+Bloath relinks the selected definition and reconstructs the statement from
+source. `--budget 0` disables proof search and retains the full certificate
+check. Keep the `.okc` or `.okp` suffix so Bloath can select the reader.
+If you also supply an attachment, Bloath checks every step in it. A
+successful Replay prints `PROVED` and exits zero. Unsupported requests,
+mismatched inputs, proof refusals and exhausted limits give `UNKNOWN` and
+exit 2.
 
 For the wider case, repeat generation and Replay with `example.midpoint_u32`
 and a separate output directory. The goal files linked from the
@@ -142,11 +127,15 @@ jq '{v, op, scope, targets: [.targets[] | {
 }], exit}' mean/report.json
 ```
 
-Use `first example.first examples/first.blood` with the [scan
-attachment](BRIDGE.md#one-bounded-loop) for the flag example. Use
-`contract example.singleton examples/midpoint.blood` with the `exits`
-attachment below for the [open goal](goals/singleton.txt). That check
-exits 2 and has no target certificate.
+For the flag example, save the [scan attachment](BRIDGE.md#one-bounded-loop)
+as `scan.proof` and run:
+
+```sh
+bloath check examples/first.blood example.first --mode first --proof scan.proof --json
+```
+
+The [singleton example](SUPPORT.md#discover-functions-with-oath) illustrates
+an open goal. That check exits 2 and has no target certificate.
 
 ## Inspect a borrowed read and a string slice
 
@@ -171,7 +160,7 @@ In `branch.blood` keep the same namespace, marker and signature and use
 `{ if index >= table.len() { 0 } else { table[index] } }` as the body.
 
 ```sh
-./native check typed aac.table_entry read.blood branch.blood exits.proof
+bloath check branch.blood aac.table_entry --mode typed --reference read.blood --proof exits.proof --json
 ```
 
 When `index == table.len()` both sides must return zero. Changing `<` to
@@ -186,7 +175,7 @@ namespace widgets
 ```
 
 ```sh
-./native check contract widgets.rtl_prefix prefix.blood exits.proof
+bloath check prefix.blood widgets.rtl_prefix --mode contract --proof exits.proof --json
 ```
 
 In `"é!"`, offset two begins `!`, but offset one points into `é`.
@@ -222,7 +211,7 @@ and replace the body with:
 ```
 
 ```sh
-./native check typed git.be loop.blood packed.blood exits.proof
+bloath check packed.blood git.be --mode typed --reference loop.blood --proof exits.proof --json
 ```
 
 The first guard makes the subtraction safe. The second justifies all four
@@ -231,12 +220,11 @@ span check and still return a different word.
 
 ## Check the native library exports
 
-Return to the normal Blood environment. The [example tests](../native-math/example_libs_tests.blood)
+The [example tests](../native-math/example_libs_tests.blood)
 write to `OATH_NATIVE_MATH_OUT` when it names an existing directory.
 Force the test to run so a cached test result cannot skip the writes.
 
 ```sh
-unset BLOOD_STD_STORE
 mkdir library
 OATH_NATIVE_MATH_OUT="$PWD/library" BLOOD_NO_VERDICT_CACHE=1 \
   blood test native-math/example_libs_tests.blood --engine native --show-output

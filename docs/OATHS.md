@@ -163,14 +163,15 @@ treated as a successful return.
 
 Choose the comparison that matches the required observation:
 
-* **Same typed interface and exits.** The native driver's `typed` mode
+* **Same typed interface and exits.** `bloath check --mode typed`
   compares two marked definitions of the same name. Save
   `attach entry { finish by exits; }` as `exits.proof`. For two files
   defining `macos.carbon_mods` as in the
   [modifier example](../oath/native_boundary_tests.blood), run:
 
   ```sh
-  ./native check typed macos.carbon_mods reference.blood candidate.blood exits.proof
+  bloath check candidate.blood macos.carbon_mods --mode typed \
+    --reference reference.blood --proof exits.proof --json
   ```
 
   This comparison includes entry rejection, failures and owner state. A

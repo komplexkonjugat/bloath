@@ -189,7 +189,7 @@ inputs and independent delivery. Run in the selected single-export package,
 using fresh `checked` output and the four directory paths below:
 
 ```sh
-bloath build . -o checked --format json \
+bloath build . -o checked --json \
   --require-translation x86_64 "$native_pin" "$native_bundle" \
   --require-translation wasm32 "$wasm_pin" "$wasm_bundle" > result.json
 jq -e '.verdict == "BUILT" and .translation.status == "VALIDATED" and

@@ -65,9 +65,9 @@ of pin.
 
 There are separate routes for different requests:
 
-* **Source Replay:** the [Blood source driver](../oath/native_entry.blood)
-  relinks the selected source and compares the reconstructed obligation
-  with the supplied native pair.
+* **Source Replay:** [`bloath replay`](../oath/author_replay.blood)
+  relinks the source, reconstructs the obligation and checks the supplied
+  certificate against it. See [the midpoint example](../docs/OFFLINE.md#replay-from-source).
 * **Scalar reference Replay:** add `--reference REF.bir IMPL.bir`,
   `--reference-entry PKG:NAME`, `--entry PKG:NAME`, `--domain L:H`,
   `--witness N` and `--expect-oath HASH`, in that order, to the native

@@ -8,8 +8,8 @@ representation (BIR).
 
 ## What Replay establishes
 
-The [native driver](../oath/native_entry.blood) reads the selected source and
-links a marked function. In typed mode it can resolve a marked method through
+[`bloath replay`](../oath/author_input.blood) reads the selected source and
+links a marked or pinned function. In typed mode it can resolve a marked method through
 its concrete instance. The [selector](../oath/native_method.blood) retains
 the chosen operation and its outgoing links. A helper may lose its call
 site through inlining. A retained definition with the same identity must
@@ -22,13 +22,13 @@ must bind its own edits and release. See [the job boundary](../DESIGN.md#from-so
 
 ### Domain, safety and result
 
-| Native driver mode | Required observation | How the proof addresses it |
+| `bloath` mode | Required observation | How the proof addresses it |
 |---|---|---|
 | `contract` | Safety, valid outputs and contract checks on admitted executions | `finish by exits;` |
 | `typed` | Safety of both executions, equal exits and final owner state | `finish by exits;` |
 | `midpoint` | Normal return in the half-open interval equal to the widened average | `finish by midpoint;` |
 | `first` | First true flag, or the input count if none is true | Prove the loop recurrence, then `finish by scan using [visit];` |
-| `u64`, `positive` | Supported unsigned comparisons on the selected domain | For a recognized shift loop, prove the shift summary and use it in `lanes` |
+| `u64` | Supported unsigned comparisons on the selected domain | For a recognized shift loop, prove the shift summary and use it in `lanes` |
 
 The [linked request](../declarative/linked.blood) quantifies the arguments
 of the `entry` role. It fixes the public graph before the attachment is

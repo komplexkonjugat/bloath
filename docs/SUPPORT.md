@@ -34,12 +34,11 @@ the enclosing workspace for dependencies. Use a qualified name when a
 short name is ambiguous. `diagnose` inspects the selection without writing
 a proof, lock or cache. Only `pin` updates the reference in `oath.lock`.
 
-The [native source driver](OFFLINE.md) has a narrower command line. It
-selects a marked entry from a source file, takes the proof explicitly and
-prints JSON v2 for `check`. For example:
+To inspect an explicit attachment, select the function and pass the file
+to `bloath check`. Add `--json` for a [goal report](PROOFS.md#inspect-proof-costs):
 
 ```sh
-./native check contract example.singleton examples/midpoint.blood exits.proof
+bloath check examples/midpoint.blood example.singleton --mode contract --proof exits.proof --json
 ```
 
 Here `exits.proof` contains `attach entry { finish by exits; }`. This

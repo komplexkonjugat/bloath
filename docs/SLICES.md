@@ -55,15 +55,15 @@ particular, `mid + 1 <= hi`. This justifies both the read and the
 increment. Either new interval, `[lo,mid)` or `[mid+1,hi)`, is strictly
 shorter. An empty interval needs no read.
 
-Use the [native driver](OFFLINE.md) from the repository root with this
-attachment saved as `mean.proof`:
+Save this attachment as `mean.proof` and run [Bloath](OFFLINE.md#prepare-the-tools)
+from the repository root:
 
 ```text
 attach entry { finish by midpoint; }
 ```
 
 ```sh
-./native check midpoint example.midpoint_u32 examples/midpoint.blood mean.proof
+bloath check examples/midpoint.blood example.midpoint_u32 --mode midpoint --proof mean.proof --json
 ```
 
 Inspect [the reported goal](goals/midpoint_u32.txt). A helper result is
