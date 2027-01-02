@@ -1,0 +1,49 @@
+/// A call suspends the actual instruction stream, including the rest of
+/// the calling block. Only a Return resumes it. In particular a failed
+/// requires in a helper cannot act as an entry assumption.
+namespace oath
+
+struct NativeCaller { frame: Frame, dst: u32 }
+
+fn native_frame(m: compiler.BirModule, id: u32) -> Frame {
+    let f = m.functions[id.to_u64()].function
+    Frame { function: id, slots: Vec.filled(f.slots.len(),Option<u64>.None),
+            regs: Vec.filled(f.reg_types.len(),Option<u64>.None) }
+}
+
+fn Boundary.invoke(mut b: Boundary, p: Program, move frame: Frame, callee: u32, dst: u32,
+                   args: Vec<compiler.BirCallArg>, mut checks: Vec<NativeGuard>, depth: u64) -> u64 fails { Problem } {
+    let bad = Problem { why: "invalid native call operands" }
+    let m = p.module
+    let id = function_index(m,callee)?
+    let f = m.functions[id.to_u64()].function
+    let caller = m.functions[frame.function.to_u64()].function
+    if caller.reg_types.get_cloned(dst.to_u64()) != .Some(f.return_type) || args.len() != f.params.len() { fail bad }
+    let next = native_frame(m,id)
+    for i in 0..args.len() {
+        let param = f.params[i]
+        let value = match args[i] {
+            .ByValue { reg, convention: .Read } => read(frame.regs,reg)?
+            .ByPlace { place, convention: .Read } => b.load(m,frame,place,mut checks)?
+            _ => fail bad
+        }
+        // Type indices here belong to the same relocated module, including
+        // the distinct per-callee ResultOf and nominal payload rows.
+        if param.convention != .Read || param.ty != b.values[value].ty { fail bad }
+        b.require_valid(p,value,mut checks)?
+        next.slots[param.slot.to_u64()] = .Some(value)
+    }
+    next.incoming = .Some(b.callers.len())
+    b.callers.push(NativeCaller { frame: move frame, dst })
+    let result = b.walk(p,move next,0,depth+1)?
+    let _ = b.callers.pop() ?? fail bad
+    result
+}
+
+fn Boundary.resume(mut b: Boundary, p: Program, index: u64, value: u64, depth: u64) -> u64 fails { Problem } {
+    let caller = b.callers.get_cloned(index) ?? fail Problem { why: "missing native caller" }
+    let target = caller.frame.block
+    let offset = caller.frame.offset
+    caller.frame.regs[caller.dst.to_u64()] = .Some(value)
+    b.walk(p,move caller.frame,target,depth+1,offset)?
+}

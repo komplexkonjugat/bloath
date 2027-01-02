@@ -1,0 +1,164 @@
+namespace oath.declarative
+
+// llegomark/archpilot@29e4683, system.blood:51-57. The tree model
+// projects the busy/total pair. Scalar claims exercise the guard and
+// quotient separately from the consumer's choice of attachment role.
+fn utilization() -> Request {
+    let subject = oath_kernel.Subject {
+        target: .SourceFragment, entry: std.bytes.of_str("utilization"),
+        original: std.bytes.of_str("busy * 100 / elapsed"), linked: [], edits: [],
+        candidate: std.bytes.of_str("percent"), released: std.bytes.of_str("percent"),
+        domain: std.bytes.of_str("busy <= elapsed; elapsed > 0"),
+        observation: std.bytes.of_str("Option<u64>"), external_policy: []
+    }
+    Request { expected: subject.clone(), actual: move subject }
+}
+
+fn sample(text: str) -> Source { Source { name: "utilization", text: text.clone() } }
+
+test "conditional busy projection exports a universally closed implication and replays natively" {
+    let r = utilization()
+    let file = sample("let origin = nil;
+        fn busy(p: Tree) -> Tree { left(p) }
+        pred idle(p: Tree) = busy(p) == origin;
+        lemma idle_busy(p: Tree)
+            requires zero: idle(p);
+            ensures busy(p) == nil;
+        { have idle_point: idle(p) by zero; finish by idle_point; }")
+    let result = check(file,r)?
+    assert result.goals.len() == 2 && result.goals.all(|g| g.status == .Proved)
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: 1 } }
+    let statement = decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 2 }
+    let f = statement.modules[0].frames[0]
+    let all = f.nodes[f.observation.to_u64()].row
+    assert all.op == 13 && f.nodes[all.a.to_u64()].row.op == 12 && f.grants.len() == 0
+    let job = statement.job() ?? fail std.Malformed { at: 3 }
+    let x = decode_proof(a.evidence.view_of(),r.budget) ?? fail std.Malformed { at: 4 }
+    assert oath_kernel.check_job(job,r.actual,r.budget,x.pin.view_of(),x.proof.view_of(),
+                                 |_leaf| false) == .Accepted([])
+    let safe = sample("lemma busy_bound(w: Nat, busy: Nat)
+        requires fits: busy * 100 <= math.capacity(w);
+        ensures busy * 100 <= math.capacity(w);
+        { have bound: busy * 100 <= math.capacity(w) by fits; finish by bound; }
+        lemma elapsed(start: Int, end: Int)
+        requires later: end - start >= int(0i8);
+        ensures end - start >= int(0i8); { finish by later; }")
+    assert check(safe,r)?.verdict is .Proved
+}
+
+test "calc links remain independent and quarantine exactly the open ancestors" {
+    let r = utilization()
+    let file = sample("lemma busy_field(p: Tree) ensures left(p) == left(p); {
+        calc value {
+            from left(p);
+            == left(p) by refl;
+            == left(p) by ?middle;
+            == left(p) by refl;
+        }
+        have again: left(p) == left(p) by value;
+        finish by again;
+    }")
+    let report = check(file,r)?
+    let g = report.goals
+    assert report.verdict == .Unknown && g.len() == 6
+    assert g[0].status == .Proved && g[1].status == .Hole && g[2].status == .Proved
+    assert g[1].hole == .Some("middle") && g[2].blocked.len() == 0
+    for i in 3..6 {
+        assert g[i].status == .Unproved && g[i].blocked == [g[1].id.clone()]
+        assert g[i].certificate is .None
+    }
+}
+
+test "strict utilization checks unused facts and emits identical minimal artifacts" {
+    let r = utilization()
+    let head = "lemma percentage() ensures 2u8 * 100 / 4 == 50; {"
+    let tail = "finish by word; }"
+    for kind in [Format.OKP1,Format.OKC1] {
+        r.format = kind
+        let plain = check(sample("$head $tail"),r)?
+        let extra = check(sample("$head have spare: 2u8 <= 4 by word; $tail"),r)?
+        assert plain.verdict is .Proved
+        assert extra.verdict is .Proved
+        assert plain.verdict == extra.verdict
+        let open = check(sample("$head have spare: 2u8 <= 4 by ?; $tail"),r)?
+        assert open.verdict == .Unknown && open.goals[0].status == .Hole && open.goals[1].status == .Proved
+        let bad = check(sample("$head
+            have busy: 2u8 == 2 by refl;
+            have elapsed: 4u8 == 4 by refl;
+            have spare: 2u8 == 2 by trans using [busy,elapsed];
+            $tail"),r)?
+        assert bad.verdict == .Unknown && bad.goals[2].code == "kernel.refused"
+        assert bad.goals[2].certificate is .None && bad.goals[3].status == .Proved
+    }
+}
+
+test "utilization certification distinguishes closure and packing failures from a refused job" {
+    let request = utilization()
+    let lib = request.sources.load(sample("lemma percent() ensures 2u8 * 100 / 4 == 50; { finish by word; }"))?
+    let out = Snapshot { name: "utilization", revision: "", focus: .None, format: .OKP1, attachment: false }
+    let c = Checker { lib, request, out }
+    let ctx = c.d.add(.Top)
+    let scope = Scope { unit: 0, path: "utilization/percent", ctx }
+    let task = Task { name: "finish", at: Position {}, need: "percent", claim: ctx }
+    let _ = c.record(scope,task,.Some(0)) // No such fact.
+    let missing = c.s.fact(ctx,ctx,.Import(0))
+    let _ = c.record(scope,task,.Some(missing)) // No preceding frame.
+    let identity = c.s.fact(ctx,ctx,.Identity)
+    c.request.actual.entry.push(0)
+    let _ = c.record(scope,task,.Some(identity))
+    let g = c.out.goals
+    assert g.all(|step| step.status == .Unproved && step.certificate is .None)
+    assert g[0].code == "frontend.close_fact" && blame(g[0].code) == "frontend_lowering"
+    assert g[1].code == "frontend.seal" && blame(g[1].code) == "frontend_lowering"
+    assert g[2].code == "kernel.refused" && blame(g[2].code) == "kernel_reject"
+}
+
+test "utilization diagnostics keep arithmetic limits separate from closed contradictions" {
+    let report = check(sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {
+        have scale: 64 <= math.pow2(64) by word;
+        have wrong: 2u8 * 100 / 4 == 51 by compute;
+        have mixed: nat(2u8) == 2u8 by word;
+        finish by word;
+    }"),utilization())?
+    let g = report.goals
+    assert report.verdict == .Unknown && g.len() == 4
+    assert g[0].status == .Unproved && g[0].code == "method.limit" && g[0].witness is .None
+    assert g[1].status == .Falsified && g[1].witness is .Some(.ClosedExpression { lhs: "50", rhs: "51" })
+    assert g[2].status == .Unproved && g[2].code == "E_TYPE" && g[3].status == .Proved
+}
+
+test "utilization type errors and speculative matches do not poison independent obligations" {
+    let report = check(sample("let bad = nat(1u8) + 1u8;
+        lemma invalid() requires bound: nat(2u8) <= 4u8; ensures 2u8 <= 4; {
+            have scaled: 2u8 * 100 / 4 == 50 by compute;
+            finish by word;
+        }
+        lemma percentage() ensures 2u8 * 100 / 4 == 50; {
+            have pending: 2u8 * 100 / 4 == 50 by ?missing;
+            have independent: 2u8 * 100 / 4 == 50 by auto;
+            finish by exact using [pending,independent];
+        }"),utilization())?
+    let g = report.goals
+    assert report.verdict == .Unknown && g.len() == 7
+    assert g[0].code == "E_TYPE" && g[1].code == "E_TYPE"
+    assert g[2].status == .Proved && g[3].blocked == [g[1].id.clone()]
+    assert g[4].status == .Hole && g[5].status == .Proved && g[5].deps.len() == 0
+    assert g[6].status == .Proved && g[6].deps == [g[5].id.clone()]
+}
+
+test "utilization requires defined division before assertion, negation, quantification or lifting" {
+    let report = check(sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {
+        have undefined: !(2u8 / 0 == 0) by word;
+        have lifted: nat(255u8 + 1) == 0 by word;
+        have guarded: !(false && 2u8 / 0 == 0) by word;
+        have quant: !exists(p,2u8 / 0 == 0) by logic;
+        have exact_sum: nat(255u8) + 1 == 256 by word;
+        have quotient: int(-128i8) / int(-1i8) == 128 by word;
+        finish by word;
+    }"),utilization())?
+    let g = report.goals
+    assert report.verdict == .Unknown && g.len() == 7
+    assert g[0].code == "expression.undefined" && g[1].code == "expression.undefined"
+    assert g[2].status == .Proved && g[3].status == .Unproved
+    assert g[4].status == .Proved && g[5].status == .Proved && g[6].status == .Proved
+}

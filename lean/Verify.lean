@@ -1,6 +1,6 @@
 import Std
 
-/- Run from lean/ with the pinned toolchain. Always check the universal
+/- Run from lean/ with the pinned Lean and Blood toolchains. Check the universal
    results, OathKernel proofs, Refusal kernel smoke suite, standalone
    tests and independent nanoda verification when --external is passed. -/
 
@@ -22,10 +22,11 @@ private def moduleStem (file : String) : Option String := Id.run do
 
 -- A prefix cache hit can leave imports for deleted or renamed modules.
 -- Both Lake output trees mirror the source directories.
-private partial def pruneModules (dir src : System.FilePath) : IO Unit := do
+private def pruneModules (dir src : System.FilePath) (depth : Nat) : IO Unit := do
+  let depth + 1 := depth | throw (IO.userError s!"excessive cache depth: {dir}")
   for entry in ← dir.readDir do
     match (← entry.path.symlinkMetadata).type with
-    | .dir => pruneModules entry.path (src / entry.fileName)
+    | .dir => pruneModules entry.path (src / entry.fileName) depth
     | .file =>
       let some stem := moduleStem entry.fileName | continue
       let source := src / s!"{stem}.lean"
@@ -41,7 +42,7 @@ private def pruneLake : IO Unit := do
     if ← dir.pathExists then
       unless (← IO.FS.realPath dir) == dir do
         throw (IO.userError s!"refusing to prune through a symlink: {dir}")
-      pruneModules dir "."
+      pruneModules dir "." 128
 
 -- Each reduction unit gets a fresh process. Lean's allocator cap is
 -- independent of the measured peak resident set (GNU time, in KiB).
@@ -68,7 +69,7 @@ def main (args : List String) : IO Unit := do
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
   if opts.contains "--keep-lake" then pruneLake else run "lake" #["clean"]
-  run "lake" #["build","Oath","OathKernel","OathKernel.Dependent.Bridge","Oath.BIR.KernelWire","Oath.BIR.Counting",
+  run "lake" #["build","Oath","OathKernel","Checks.AxiomAudit","Oath.BIR.Counting",
     "Oath.BIR.Validate","Checks.Views","Checks.Multisite","Checks.Scalars","Checks.Arrays",
     "Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
@@ -79,11 +80,19 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Machine","Checks.X64Vector","Checks.X64ABI","Checks.X64Structural",
     "Checks.X64Storage","Checks.X64Heap","Checks.X64Numeric","Checks.X64Shared",
     "Checks.X64LLVM","Checks.X64Loops","Checks.X64Calls","Checks.X64Fallback","Checks.X64Replay",
+    "Checks.NativeWireTests","Checks.ExpressivenessGate","Checks.ScalarAdequacyGate",
+    "Checks.LoopsAdequacyGate","oath-replay-gate",
     "oath-replay","oath-tests","oath-inventory"]
+  run "lake" #["env","lean","-DwarningAsError=true","Checks/OperationalImports.lean"]
   run "lake" #["env","lean","-DwarningAsError=true","-M","4096","Audit.lean"]
   kernelUnit "Refusal"
+  for gate in ["ExpressivenessGate","ScalarAdequacyGate","LoopsAdequacyGate"] do
+    run "lake" #["env","lean","-DwarningAsError=true","--run",s!"Checks/{gate}.lean"]
+  -- oath-tests also runs NativeWireTests and NativeReplayGate against
+  -- live Blood vectors and the oath-replay binary built above.
   run ".lake/build/bin/oath-tests" args.toArray
   if opts.contains "--external" then
     run "lean" #["-DwarningAsError=true","--run","External.lean"] #[("OATH_PROOFS",args.head?)]
   if opts.contains "--comparator" then
     run "lean" #["-DwarningAsError=true","--run","Checks/AcceptanceComparator.lean"]
+      #[("LEAN_NUM_THREADS",some "1")]

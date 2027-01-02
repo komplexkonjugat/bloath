@@ -1,5 +1,0 @@
-import loops
-import guarded_runs
-
-attach entry := fn(n,h) =>
-    rw(same_refl(625000),guarded_agreement(n,both_right(le(0,n),le(n,4294967295),h)))

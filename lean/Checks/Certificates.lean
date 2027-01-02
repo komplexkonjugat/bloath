@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.Refuse
+import OathKernel.Adequacy.Refusal
 import Checks.Scalars
 
 /- Only the clauses, types and witness come from the consumer. Use the
@@ -9,19 +9,6 @@ open Oath.BIR.Generic Oath.BIR.Generic.Scalar
 set_option backward.match.sparseCases false
 
 def nameBytes (s : String) := s.toUTF8.data.toList.map UInt8.toNat
-
-open Oath Oath.Term in
-def double : Bounded :=
-  ⟨nameBytes "oath_input:demo.double",lam BIR.N (BIR.lessEq ♯0 (BIR.digits million)),
-    lam BIR.N (glob 127 ⋆ BIR.numeral 2 ⋆ ♯0),5⟩
-
-theorem double_spec :
-    double.Interprets (fun n => decide (n ≤ 1000000)) (fun n => 2*n) := by
-  intro D l n
-  have limit := l.digit_denotes million
-  rw [show Oath.BIR.magnitude million = 1000000 by decide +kernel] at limit
-  exact ⟨(Oath.Conv.root .beta).trans (l.base.le (.refl _) limit),
-    (Oath.Conv.root .beta).trans (l.product (.refl _) (.refl _))⟩
 
 def midpoint : Contract :=
   {name := nameBytes "example:example.midpoint_u32"
@@ -75,11 +62,13 @@ theorem order :
     reordered.pre.eval (values [0]) = none ∧
     (Clause.join true divide zero).eval (values [0]) = none := by decide +kernel
 
-theorem reordered_refused (h : Checked m D) : reordered.validate bytes fuel m = false :=
-  Contract.refuse_undefined h (values [0]) (witness_represents rfl) order.2.2.1
+open OathKernel.Adequacy
 
-theorem altered_refused (h : Checked m D) : impossible.validate bytes fuel m = false :=
-  Contract.refuse_promise h (by intro n; change ¬ (some false : Option Bool) = some true; nofun)
+theorem reordered_refused : checkContract reordered p source r = false :=
+  native_refuse_undefined (x := values [0]) (witness_represents rfl) order.2.2.1
+
+theorem altered_refused : checkContract impossible p source r = false :=
+  native_refuse_promise (by intro n; change ¬ (some false : Option Bool) = some true; nofun)
 
 def observed (bytes name xs : List Nat) (n : Nat) (mode : Oath.BIR.Mode) : Option Scalars.Answer := do
   let p ← V31.decodeModule bytes
@@ -93,10 +82,10 @@ theorem observed_stop (ok : observed bytes name xs n mode = some a) :
   obtain ⟨l,sig,ok⟩ := Option.bind_eq_some_iff.mp ok
   exact ⟨p,l,dec,sig,Scalars.reached ok⟩
 
-theorem wrong_branch (ok : observed bytes midpoint.name [0,1] n .contract = some .denied)
-    (h : Checked m D) : midpoint.validate bytes fuel m = false := by
+theorem wrong_branch {p : Program} (ok : observed (octets p.wire) midpoint.name [0,1] n .contract = some .denied) :
+    checkContract midpoint p source r = false := by
   obtain ⟨_,_,dec,sig,_,_,stop⟩ := observed_stop ok
-  exact Contract.refuse_denied h dec sig stop
+  exact native_refuse_denied dec sig stop
 
 def result (bytes name xs : List Nat) (fuel : Nat) (mode : Oath.BIR.Mode) : Option Answer := do
   let a ← recover bytes name fuel

@@ -1,0 +1,73 @@
+namespace oath.declarative
+
+priv fn reseal(mut bytes: Vec<u8>) {
+    bytes.truncate(bytes.len()-32)
+    let sum = std.crypto.sha256(bytes.view_of())
+    bytes.push_bytes(sum)
+}
+
+test "native thumbnail OKS1 round trips consumer fields and rejects damaged or external declarations" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let s = thumbnail()
+    let plan = d.plan(s,h.modules()) ?? fail std.Malformed { at: 0 }
+    let bytes = plan.statement.encode() ?? fail std.Malformed { at: 1 }
+    assert bytes.view_of()[..6] == [79u8,75,83,1,78,1]
+    let read = decode_statement(bytes.view_of()) ?? fail std.Malformed { at: 2 }
+    assert read.expected == s && read.encode() == .Some(bytes.clone())
+    assert read.modules.len() == 2 && read.modules[1].deps == [0u16]
+    let n = bytes.len()
+    assert decode_statement(bytes.view_of()[..n-1]).is_none()
+    let bad = bytes.clone()
+    bad[4] ^= 1
+    reseal(mut bad)
+    assert decode_statement(bad.view_of()).is_none()
+    bad = bytes.clone()
+    bad[20] ^= 1
+    assert decode_statement(bad.view_of()).is_none()
+
+    // Both frames compute independently. Even though this grant is
+    // unused, changing its source to external must prevent closed replay.
+    let proofs: Vec<Derivation> = [width_proof(h),width_proof(h)]
+    let detached = plan.seal(d,s,oath_kernel.WORK_CAP,proofs,.OKP1) ?? fail std.Malformed { at: 3 }
+    assert plan.statement.replay(s,oath_kernel.WORK_CAP,detached,.OKP1)
+    bad = bytes.clone()
+    assert bad[n-34] == 1
+    bad[n-34] = 0
+    reseal(mut bad)
+    assert decode_statement(bad.view_of()).is_none()
+    assert !replay_pinned(bad.view_of(),s,oath_kernel.WORK_CAP,detached.evidence.view_of(),.OKP1)
+}
+
+test "detached thumbnail OKP1 and OKC1 require the consumer and a fresh closed replay" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let (modules,proofs) = zero_branch(mut d,h)
+    let s = thumbnail()
+    let plan = d.plan(s,modules) ?? fail std.Malformed { at: 0 }
+    let consumer = plan.statement.encode() ?? fail std.Malformed { at: 1 }
+    let budget = oath_kernel.WORK_CAP
+    for kind in [Format.OKP1,Format.OKC1] {
+        let a = plan.seal(d,s,budget,proofs,kind) ?? fail std.Malformed { at: 2 }
+        assert a.statements == consumer && plan.statement.replay(s,budget,a,kind)
+        if kind is .OKC1 {
+            let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 3 }
+            assert cert.descriptor.view_of() == consumer.view_of()[10..10+cert.descriptor.len()]
+        }
+        let other = if kind is .OKP1 { Format.OKC1 } else { Format.OKP1 }
+        assert !plan.statement.replay(s,budget,a,other)
+        assert !plan.statement.replay(s,0,a,kind)
+        let changed = s.clone()
+        changed.linked[0][16] = 1
+        assert !plan.statement.replay(changed,budget,a,kind)
+        let wrong = plan.statement.clone()
+        wrong.expected = changed.clone()
+        assert !wrong.replay(changed,budget,a,kind)
+        let n = a.evidence.len()
+        assert !replay_pinned(consumer.view_of(),s,budget,a.evidence.view_of()[..n-1],kind)
+        a.evidence[n-33] ^= 1
+        assert !plan.statement.replay(s,budget,a,kind)
+        reseal(mut a.evidence)
+        assert !plan.statement.replay(s,budget,a,kind)
+    }
+}

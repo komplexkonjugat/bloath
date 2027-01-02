@@ -1,0 +1,191 @@
+/// Compile the Apply trace to private equality facts. All fact references
+/// point backward in one grant-free derivation.
+namespace oath.prover
+
+@derive(Copy)
+struct Equation { lhs: u32, rhs: u32, fact: u16 }
+
+@derive(Copy)
+struct Reduction { result: u32, eq: Equation }
+
+fn Builder.room(b: Builder) fails { CompileError } {
+    if b.proof.facts.len() >= oath_kernel.CAP { fail CompileError.TooLarge }
+}
+
+fn Builder.equation(mut b: Builder, lhs: u32, rhs: u32, rule: oath.declarative.Rule) -> Equation {
+    let claim = b.d.add(.Equal(lhs,rhs))
+    Equation { lhs, rhs, fact: b.proof.add(b.top,claim,rule) }
+}
+
+priv fn Builder.chain(mut b: Builder, a: Equation, c: Equation) -> Equation {
+    if a.lhs == a.rhs { return c }
+    if c.lhs == c.rhs { return a }
+    b.equation(a.lhs,c.rhs,.Transitive(a.fact,c.fact))
+}
+
+// Change one operand at a time. Variable 63 is fresh in every wire and
+// cofactor, so each context has exactly the intended substitution sites.
+priv fn Builder.lift(mut b: Builder, c: Equation, y: Equation, n: Equation, step: Equation) -> Equation {
+    let v = b.d.add(.Var(63))
+    let result = step
+    if n.lhs != n.rhs {
+        let body = b.d.add(.Select(c.rhs,v,y.rhs))
+        let lhs = b.d.add(.Select(c.rhs,n.lhs,y.rhs))
+        let change = b.equation(lhs,result.lhs,.Congruence(n.fact,body,63))
+        result = b.chain(change,result)
+    }
+    if y.lhs != y.rhs {
+        let body = b.d.add(.Select(c.rhs,n.lhs,v))
+        let lhs = b.d.add(.Select(c.rhs,n.lhs,y.lhs))
+        let change = b.equation(lhs,result.lhs,.Congruence(y.fact,body,63))
+        result = b.chain(change,result)
+    }
+    if c.lhs != c.rhs {
+        let body = b.d.add(.Select(v,n.lhs,y.lhs))
+        let lhs = b.d.add(.Select(c.lhs,n.lhs,y.lhs))
+        let change = b.equation(lhs,result.lhs,.Congruence(c.fact,body,63))
+        result = b.chain(change,result)
+    }
+    result
+}
+
+fn Builder.transport(mut b: Builder, op: Ite, wires: Vec<Equation>, step: Equation) -> Equation {
+    b.lift(wires[op.cond.to_u64()],wires[op.yes.to_u64()],wires[op.no.to_u64()],step)
+}
+
+// A fork at the split level is the only root that can depend on that
+// input: ordering puts every child strictly below its parent.
+priv fn Builder.at_level(mut b: Builder, forks: Vec<Fork>, ids: Vec<u32>, bit: u32, id: u32, arg: u32) -> u32 {
+    if id < 2 || forks[id.to_u64()-2].bit != bit { return ids[id.to_u64()] }
+    let f = forks[id.to_u64()-2]
+    b.d.add(.Select(arg,ids[f.zero.to_u64()],ids[f.one.to_u64()]))
+}
+
+priv fn Builder.cofactor(mut b: Builder, forks: Vec<Fork>, ids: Vec<u32>, bit: u32, id: u32, arg: u32)
+    -> Equation
+{
+    let lhs = b.at_level(forks,ids,bit,id,arg)
+    if id < 2 || forks[id.to_u64()-2].bit != bit { return b.equation(lhs,lhs,.Refl) }
+    let f = forks[id.to_u64()-2]
+    let child = if arg == b.zero { f.zero } else { f.one }
+    b.equation(lhs,ids[child.to_u64()],.Compute)
+}
+
+priv fn Builder.branch(mut b: Builder, forks: Vec<Fork>, ids: Vec<u32>, bit: u32, s: Step,
+                       arg: u32, premise_eq: Equation) -> Equation {
+    let c = b.cofactor(forks,ids,bit,s.lhs.cond,arg)
+    let y = b.cofactor(forks,ids,bit,s.lhs.yes,arg)
+    let n = b.cofactor(forks,ids,bit,s.lhs.no,arg)
+    let r = b.cofactor(forks,ids,bit,s.result,arg)
+    let lhs = b.lift(c,y,n,premise_eq)
+    if r.lhs == r.rhs { return lhs }
+    let back = b.equation(r.rhs,r.lhs,.Symmetry(r.fact))
+    b.chain(lhs,back)
+}
+
+// Tree induction acts as constructor analysis. The high branch proves
+// the equation for every pair of subtrees without using either hypothesis.
+priv fn Builder.cases(mut b: Builder, lhs: u32, rhs: u32, other: u32, pair: u32,
+                      low: Equation, high: Equation) -> Equation {
+    let goal = b.d.add(.Equal(lhs,rhs))
+    let hyps = b.d.add(.Both(goal,other))
+    let step = b.d.add(.Equal(high.lhs,high.rhs))
+    let truth = b.proof.add(hyps,b.top,.Truth)
+    let fork = b.proof.add(hyps,step,.Cut(truth,high.fact))
+    b.equation(lhs,rhs,.Induct(low.fact,fork,b.zero,pair))
+}
+
+priv fn Builder.split(mut b: Builder, forks: Vec<Fork>, ids: Vec<u32>, bit: u32,
+                      s: Step, low: Equation, high: Equation) -> Equation {
+    let x = b.d.add(.Var(bit.to_u16()))
+    let y = b.d.add(.Var(62))
+    let pair = b.d.add(.Fork(x,y))
+    let base = b.branch(forks,ids,bit,s,b.zero,low)
+    let step = b.branch(forks,ids,bit,s,pair,high)
+    let c = b.at_level(forks,ids,bit,s.lhs.cond,y)
+    let yes = b.at_level(forks,ids,bit,s.lhs.yes,y)
+    let no = b.at_level(forks,ids,bit,s.lhs.no,y)
+    let r = b.at_level(forks,ids,bit,s.result,y)
+    let side = b.d.add(.Select(c,no,yes))
+    let other = b.d.add(.Equal(side,r))
+    let lhs = s.lhs.at(ids).term(mut b.d)
+    b.cases(lhs,ids[s.result.to_u64()],other,pair,base,step)
+}
+
+// Prove the equal-arms rule for an arbitrary selector, then specialize.
+priv fn Builder.same(mut b: Builder, cond: u32, value: u32) -> Equation {
+    let x = b.d.add(.Var(61))
+    let y = b.d.add(.Var(62))
+    let pair = b.d.add(.Fork(x,y))
+    let nil_arm = b.d.add(.Select(b.zero,value,value))
+    let pair_arm = b.d.add(.Select(pair,value,value))
+    let low = b.equation(nil_arm,value,.Compute)
+    let high = b.equation(pair_arm,value,.Compute)
+    let side = b.d.add(.Select(y,value,value))
+    let other = b.d.add(.Equal(side,value))
+    let law = b.d.add(.Select(x,value,value))
+    let both = b.cases(law,value,other,pair,low,high)
+    let lhs = b.d.add(.Select(cond,value,value))
+    b.equation(lhs,value,.Specialize(both.fact,61,cond))
+}
+
+// A diagram node is Boolean because its leaves are the two canonical
+// constants. Prove this once per reachable node for the projection rule.
+priv fn Builder.projection(mut b: Builder, forks: Vec<Fork>, ids: Vec<u32>, id: u32,
+                           mut memo: Map<u32,Equation>) -> Equation fails { CompileError } {
+    if memo.get_cloned(id) is .Some(eq) { return eq }
+    let op = Ite { cond: id, yes: 1, no: 0 }
+    let eq = if id < 2 {
+        let lhs = op.at(ids).term(mut b.d)
+        b.equation(lhs,ids[id.to_u64()],.Compute)
+    } else {
+        let f = forks[id.to_u64()-2]
+        let low = b.projection(forks,ids,f.zero,mut memo)?
+        let high = b.projection(forks,ids,f.one,mut memo)?
+        b.split(forks,ids,f.bit,Step { lhs: op, result: id },low,high)
+    }
+    b.room()?
+    memo.insert(id,eq)
+    eq
+}
+
+fn Builder.apply_steps(mut b: Builder, diagram: Diagram, ids: Vec<u32>, inputs: u32)
+    -> Map<Ite,Reduction> fails { CompileError }
+{
+    let facts = Map.new<Ite,Reduction>()
+    let memo = Map.new<u32,Equation>()
+    for s in diagram.steps {
+        let op = s.lhs
+        if !op.below(ids.len()) || s.result.to_u64() >= ids.len() || facts.contains(op) {
+            fail CompileError.BadDiagram
+        }
+        let args = op.at(ids)
+        let eq = if op.cond < 2 {
+            if s.result != (if op.cond == 0 { op.no } else { op.yes }) { fail CompileError.BadDiagram }
+            let lhs = args.term(mut b.d)
+            b.equation(lhs,ids[s.result.to_u64()],.Compute)
+        } else if op.yes == op.no {
+            if s.result != op.yes { fail CompileError.BadDiagram }
+            b.same(args.cond,args.yes)
+        } else if op.yes == 1 && op.no == 0 {
+            if s.result != op.cond { fail CompileError.BadDiagram }
+            b.projection(diagram.forks,ids,op.cond,mut memo)?
+        } else {
+            let bit = level(diagram.forks,op.cond,inputs)
+            for id in [op.yes,op.no] {
+                let i = level(diagram.forks,id,inputs)
+                if i < bit { bit = i }
+            }
+            let low = facts.get_cloned(premise(diagram.forks,op,bit,false)) ?? fail CompileError.MissingStep
+            let high = facts.get_cloned(premise(diagram.forks,op,bit,true)) ?? fail CompileError.MissingStep
+            if low.result == high.result {
+                if s.result != low.result { fail CompileError.BadDiagram }
+            } else if s.result < 2 || diagram.forks[s.result.to_u64()-2] !=
+                (Fork { bit, zero: low.result, one: high.result }) { fail CompileError.BadDiagram }
+            b.split(diagram.forks,ids,bit,s,low.eq,high.eq)
+        }
+        facts.insert(op,Reduction { result: s.result, eq })
+        b.room()?
+    }
+    move facts
+}

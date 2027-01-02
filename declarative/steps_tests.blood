@@ -1,0 +1,65 @@
+namespace oath.declarative
+
+// For arbitrary dimensions, a zero first field implies zero width.
+// The final attachment uses a concrete header and never imports this law.
+priv fn width_step(mut d: Dag, h: Header, rule: Rule) -> LocalStep {
+    let x = d.add(.Var(0))
+    let y = d.add(.Var(1))
+    let pair = d.add(.Fork(x,y))
+    let left = d.add(.Left(pair))
+    let right = d.add(.Right(pair))
+    let height = d.add(.Equal(right,y))
+    let width = d.add(.Equal(left,h.zero))
+    let eq = d.add(.Equal(left,x))
+    let sym = d.add(.Equal(x,left))
+    let claim = d.add(.Equal(x,h.zero))
+    let hyps: Vec<u32> = [height,width]
+    let ctx = d.context(hyps)
+    let p = Derivation {}
+    let projection = p.add(ctx,eq,rule)
+    let reverse = p.add(ctx,sym,.Symmetry(projection))
+    let field = p.add(ctx,width,.Project)
+    let _ = p.add(ctx,claim,.Transitive(reverse,field))
+    LocalStep { vars: [0,1], hyps: move hyps, claim, derivation: .Some(move p) }
+}
+
+test "each authored thumbnail step closes its own variables and hypotheses before replay" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let s = thumbnail()
+    let good = width_step(mut d,h,.Compute)
+    let bad = width_step(mut d,h,.Refl)
+    let budget = oath_kernel.WORK_CAP
+    assert d.check_step(s,s,budget,good) == .Proved
+    assert d.check_step(s,s,budget,bad) == .Unproved
+    assert d.check_step(s,s,0,good) == .Unproved
+    let changed = s.clone()
+    changed.linked[0][16] = 1
+    assert d.check_step(s,changed,budget,good) == .Unproved
+    good.vars.truncate(1)
+    assert d.check_step(s,s,budget,good) == .Unproved
+}
+
+test "unused thumbnail steps cost zero artifact bytes but a hole or invalid derivation forces UNKNOWN" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let s = thumbnail()
+    let budget = oath_kernel.WORK_CAP
+    let plan = d.plan(s,h.single(h.claim)) ?? fail std.Malformed { at: 0 }
+    let proofs: Vec<Derivation> = [width_proof(h)]
+    let plain = plan.strict(mut d,s,budget,[],proofs)
+    let .Proved(original) = plain.verdict else { fail std.Malformed { at: 1 } }
+    assert plan.statement.replay(s,budget,original,.OKP1)
+    let good = width_step(mut d,h,.Compute)
+    let bad = width_step(mut d,h,.Refl)
+    let hole = good.clone()
+    hole.derivation = .None
+    let size = d.nodes.len()
+    let valid = plan.strict(mut d,s,budget,[good.clone()],proofs)
+    assert valid.steps == [StepStatus.Proved] && valid.verdict == plain.verdict
+    let incomplete = plan.strict(mut d,s,budget,[move hole,good.clone()],proofs)
+    assert incomplete.steps == [StepStatus.Hole,.Proved] && incomplete.verdict == .Unknown
+    let invalid = plan.strict(mut d,s,budget,[move bad,move good],proofs)
+    assert invalid.steps == [StepStatus.Unproved,.Proved] && invalid.verdict == .Unknown
+    assert d.nodes.len() == size
+}

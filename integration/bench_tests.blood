@@ -2,48 +2,36 @@ namespace benchmark
 
 test "a regression threshold accepts the exact bound and refuses missing or excessive metrics" {
     let report = std.json.Value.parse("{\"exact\":100,\"high\":101,\"none\":null,\"zero\":0}")?
-    within("sample", report, "exact", 100)?
+    assert within("sample", report, "exact", 100)? == 100
     for field in ["high", "none", "zero", "missing"] {
-        let refused = try { within("sample", report, field, 100)?; false } catch {
-            Problem { .. } | std.NotFound {} => true
-        }
-        assert refused
+        let value: Option<u64> = try within("sample",report,field,100)
+        assert value is .None
     }
 }
 
-test "library thresholds catch elaboration and checking regressions even when replay agrees" {
-    for (name,nodes,elab,elab_peak,fuel,peak) in [
-        ("index",31500u64,799000u64,14800u64,1290000u64,105000u64),
-        ("counter_index",31700,835000,16700,1315000,106000),
-        ("primes",19400,320000,8100,632000,66500)
-    ] {
-        let b = for budget in workloads() {
-            if budget.name == name { break budget.clone() }
-        } else { assert false; return }
-        let laws = std.json.encode(b.laws)
-        for expected in ["","module_nodes","elaborate_fuel","elaborate_peak_nodes",
-                         "check_fuel","check_peak_nodes","disagree on fuel","disagree on peak_nodes"] {
-            let size = nodes + if expected == "module_nodes" { 1 } else { 0 }
-            let ef = elab + if expected == "elaborate_fuel" { 1 } else { 0 }
-            let ep = elab_peak + if expected == "elaborate_peak_nodes" { 1 } else { 0 }
-            let cf = fuel + if expected == "check_fuel" { 1 } else { 0 }
-            let cp = peak + if expected == "check_peak_nodes" { 1 } else { 0 }
-            let rf = cf - if expected == "disagree on fuel" { 1 } else { 0 }
-            let rp = cp - if expected == "disagree on peak_nodes" { 1 } else { 0 }
-            let report = std.json.Value.parse("{
-                \"verdict\":\"CHECKED\", \"axioms\":[], \"theorems\":$laws,
-                \"statements_bytes\":${b.statements}, \"certificate_bytes\":${b.evidence},
-                \"benchmark\":{
-                    \"module_nodes\":$size, \"check_fuel\":$cf, \"replay_fuel\":$rf,
-                    \"elaborate_fuel\":$ef, \"elaborate_peak_nodes\":$ep,
-                    \"check_peak_nodes\":$cp, \"replay_peak_nodes\":$rp
-                }
-            }")?
-            let error = try { validate(b,report)?; "" } catch {
-                Problem { why } => why
-                _ => ?
-            }
-            if expected == "" { assert error == "" } else { assert error.contains(expected) }
+test "a library benchmark binds the whole target and the independently replayed bytes" provide {
+    std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-bench")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let b = workloads()[0].clone()
+    let path = "${temp.path()}/${b.name}.okp"
+    let (fresh,_) = sample(b,path,"prove")?
+    let (again,_) = sample(b,path,"replay")?
+    assert fresh == again && fresh.goals == 60
+    for field in ["rows","ticks","oks","okp","goals"] {
+        let short = b.clone()
+        match field {
+            "rows" => short.rows = fresh.rows-1
+            "ticks" => short.ticks = fresh.ticks-1
+            "oks" => short.oks = fresh.oks-1
+            "okp" => short.okp = fresh.okp-1
+            _ => short.goals -= 1
         }
+        let refused = try { let _ = sample(short,path,"replay")?; false } catch {
+            Problem { .. } => true
+            _ => ?
+        }
+        assert refused
     }
 }

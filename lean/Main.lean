@@ -1,10 +1,10 @@
 import Oath.BIR.Standalone
 import Oath.BIR.Generic.SafetyAuthorization
-import Oath.BIR.KernelWire
 import Oath.X64.Replay.Validate
 import Oath.Wasm.Replay.Validate
 import OathKernel.Cert
 import OathKernel.Codec
+import OathKernel.Replay
 
 open Oath
 
@@ -46,7 +46,7 @@ private def toBytes (b : ByteArray) : OathKernel.Bytes := b.data.toList
 private def replayProofGraph (pinPath proofPath : String) (fuel : Nat) : IO UInt32 := do
   let pinRaw ← BIR.Files.readFile pinPath OathKernel.GraphCheck.byteCap
   let proofRaw ← BIR.Files.readFile proofPath (OathKernel.GraphCheck.byteCap - pinRaw.size)
-  let some (pin, proof) := BIR.KernelWire.expandStreams fuel (toBytes pinRaw, toBytes proofRaw) | do
+  let some (pin, proof) := OathKernel.Native.expandOKP1 fuel (toBytes pinRaw, toBytes proofRaw) | do
     IO.eprintln "REJECTED (proof graph): invalid G 03 / Codec C/D stream or budget"
     return 1
   match OathKernel.GraphCheck.checkGraph fuel pin proof with
@@ -74,26 +74,6 @@ private def replayCompact (pinPath leftPath rightPath : String) (fuel : Nat) : I
       return 0
     IO.eprintln s!"REJECTED (compact proof graph): {e.residual.length} residual obligation(s)"
     return 1
-
-private def replayOkp (certPath : String) (fuel : Nat) : IO UInt32 := do
-  let raw ← BIR.Files.readFile certPath BIR.KernelWire.maxOkpBytes
-  match BIR.KernelWire.replayOKP1 fuel (toBytes raw) with
-  | none =>
-    IO.eprintln "REJECTED (OKP1): invalid certificate, codec stream, statement recovery, budget or residual obligation"
-    return 1
-  | some (g, e) =>
-    IO.println s!"CHECKED OKP1 {certPath}: {g.length} modules, {e.reg.net.size} frames, {e.state.batch.ticks} ticks, residual 0"
-    return 0
-
-private def checkOkc (certPath : String) : IO UInt32 := do
-  let raw ← BIR.Files.readFile certPath BIR.KernelWire.maxOkcBytes
-  match BIR.KernelWire.checkOKC1 OathKernel.GraphCheck.workCap (toBytes raw) with
-  | none =>
-    IO.eprintln "REJECTED (OKC1): invalid certificate framing, digest, codec D stream, proof graph or nonzero residual"
-    return 1
-  | some (c, e) =>
-    IO.println s!"CHECKED OKC1 {certPath}: {e.reg.net.size} frames, {e.state.batch.ticks} ticks, residual 0, compact ({c.compact.1.length}, {c.compact.2.length}) bytes"
-    return 0
 
 namespace GroundReplay
 open Lean (Json)
@@ -230,16 +210,6 @@ private def packageStage (reader : SourceStage) : SourceStage where
   denotes s := reader.denotes (GroundReplay.loaded s)
   sound ok read := reader.sound ok read
 
-private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
-
-private def graph : Reader where
-  referenceHash := BIR.Pin.referenceHash
-  decode statements proof := do
-    let expected ← BIR.KernelWire.decodeOKS1 (statements.map Nat.toUInt8)
-    let (⟨g, hok⟩, _) ← BIR.KernelWire.replayOKP1Checked OathKernel.GraphCheck.workCap
-      (proof.map Nat.toUInt8) (some expected)
-    return ⟨g, Oath.Graph.statements g, BIR.KernelWire.checked_of_graphDerivable hok⟩
-
 private def regular (path : System.FilePath) (limit := BIR.Files.maxBytes) : IO ByteArray := do
   unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
   BIR.Files.readFile path limit
@@ -374,10 +344,10 @@ def run (args : List String) : IO UInt32 := do
     let digest := fun bytes => (sha256 ⟨bytes⟩).data.toList.map UInt8.toNat
     unless header == other && (if p.lock.isSome && !p.source.entry.package.isEmpty then
         (if kind == "compose" then some composed else stage kind).any fun reader =>
-          X64.Replay.check (packageStage reader) graph digest p q witness idx
+          X64.Replay.check (packageStage reader) BIR.Pin.referenceHash digest p q witness idx
       else if kind == "compose" then
-        X64.Replay.check composed graph digest p q witness idx
-      else X64.Replay.replay kind graph digest p q witness idx) do
+        X64.Replay.check composed BIR.Pin.referenceHash digest p q witness idx
+      else X64.Replay.replay kind BIR.Pin.referenceHash digest p q witness idx) do
       throw (IO.userError "subject, witness, translation or installation mismatch")
     let route := if p.route = .llvm then "llvm" else "structural"
     IO.println s!"CHECKED native-ground {p.symbol} {route} {if cached then "cached" else "fresh"}"
@@ -405,14 +375,6 @@ private def packageStage (reader : SourceStage) : SourceStage where
   sound ok read := reader.sound ok read
 
 private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
-
-private def graph : Reader where
-  referenceHash := BIR.Pin.referenceHash
-  decode statements proof := do
-    let expected ← BIR.KernelWire.decodeOKS1 (statements.map Nat.toUInt8)
-    let (⟨g, hok⟩, _) ← BIR.KernelWire.replayOKP1Checked OathKernel.GraphCheck.workCap
-      (proof.map Nat.toUInt8) (some expected)
-    return ⟨g, Oath.Graph.statements g, BIR.KernelWire.checked_of_graphDerivable hok⟩
 
 private def regular (path : System.FilePath) (limit := BIR.Files.maxBytes) : IO ByteArray := do
   unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
@@ -548,10 +510,10 @@ def run (args : List String) : IO UInt32 := do
     unless kind == other && (if p.lock.isSome && !p.source.entry.package.isEmpty then
         decide (receipt = p.measure kind digest) &&
           (if kind == "compose" then some composed else stage kind).any fun reader =>
-            Wasm.Replay.check (packageStage reader) graph digest p q w hint
+            Wasm.Replay.check (packageStage reader) BIR.Pin.referenceHash digest p q w hint
       else if kind == "compose" then
-        decide (receipt = p.measure kind digest) && Wasm.Replay.check composed graph digest p q w hint
-      else Wasm.Replay.replay kind graph digest p q w receipt hint) do
+        decide (receipt = p.measure kind digest) && Wasm.Replay.check composed BIR.Pin.referenceHash digest p q w hint
+      else Wasm.Replay.replay kind BIR.Pin.referenceHash digest p q w receipt hint) do
       throw (IO.userError "subject, digest, witness, translation or installation mismatch")
     let route := if p.route = .llvm then "llvm" else "structural"
     IO.println s!"CHECKED wasm-ground {p.symbol} {route} {if cached then "cached" else "fresh"}"
@@ -562,45 +524,32 @@ def run (args : List String) : IO UInt32 := do
 
 end WasmReplay
 
+private def native (action : IO UInt32) : IO UInt32 := do
+  try action
+  catch e =>
+    IO.eprintln s!"REJECTED (native replay): {e}"
+    return 1
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--okp1" :: rest => return ← native (OathKernel.Replay.CLI.certificate false rest)
+    | "--okc1" :: rest => return ← native (OathKernel.Replay.CLI.certificate true rest)
+    | "--ocv" :: rest => return ← native (OathKernel.Replay.CLI.counter rest)
+    | "--wasm" :: rest => return ← native (OathKernel.Replay.CLI.ground true rest)
+    | "--x64" :: rest => return ← native (OathKernel.Replay.CLI.ground false rest)
     | "--native-ground" :: rest => return ← NativeReplay.run rest
     | "--wasm-ground" :: rest => return ← WasmReplay.run rest
-    | "--ocv" :: rest =>
-      let result ← BIR.Standalone.counter rest
-      if result != 2 then return result
-    | "--contract" :: rest =>
-      let result ← BIR.Standalone.contract rest
-      if result != 2 then return result
     | "--descriptor" :: rest =>
       let result ← BIR.Standalone.descriptor rest
-      if result != 2 then return result
-    | "--equiv" :: rest | "--swap" :: rest =>
-      let result ← BIR.Standalone.pair (if args.head? == some "--swap" then .swap else .equiv) rest
       if result != 2 then return result
     | "--safety-plan" :: bir :: plan :: "--entry" :: entry :: options =>
       let result ← replaySafety bir plan entry options
       if result != 2 then return result
-    | "--bir" :: rest =>
-      let result ← BIR.Validate.run rest
-      if result != 2 then return result
-    | "--direct" :: rest =>
-      let result ← BIR.Validate.runDirect rest
-      if result != 2 then return result
-    | "--total" :: rest =>
-      let result ← BIR.Validate.runTotal rest
-      if result != 2 then return result
-    | ["--okc",cert] => return ← checkOkc cert
     | ["--compact",pin,left,right] => return ← replayCompact pin left right OathKernel.GraphCheck.workCap
     | ["--compact",pin,left,right,"--fuel",n] =>
       if let some fuel := n.toNat? then
         if fuel ≤ OathKernel.GraphCheck.workCap then return ← replayCompact pin left right fuel
-    | [cert] => if !cert.startsWith "-" then return ← replayOkp cert OathKernel.GraphCheck.workCap
-    | [cert,"--fuel",n] =>
-      if !cert.startsWith "-" then
-        if let some fuel := n.toNat? then
-          if fuel ≤ OathKernel.GraphCheck.workCap then return ← replayOkp cert fuel
     | [pin,proof] =>
       if !pin.startsWith "-" && !proof.startsWith "-" then
         return ← replayProofGraph pin proof OathKernel.GraphCheck.workCap
@@ -609,21 +558,16 @@ def main (args : List String) : IO UInt32 := do
         if let some fuel := n.toNat? then
           if fuel ≤ OathKernel.GraphCheck.workCap then return ← replayProofGraph pin proof fuel
     | _ => pure ()
-    IO.eprintln "Usage: oath-replay CERT.okp [--fuel N] (0 ≤ N ≤ 16000000)"
-    IO.eprintln "       oath-replay PIN.pin PROOF.pay [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "Usage: oath-replay PIN.pin PROOF.pay [--fuel N] (0 ≤ N ≤ 16000000)"
     IO.eprintln "       oath-replay --compact PIN.pin COMPACT.1 COMPACT.2 [--fuel N] (0 ≤ N ≤ 16000000)"
-    IO.eprintln "       oath-replay --okc CERT.okc"
-    IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON --contract"
+    IO.eprintln "       oath-replay {--okp1|--okc1} STATEMENTS.oks PROOF [[--scalar|--views|--point] --expect-oath HASH] [--fuel N]"
+    IO.eprintln "       oath-replay {--okp1|--okc1} STATEMENTS.oks PROOF --reference REF.bir IMPL.bir --reference-entry PKG:NAME --entry PKG:NAME --domain L:H --witness N --expect-oath HASH [--fuel N]"
+    IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON {--contract|--scalar EXPECTED|--views EXPECTED} [--fuel N] (EXPECTED = N or trap)"
+    IO.eprintln "       oath-replay {--wasm|--x64} PIN_DIR BUNDLE_DIR [--structural] [--cached] [--fuel N]"
     IO.eprintln "       oath-replay --native-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME [--edited EDITED.bir] [--inferred INFERRED.plan] [DEFINITION.BLOCK.PC ...]"
-    IO.eprintln "       oath-replay --bir STATEMENTS.oks PROOF.okp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
-    IO.eprintln "       oath-replay --direct STATEMENTS.oks PROOF.okp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
-    IO.eprintln "       oath-replay --total STATEMENTS.oks PROOF.okp FILE.bir --entry PKG:NAME --platform TARGET [--leaf PKG:NAME]"
-    IO.eprintln "       oath-replay --contract STATEMENTS.oks PROOF.okp FILE.bir CONTRACT.json --entry PKG:NAME --platform TARGET [--fuel N]"
     IO.eprintln "       oath-replay --descriptor FILE.bir --entry PKG:NAME --platform TARGET --expect-oath HASH --witness 0[,0...]"
-    IO.eprintln "       oath-replay {--equiv|--swap} STATEMENTS.oks PROOF.okp LEFT.bir RIGHT.bir LEFT.oath RIGHT.oath --expect-oath HASH --left-entry PKG:NAME --right-entry PKG:NAME --platform TARGET --spec-module N [--left-leaf PKG:NAME] [--right-leaf PKG:NAME]"
-    IO.eprintln "       --bir, --direct, --total: [--opt 0.BLOCK.PC ... [CANDIDATE.bir] [--release TARGET SYMBOL BEFORE.bir AFTER.bir]]"
     return 2
   catch e =>
     IO.eprintln s!"REJECTED (file): {e}"

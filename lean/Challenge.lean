@@ -1,32 +1,131 @@
-import Oath
+import OathKernel.Kernel
+import OathKernel.Replay
+import Oath.BIR.Generic.SafetySound
+import Oath.Source.Compose
+import Oath.Ground.Ledger
+import Oath.Ground.Obligations
+import Oath.Wasm.Replay.Source
+import Oath.X64.Replay.Source
 
 /- Consumer statements for `lean --run Checks/AcceptanceComparator.lean`.
-   The proof terms keep this module checkable. Solution derives its types
-   independently. Checked is the constructive interface to the core;
-   the full graph checker and consistency proofs have a separate audit. -/
+   Each type here is a consumer statement. Solution derives its types
+   independently from the imported proofs. -/
 namespace Acceptance
-open Oath Ground GroundGate
-
--- Confluence and semantic soundness of the core conversion rule.
-theorem reduction : ∀ {D : Defs} {a b c : Term}, Red D a b → Red D a c → Conv D b c :=
-  @Red.join
-
-theorem conversion : ∀ {D : Defs} {t A B : Term},
-    Model.Has D t A → Conv D A B → Model.Has D t B := @Model.Has.cast
 
 section
+open OathKernel GraphCheck Native
+
+theorem kernel : ∀ {b z : Nat} {pin cert : Bytes}, run b pin cert = some z →
+    ∃ a q, request pin = some a ∧ openProof pin cert = some q ∧ Scoped a ∧
+      (∀ ω, ∃ d, Model ω a.nodes d) ∧ Checked a q z := @OathKernel.sound
+
+theorem graph : ∀ {pin proof : Bytes} {budget : Nat} {e : Evidence},
+    checkGraph budget pin proof = some e →
+    Decoded budget pin proof e ∧ Verified budget e.plan.parts e.proofs e.state ∧
+      e.state.batch.ticks ≤ budget ∧ budget ≤ workCap ∧ e.residual.Nodup ∧
+      (∀ a, a ∈ e.residual ↔ Exposed e.reg.net e.root a) ∧
+      ∀ η, Holds e.reg e.root η → Claim e.last.frame.publicRows η := @graph_sound
+
+theorem closed_graph : ∀ {pin proof : Bytes} {budget : Nat} {e : Evidence},
+    checkGraph budget pin proof = some e → e.residual = [] →
+    ∀ η, Claim e.last.frame.publicRows η := @graph_closed
+
+theorem statement : ∀ {raw : Bytes} {s : NativeStatement}, decodeNativeOKS1 raw = some s →
+    raw.take 6 = nativeHeader ∧ Cert.descriptor s.expected [] = descriptorBytes raw ∧
+    ∃ b, s.job = some b ∧ b.expected = s.expected ∧ b.consumerPin = pinBytes raw :=
+  @decodeNativeOKS1_canonical
+
+theorem okp1 : ∀ {S : Type} {j : Job S} {s : NativeStatement} {actual : Subject}
+    {budget : Nat} {raw : Bytes} {e : Evidence}, s.job = some (JobAdapter.describe j) →
+    Small j.root → j.Admission → j.Coverage → j.Adequacy →
+    replayNativeOKP1 s actual budget raw = some e → ∀ start, j.goal start :=
+  @native_okp1_consumer_sound
+
+theorem okc1 : ∀ {S : Type} {j : Job S} {s : NativeStatement} {actual : Subject}
+    {budget : Nat} {raw : Bytes} {r : Cert.Report}, s.job = some (JobAdapter.describe j) →
+    Small j.root → j.Admission → j.Coverage → j.Adequacy →
+    replayNativeOKC1 s actual budget raw = some r → ∀ start, j.goal start :=
+  @native_okc1_consumer_sound
+
+end
+
+section
+open OathKernel Adequacy Oath.BIR.Generic
+
+theorem scalar_contract : ∀ {source : Option Bytes} {c : Scalar.Contract} {p : Program} {r : Replay},
+    checkContract c p source r = true → ∃ a, ContractResult c p source r a :=
+  @native_checked_contract
+
+theorem scalar_bounded : ∀ {c : BoundedClaim} {p : Program} {r : Replay},
+    c.check p r = true → ∃ a, c.Adequate p r a := @native_checked_bounded
+
+theorem reference : ∀ {c : Oath.BIR.Reference.Request} {p q : Program} {r : Replay},
+    Comparison.check c p q r = true → ∃ a b, Comparison.Result c p q r a b :=
+  @native_checked_reference
+
+theorem pinned_spec : ∀ {expected : Bytes} {s : Specification} {p : Program} {r : Replay},
+    s.check p expected r = true → expected = Cert.digest (Cert.descriptor r.actual []) ∧
+      r.actual = s.subject p ∧ s.Adequate p r := @native_checked_specification
+
+end
+
+section
+open OathKernel LoopsAdequacy Oath.BIR.Generic
+
+theorem loop_contract : ∀ {src : Image} {p : V31.Module} {budget : Nat} {request : Selection}
+    {actual : Subject} {c : Scalar.Contract} {depth : Scalar.Inputs → Nat}
+    {plan : Loops.Plan} {path : Loops.Path}, ContractProof src p (.loop plan path) budget c depth →
+    Replay .loop (subject .loop request src) actual →
+    actual = subject .loop request src ∧ V31.decodeModule src.bytes = some p ∧
+      Loops.layout p c.name = some plan ∧ c.Adequate p plan.signature := @native_loop_contract
+
+theorem recursive_contract : ∀ {src : Image} {p : V31.Module} {budget : Nat}
+    {plan : Recursion.Plan} {b : Recursion.Body} {request : Selection} {actual : Subject}
+    {c : Scalar.Contract} {depth : Scalar.Inputs → Nat}, ContractProof src p (.calls plan b) budget c depth →
+    Replay .calls (subject .calls request src) actual →
+    actual = subject .calls request src ∧ V31.decodeModule src.bytes = some p ∧
+      Recursion.layout p c.name = some plan ∧ c.Adequate p plan.signature := @native_recursive_contract
+
+theorem immutable : ∀ {src : Image} {p : Immutable.Image} {r : Immutable.Request}
+    {a : Immutable.Callee} {b : Immutable.Body} {s : View.Spec} {left : Immutable.Inputs → Nat}
+    {actual : Subject}, View.Proof src r p a b s left →
+    Replay .views (subject .views s.selection src) actual →
+    actual = subject .views s.selection src ∧ Immutable.decode src.bytes = some p ∧
+      View.Adequate s r p := @native_immutable
+
+end
+
+section
+open OathKernel OathKernel.Replay.Counter Oath.BIR.Generic
+variable {q : OathKernel.Replay.Counter.Request} {raw : Bytes}
+
+theorem counterexample : OathKernel.Replay.Counter.check q raw = true →
+    ∃ h m i r, Inspected q raw h m i r ∧ q.domain q.inputs = true ∧
+      (∃ e, Execution m.image.code i e) ∧ ¬ ∃ e, Execution m.image.code i e ∧ Satisfies q e :=
+  refutation
+
+theorem ocv1 : OathKernel.Replay.Counter.check q raw = true → q.format = .contract →
+    ∃ h m i r, Inspected q raw h m i r ∧ ¬ Scalar.Total m.image.code i := contract_refuted
+
+theorem ocv2 {ts : List Oath.BIR.Ty} {result : Oath.BIR.Ty} {n : Nat} :
+    OathKernel.Replay.Counter.check q raw = true → q.format = .scalar ts result →
+    q.value q.inputs = some n →
+    ∃ h m l r, Inspected q raw h m
+      (Scalar.start l (Scalar.values (q.inputs.map Immutable.Arg.value)) .frozen) r ∧
+      Scalar.layout m q.image.name = some l ∧
+      ¬ Execution m.image.code (Scalar.start l (Scalar.values (q.inputs.map Immutable.Arg.value)) .frozen)
+        (.returned (.word n)) := scalar_refuted
+
+theorem ocv3 {s : LoopsAdequacy.View.Spec} : OathKernel.Replay.Counter.check q raw = true →
+    q.format = .views s.result → s.required q.inputs →
+    (∀ n, s.post q.inputs n → ∀ a, q.value q.inputs = some a → n = a) →
+    LoopsAdequacy.View.Rejected s q.image := views_refuted
+
+end
+
+open Oath Ground GroundGate
+section
 open BIR.Generic
-
-theorem core_roots : ∀ {m : Oath.Module} {D : Defs}, Checked m D →
-    ∀ {r : Roots}, r.matches m = true → BIR.Library D ∧
-      Model.Has D (.glob (m.length - 2)) r.entry ∧ Model.Has D (.glob (m.length - 1)) r.live :=
-  @Checked.roots
-
-theorem specification : ∀ {expected actual : String} {m : Oath.Module} {D : Defs}
-    {request : Selection} {a : Application} {g : Graph} {s : Specification},
-    Checked m D → s.bind request expected actual a g m = true →
-      request = s.selection ∧ expected = actual ∧ Specification.Adequate a s :=
-  @Specification.sound
 
 theorem safety : ∀ {p : Safety.FrameCode} {pl : Safety.Plan} {s : State}
     {targets : List Site} {w : World}, Safety.check p targets pl = true →
@@ -113,20 +212,16 @@ theorem wasm_adapter : ∀ {s : Source.Selection} {wire ws : Wasm.Bytes} {m : BI
     Source.Compose.stage s wire [] = true ∧
       ∃ a, Composed s m ws a ∧ Ground.Refines a (bir ws m.entry m.image.code) := @composed_sound
 
-theorem wasm_consumer : ∀ {p q : Pin} {s : SourceStage} {read : Reader}
-    {digest : GroundGate.Digest} {w : Witness} {hint : Option Index},
-    check s read digest p q w hint = true → q = p ∧ Delivered p digest (sourceGate s read p w) ∧
-    ∃ m b d src web, SourceProof s read p w m b d src web ∧
-      Refinement p d src ∧ Refinement p d web := @end_to_end
+open OathKernel.Replay.Ground OathKernel.Replay.Ground.Wasm OathKernel.Adequacy
+variable {p q : Pin} {a : Replay} {file : OathKernel.Bytes}
 
-theorem wasm_replay : ∀ {p q : Pin} {read : Reader} {digest : GroundGate.Digest}
-    {w : Witness} {hint : Option Index} {kind : String} {receipt : List Wasm.Bytes},
-    replay kind read digest p q w receipt hint = true →
-    receipt = p.measure kind digest ∧ q = p ∧
-      (∀ i, hint = some i → p.index = some i) ∧ replay kind read digest p q w receipt none = true ∧
-    ∃ s, stage kind = some s ∧ Delivered p digest (sourceGate s read p w) ∧
-    ∃ m b d src web, SourceProof s read p w m b d src web ∧
-      Refinement p d src ∧ Refinement p d web := @replayed
+theorem wasm_consumer : replay p q a file = true → Authority p q a file := binding
+
+theorem wasm_replay : replay p q a file = true → Authority p q a file ∧ p.web = true ∧
+    Oath.Wasm.LLVM.Fallback.Refines (base p) p.key p.route (octets file) ∧
+    install p.key p.route (octets file) = true ∧
+    ∃ sub, Oath.Wasm.LLVM.Fallback.resolve p.key = some sub ∧ sub.bir = p.source.bytes ∧
+      Signature sub.image sub.symbol p.widths ∧ Target p file sub := replayed
 
 end
 
@@ -154,15 +249,15 @@ theorem adapter : ∀ {s : Source.Selection} {wire ws : List Nat} {m : BIR.Gener
     Source.Compose.stage s wire [] = true ∧ ∃ a, Composed s m a ∧ Simulation m ws a :=
   @composed_sound
 
-theorem consumer : ∀ {read : Reader} {p q : Pin} {s : SourceStage}
-    {digest : X64.Replay.Digest} {w : Witness} {hint : Option Index},
-    check s read digest p q w hint = true → q = p ∧ Delivered p digest (sourceGate s read p w) ∧
-      ∃ m d a, SourceProof s read p w m d a ∧ Refinement p m d a := @end_to_end
+open OathKernel.Replay.Ground OathKernel.Replay.Ground.X64
+variable {p q : Pin} {a : OathKernel.Adequacy.Replay} {file : OathKernel.Bytes}
 
-theorem native_replay : ∀ {read : Reader} {p q : Pin} {digest : X64.Replay.Digest}
-    {w : Witness} {hint : Option Index} {kind : String}, replay kind read digest p q w hint = true →
-    ∃ s, stage kind = some s ∧ q = p ∧ Delivered p digest (sourceGate s read p w) ∧
-      ∃ m d a, SourceProof s read p w m d a ∧ Refinement p m d a := @replayed
+theorem consumer : replay p q a file = true → Authority p q a file := binding
+
+theorem native_replay : replay p q a file = true → Authority p q a file ∧ p.web = false ∧
+    Oath.X64.LLVM.Fallback.Refines p.key p.route file.toArray ∧ install p.key p.route file.toArray = true ∧
+    ∃ sub, Oath.X64.LLVM.Fallback.resolve p.key = some sub ∧ sub.bir = p.source.bytes ∧
+      Signature sub.image sub.symbol sub.image.entry p.widths ∧ Target p file sub := replayed
 
 end
 

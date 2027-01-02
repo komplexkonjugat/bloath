@@ -1,0 +1,98 @@
+namespace oath.declarative
+
+/// Imports are one-based earlier frame numbers in module/declaration
+/// order. Each names both the exact statement and its closed identity.
+pub struct Declaration {
+    pub identity: u32
+    pub domain: u32
+    pub claim: u32
+    pub imports: Vec<u16> = []
+}
+
+pub struct Module {
+    pub deps: Vec<u16> = []
+    pub declarations: Vec<Declaration>
+}
+
+/// Reconstruct these inputs from the consumer, independently of any
+/// proposed derivation, cached bytes or decoded certificate.
+pub struct Statement {
+    pub expected: oath_kernel.Subject
+    pub modules: Vec<oath_kernel.PublicModule>
+}
+
+pub fn Statement.job(s: Statement) -> Option<oath_kernel.Job> {
+    // Even an unused external grant is forbidden in a closed statement.
+    for m in s.modules {
+        for f in m.frames {
+            if f.grants.any(|g| g.source == 0) { return .None }
+        }
+    }
+    oath_kernel.encode_job(s.expected,s.modules)
+}
+
+pub fn Statement.accepts(s: Statement, actual: oath_kernel.Subject, budget: u64,
+                         pin: [u8], proof: [u8]) -> bool {
+    let job = s.job() ?? return false
+    oath_kernel.check_job(job,actual,budget,pin,proof,|_leaf| false) == .Accepted([])
+}
+
+pub struct Plan {
+    pub statement: Statement
+    layouts: Vec<Layout> = []
+}
+
+priv struct Planner {
+    dict: Map<u32,u32> = Map.new()
+    exports: Vec<(u32,u32)> = []
+    rows: u64 = 0
+}
+
+priv fn Planner.frame(mut p: Planner, d: Dag, decl: Declaration, mut l: Layout)
+    -> Option<oath_kernel.PublicFrame>
+{
+    if decl.imports.len() > 64 { return .None }
+    let domain = l.local(d,decl.domain) ?? return .None
+    let observation = l.local(d,decl.claim) ?? return .None
+    let subject = l.local(d,decl.identity) ?? return .None
+    let f = oath_kernel.PublicFrame { nodes: [], domain, observation, subject }
+    for source in decl.imports {
+        if source == 0 || source.to_u64() > p.exports.len() { return .None }
+        let (claim,key) = p.exports[source.to_u64()-1]
+        let statement = l.local(d,claim) ?? return .None
+        let identity = l.local(d,key) ?? return .None
+        f.grants.push(oath_kernel.Permit { statement, identity, source })
+    }
+    p.rows += l.rows.len()+f.grants.len()+1
+    if p.rows > oath_kernel.ROW_CAP { return .None }
+    for i in 0..l.order.len() {
+        let id = l.order[i]
+        let reuse = p.dict.get_cloned(id)
+        if reuse is .None { p.dict.insert(id,p.dict.len().to_u32()) }
+        f.nodes.push(oath_kernel.Descriptor { row: l.rows[i], reuse })
+    }
+    p.exports.push((decl.claim,decl.identity))
+    .Some(move f)
+}
+
+/// Exactly one public sequent per declaration. The kernel encoder checks
+/// scope, top antecedents, descriptor assignments, sorts and graph bounds.
+pub fn Dag.plan(d: Dag, expected: oath_kernel.Subject, modules: Vec<Module>) -> Option<Plan> {
+    if modules.len() == 0 || modules.len() > oath_kernel.MODULE_CAP { return .None }
+    let p = Planner {}
+    let out = Plan { statement: Statement { expected: expected.clone(), modules: [] } }
+    for m in modules {
+        if m.deps.len() > oath_kernel.MODULE_CAP || m.declarations.len() == 0 ||
+           m.declarations.len() > oath_kernel.FRAME_CAP-p.exports.len() { return .None }
+        let part = oath_kernel.PublicModule { deps: m.deps.clone(), frames: [] }
+        for decl in m.declarations {
+            let l = Layout {}
+            let frame = p.frame(d,decl,mut l) ?? return .None
+            part.frames.push(move frame)
+            out.layouts.push(move l)
+        }
+        out.statement.modules.push(move part)
+    }
+    let _ = out.statement.job() ?? return .None
+    .Some(move out)
+}

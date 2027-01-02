@@ -1,95 +1,302 @@
 import product
+import bits
+import addition
+import order
+import capacity
 
-// Each lemma peels one binary digit. Keep the arguments of the previous
-// equation syntactically identical: conversion never evaluates a long sum.
-theorem sum00(a: Nat, b: Nat, c: Nat, h: a+b == c) -> bit0(a)+bit0(b) == bit0(c) {
-    trans(add_four(a,a,b,b),cong(bit0,h))
-}
-theorem sum10(a: Nat, b: Nat, c: Nat, h: a+b == c) -> bit1(a)+bit0(b) == bit1(c) {
-    cong(Succ,sum00(a,b,c,h))
-}
-theorem sum01(a: Nat, b: Nat, c: Nat, h: a+b == c) -> bit0(a)+bit1(b) == bit1(c) {
-    trans(add_succ(bit0(a),bit0(b)),sum10(a,b,c,h))
-}
-theorem bit0_next(x: Nat) -> bit0(Succ(x)) == Succ(bit1(x)) {
-    cong(Succ,add_succ(x,x))
-}
-theorem sum11(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> bit1(a)+bit1(b) == bit0(c) {
-    trans(cong(Succ,sum01(a,b,a+b,refl)),symm(bit0_next(a+b)),cong(bit0,h))
-}
-theorem carry00(a: Nat, b: Nat, c: Nat, h: a+b == c) -> Succ(bit0(a)+bit0(b)) == bit1(c) {
-    sum10(a,b,c,h)
-}
-theorem carry01(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> Succ(bit0(a)+bit1(b)) == bit0(c) {
-    sum11(a,b,c,h)
-}
-theorem carry10(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> Succ(bit1(a)+bit0(b)) == bit0(c) {
-    trans(cong(Succ,sum10(a,b,a+b,refl)),symm(bit0_next(a+b)),cong(bit0,h))
-}
-theorem carry11(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> Succ(bit1(a)+bit1(b)) == bit1(c) {
-    cong(Succ,sum11(a,b,c,h))
-}
-theorem inc0(a: Nat) -> Succ(bit0(a)) == bit1(a) { refl }
-theorem inc1(a: Nat, b: Nat, h: Succ(a) == b) -> Succ(bit1(a)) == bit0(b) {
-    trans(symm(bit0_next(a)),cong(bit0,h))
-}
-theorem carry_left(a: Nat, b: Nat, h: Succ(a) == b) -> Succ(0+a) == b { h }
-theorem carry_right(a: Nat, b: Nat, h: Succ(a) == b) -> Succ(a+0) == b {
-    trans(cong(Succ,add_zero(a)),h)
+// Doubling adds two equal prefixes. The trailing nil makes all digit
+// results canonical even when a or b carries tags.
+lemma sum00(slot,a,b,c) requires h: addition.add(a,b) == c;
+ensures addition.add(bits.bit0(a),bits.bit0(b)) == bits.bit0(c); {
+    rewrite h backward at rhs;
+    rewrite addition.add_assoc {b:addition.add(a,nil),c:bits.bit0(b)} forward at lhs;
+    rewrite addition.add_zero {n:a,b:bits.bit0(b)} forward at lhs;
+    rewrite addition.add_assoc {c:addition.add(addition.add(a,b),nil)} forward at rhs;
+    rewrite addition.add_assoc {c:nil} forward at rhs;
+    rewrite addition.add_comm {c:addition.add(b,nil)} forward at lhs;
+    finish by refl;
 }
 
-theorem product_top(b: Nat) -> bit1(0)*b == b { one_mul(b) }
-theorem product0(a: Nat, b: Nat, c: Nat, h: a*b == c) -> bit0(a)*b == bit0(c) {
-    trans(add_mul(a,a,b),cong(bit0,h))
-}
-theorem product1(a: Nat, b: Nat, c: Nat, d: Nat, h: a*b == c, e: b+bit0(c) == d) -> bit1(a)*b == d {
-    trans(cong(add(b),product0(a,b,c,h)),e)
-}
-theorem product_flip(a: Nat, b: Nat, c: Nat, h: a*b == c) -> b*a == c {
-    trans(mul_comm(b,a),h)
+lemma sum10(slot,a,b,c) requires h: addition.add(a,b) == c;
+ensures addition.add(bits.bit1(a),bits.bit0(b)) == bits.bit1(c); {
+    have step: addition.add(bits.bit1(a),bits.bit0(b)) ==
+        fork(nil,addition.add(bits.bit0(a),bits.bit0(b))) by compute;
+    rewrite step forward at lhs;
+    rewrite sum00 forward at lhs;
+    finish by refl;
 }
 
-// A difference in a higher digit dominates either low digit.
-theorem lt01_same(a: Nat) -> Lt(bit0(a),bit1(a)) { le_refl(bit1(a)) }
-theorem lt10(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit1(a),bit0(b)) {
-    rewrite(bit0_next(a),fn(x) => Le(x,bit0(b)),plus_mono(Succ(a),Succ(a),b,b,h,h))
-}
-theorem lt00(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit0(a),bit0(b)) {
-    weaken(bit1(a),bit0(b),lt10(a,b,h))
-}
-theorem lt01(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit0(a),bit1(b)) {
-    raise(Succ(bit0(a)),bit0(b),lt00(a,b,h))
-}
-theorem lt11(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit1(a),bit1(b)) {
-    raise(Succ(bit1(a)),bit0(b),lt10(a,b,h))
-}
-theorem pos0(a: Nat, h: Lt(0,a)) -> Lt(0,bit0(a)) { lt00(0,a,h) }
-theorem pos1(a: Nat) -> Lt(0,bit1(a)) { refl }
-
-theorem pow2_succ_bit0(k: Nat) -> pow2(Succ(k)) == bit0(pow2(k)) { refl }
-theorem pow2_pos(k: Nat) -> Lt(0,pow2(k)) { rw(capacity_power(k),refl) }
-theorem bound0(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Lt(bit0(a),pow2(Succ(k))) {
-    rw(pow2_succ_bit0(k),lt00(a,pow2(k),h))
-}
-theorem bound1(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Lt(bit1(a),pow2(Succ(k))) {
-    rw(pow2_succ_bit0(k),lt10(a,pow2(k),h))
-}
-theorem bound_fits(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Fits(k,a) {
-    rewrite(capacity_power(k),Lt(a),h)
-}
-theorem below_next(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Lt(a,capacity(Succ(k))) {
-    le_trans(a,capacity(k),bit0(capacity(k)),bound_fits(k,a,h),le_add(capacity(k),capacity(k)))
+lemma sum01(slot,a,b,c) requires h: addition.add(a,b) == c;
+ensures addition.add(bits.bit0(a),bits.bit1(b)) == bits.bit1(c); {
+    rewrite addition.add_succ {a:bits.bit0(a),b:bits.bit0(b)} forward at lhs;
+    rewrite sum00 forward at lhs;
+    finish by refl;
 }
 
-// Use the original small numerals at the boundary. Only those conversions
-// compare a unary literal with a binary expansion, never the whole product.
-theorem digit_eq(f: Nat -> Nat -> Nat, a: Nat, b: Nat, c: Nat, x: Nat, y: Nat, z: Nat,
-                 ax: a == x, by: b == y, cz: c == z, eq: f(x,y) == z) -> f(a,b) == c {
-    rw(ax,by,cz,eq)
+lemma bit0_next(slot,x,tag) ensures bits.bit0(fork(tag,x)) == fork(nil,bits.bit1(x)); {
+    have inc: addition.add(fork(tag,x),nil) == fork(nil,addition.add(x,nil)) by compute;
+    have step: bits.bit0(fork(tag,x)) == fork(nil,addition.add(x,fork(nil,addition.add(x,nil)))) by {
+        rewrite inc forward at lhs;
+        finish by compute;
+    };
+    rewrite step forward at lhs;
+    rewrite addition.add_succ {a:x,b:addition.add(x,nil)} forward at lhs;
+    finish by refl;
 }
-theorem digit_lt(a: Nat, b: Nat, x: Nat, y: Nat, ax: a == x, by: b == y, h: Lt(x,y)) -> Lt(a,b) {
-    rw(ax,by,h)
+
+lemma sum11(slot,a,b,c) requires h: fork(nil,addition.add(a,b)) == c;
+ensures addition.add(bits.bit1(a),bits.bit1(b)) == bits.bit0(c); {
+    rewrite h backward at rhs;
+    rewrite bit0_next {x:addition.add(a,b),tag:nil} forward at rhs;
+    have step: addition.add(bits.bit1(a),bits.bit1(b)) ==
+        fork(nil,addition.add(bits.bit0(a),bits.bit1(b))) by compute;
+    rewrite step forward at lhs;
+    rewrite sum01 {c:addition.add(a,b)} forward at lhs;
+    finish by refl;
 }
-theorem digit_bound_at(a: Nat, x: Nat, k: Nat, ax: a == x, h: Lt(x,pow2(k))) -> Lt(a,pow2(k)) {
-    rw(ax,h)
+
+lemma carry00(slot,a,b,c) requires h: addition.add(a,b) == c;
+ensures fork(nil,addition.add(bits.bit0(a),bits.bit0(b))) == bits.bit1(c); {
+    rewrite sum00 forward at lhs;
+    finish by refl;
+}
+
+lemma carry01(slot,a,b,c) requires h: fork(nil,addition.add(a,b)) == c;
+ensures fork(nil,addition.add(bits.bit0(a),bits.bit1(b))) == bits.bit0(c); {
+    rewrite sum01 {c:addition.add(a,b)} forward at lhs;
+    rewrite h backward at rhs;
+    rewrite bit0_next {x:addition.add(a,b),tag:nil} forward at rhs;
+    finish by refl;
+}
+
+lemma carry10(slot,a,b,c) requires h: fork(nil,addition.add(a,b)) == c;
+ensures fork(nil,addition.add(bits.bit1(a),bits.bit0(b))) == bits.bit0(c); {
+    rewrite sum10 {c:addition.add(a,b)} forward at lhs;
+    rewrite h backward at rhs;
+    rewrite bit0_next {x:addition.add(a,b),tag:nil} forward at rhs;
+    finish by refl;
+}
+
+lemma carry11(slot,a,b,c) requires h: fork(nil,addition.add(a,b)) == c;
+ensures fork(nil,addition.add(bits.bit1(a),bits.bit1(b))) == bits.bit1(c); {
+    rewrite sum11 forward at lhs;
+    finish by refl;
+}
+
+lemma inc0(slot,a) ensures fork(nil,bits.bit0(a)) == bits.bit1(a); { finish by refl; }
+
+lemma inc1(slot,a,b) requires h: fork(nil,a) == b;
+ensures fork(nil,bits.bit1(a)) == bits.bit0(b); {
+    rewrite h backward at rhs;
+    rewrite bit0_next {x:a,tag:nil} forward at rhs;
+    finish by refl;
+}
+
+lemma carry_left(slot,a,b) requires h: fork(nil,a) == b;
+ensures fork(nil,addition.add(nil,a)) == b; {
+    rewrite h backward at rhs;
+    finish by compute;
+}
+
+lemma carry_right(slot,a,b) requires h: fork(nil,a) == b;
+ensures fork(nil,addition.add(a,nil)) == addition.add(b,nil); {
+    rewrite h backward at rhs;
+    finish by compute;
+}
+
+lemma product_top(slot,inner,b)
+ensures product.mul(slot,bits.bit1(nil),b) == addition.add(b,nil); {
+    have one: bits.bit1(nil) == fork(nil,nil) by compute;
+    rewrite one forward at lhs;
+    finish by product.one_mul {a:b};
+}
+
+lemma product0(slot,inner,a,b,c) requires h: product.mul(slot,a,b) == c;
+ensures product.mul(slot,bits.bit0(a),b) == bits.bit0(c); {
+    rewrite product.add_mul {b:addition.add(a,nil),c:b} forward at lhs;
+    rewrite product.add_mul {b:nil,c:b} forward at lhs;
+    rewrite product.zero_mul forward at lhs;
+    rewrite h forward at lhs;
+    finish by refl;
+}
+
+lemma product1(slot,inner,a,b,c,d)
+requires h: product.mul(slot,a,b) == c;
+requires e: addition.add(b,bits.bit0(c)) == d;
+ensures product.mul(slot,bits.bit1(a),b) == d; {
+    rewrite product.mul_succ_left {x:nil,a:bits.bit0(a)} forward at lhs;
+    rewrite product0 forward at lhs;
+    finish by e;
+}
+
+lemma product_flip(slot,inner,a,b,c) requires h: product.mul(slot,a,b) == c;
+ensures product.mul(slot,b,a) == c; {
+    rewrite product.mul_comm {a:b,b:a} forward at lhs;
+    finish by h;
+}
+
+lemma lt01_same(slot,a) ensures order.Lt(bits.bit0(a),bits.bit1(a)); {
+    finish by order.le_refl {a:bits.bit1(a)};
+}
+
+lemma two_drops(slot,x) ensures right(right(bits.bit0(x))) == bits.bit0(right(x)); {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,k) => {
+            rewrite bit0_next {x:k} forward at lhs;
+            have tail: right(x) == k by compute;
+            rewrite tail forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma double_gap(slot,a,b)
+ensures order.le(bits.bit0(a),bits.bit0(b)) == bits.bit0(order.le(a,b)); {
+    induction b {
+        nil => {
+            have empty: order.le(a,nil) == a by compute;
+            rewrite empty forward at rhs;
+            finish by compute;
+        }
+        fork(tag,k) => {
+            rewrite bit0_next {x:k} forward at lhs;
+            calc drop {
+                from order.le(bits.bit0(a),fork(nil,bits.bit1(k)));
+                == right(right(order.le(bits.bit0(a),bits.bit0(k)))) by compute;
+                == right(right(bits.bit0(order.le(a,k)))) by congr using [k_ih];
+                == bits.bit0(right(order.le(a,k))) by two_drops {x:order.le(a,k)};
+                == bits.bit0(order.le(a,b)) by {
+                    have step: order.le(a,b) == right(order.le(a,k)) by compute;
+                    finish by congr using [step];
+                };
+            }
+            finish by drop;
+        }
+    }
+}
+
+lemma lt10(slot,a,b) requires h: order.Lt(a,b);
+ensures order.Lt(bits.bit1(a),bits.bit0(b)); {
+    rewrite bit0_next {x:a,tag:nil} backward at lhs;
+    rewrite double_gap {a:fork(nil,a)} forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma lt00(slot,a,b) requires h: order.Lt(a,b);
+ensures order.Lt(bits.bit0(a),bits.bit0(b)); {
+    finish by order.weaken {a:bits.bit1(a),b:bits.bit0(b)} where { h by lt10; };
+}
+
+lemma lt01(slot,a,b) requires h: order.Lt(a,b);
+ensures order.Lt(bits.bit0(a),bits.bit1(b)); {
+    rewrite order.drop_heads {a:bits.bit0(a),b:bits.bit0(b),x:nil,y:nil} forward at lhs;
+    rewrite double_gap forward at lhs;
+    rewrite order.weaken forward at lhs;
+    finish by compute;
+}
+
+lemma lt11(slot,a,b) requires h: order.Lt(a,b);
+ensures order.Lt(bits.bit1(a),bits.bit1(b)); {
+    rewrite order.drop_heads {a:bits.bit1(a),b:bits.bit0(b),x:nil,y:nil} forward at lhs;
+    finish by lt00;
+}
+
+lemma pos0(slot,a) requires h: order.Lt(nil,a);
+ensures order.Lt(nil,bits.bit0(a)); {
+    have zero: bits.bit0(nil) == nil by compute;
+    have step: order.Lt(bits.bit0(nil),bits.bit0(a)) by lt00 {a:nil,b:a};
+    calc test {
+        from order.lt(nil,bits.bit0(a));
+        == order.lt(bits.bit0(nil),bits.bit0(a)) by congr using [zero];
+        == nil by step;
+    }
+    finish by test;
+}
+
+lemma pos1(slot,a) ensures order.Lt(nil,bits.bit1(a)); {
+    rewrite order.bit {x:bits.bit1(a)} forward at lhs;
+    finish by compute;
+}
+
+lemma pow2_succ_bit0(slot,inner,k)
+ensures capacity.pow2(slot,fork(nil,k)) == bits.bit0(capacity.pow2(slot,k)); {
+    have canonical: addition.add(capacity.pow2(slot,k),nil) == capacity.pow2(slot,k) by {
+        induction k {
+            nil => { finish by compute; }
+            fork(x,j) => {
+                have double: capacity.pow2(slot,k) == addition.add(capacity.pow2(slot,j),capacity.pow2(slot,j)) by {
+                    have seed: right(right(fork(k,fork(capacity.pow2(slot,x),capacity.pow2(slot,j))))) ==
+                        capacity.pow2(slot,j) by compute;
+                    rewrite seed backward at rhs;
+                    finish by compute;
+                };
+                rewrite double forward at goal;
+                rewrite addition.add_assoc {a:capacity.pow2(slot,j),b:capacity.pow2(slot,j),c:nil} forward at lhs;
+                rewrite j_ih forward at lhs;
+                finish by refl;
+            }
+        }
+    };
+    have seed: right(right(fork(fork(nil,k),fork(capacity.pow2(slot,nil),capacity.pow2(slot,k))))) ==
+        capacity.pow2(slot,k) by compute;
+    rewrite canonical forward at rhs;
+    rewrite seed backward at rhs;
+    finish by compute;
+}
+
+lemma pow2_pos(slot,inner,k) ensures order.Lt(nil,capacity.pow2(slot,k)); {
+    rewrite capacity.capacity_power {h:k} forward at lhs;
+    rewrite order.bit {x:fork(nil,capacity.capacity(slot,k))} forward at lhs;
+    finish by compute;
+}
+
+lemma bound0(slot,inner,k,a) requires h: order.Lt(a,capacity.pow2(slot,k));
+ensures order.Lt(bits.bit0(a),capacity.pow2(slot,fork(nil,k))); {
+    rewrite pow2_succ_bit0 forward at lhs;
+    finish by lt00 {b:capacity.pow2(slot,k)};
+}
+
+lemma bound1(slot,inner,k,a) requires h: order.Lt(a,capacity.pow2(slot,k));
+ensures order.Lt(bits.bit1(a),capacity.pow2(slot,fork(nil,k))); {
+    rewrite pow2_succ_bit0 forward at lhs;
+    finish by lt10 {b:capacity.pow2(slot,k)};
+}
+
+lemma bound_fits(slot,inner,k,a) requires h: order.Lt(a,capacity.pow2(slot,k));
+ensures order.Le(a,capacity.capacity(slot,k)); {
+    rewrite order.drop_heads {b:capacity.capacity(slot,k),x:nil,y:nil} backward at lhs;
+    rewrite capacity.capacity_power {h:k} backward at lhs;
+    finish by h;
+}
+
+lemma below_next(slot,inner,k,a) requires h: order.Lt(a,capacity.pow2(slot,k));
+ensures order.Lt(a,capacity.capacity(slot,fork(nil,k))); {
+    rewrite capacity.capacity_step {x:nil,h:k} forward at lhs;
+    rewrite order.drop_heads {b:addition.add(capacity.capacity(slot,k),capacity.capacity(slot,k)),x:nil,y:nil} forward at lhs;
+    finish by order.le_trans {b:capacity.capacity(slot,k),c:addition.add(capacity.capacity(slot,k),capacity.capacity(slot,k))}
+        where { ab by bound_fits; bc by order.le_add {a:capacity.capacity(slot,k),b:capacity.capacity(slot,k)}; };
+}
+
+lemma digit_eq(slot,inner,outer,f,a,b,c,x,y,z) requires ax: a == x; requires by_eq: b == y; requires cz: c == z;
+requires eq: product.apply(f,x,y) == z;
+ensures product.apply(f,a,b) == c; {
+    rewrite ax forward at lhs;
+    rewrite by_eq forward at lhs;
+    rewrite cz forward at rhs;
+    finish by eq;
+}
+
+lemma digit_lt(slot,a,b,x,y) requires ax: a == x; requires by_eq: b == y; requires h: order.Lt(x,y);
+ensures order.Lt(a,b); {
+    rewrite ax forward at lhs;
+    rewrite by_eq forward at lhs;
+    finish by h;
+}
+
+lemma digit_bound_at(slot,inner,a,x,k) requires ax: a == x; requires h: order.Lt(x,capacity.pow2(slot,k));
+ensures order.Lt(a,capacity.pow2(slot,k)); {
+    rewrite ax forward at lhs;
+    finish by h;
 }

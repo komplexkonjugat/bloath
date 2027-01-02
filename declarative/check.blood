@@ -1,0 +1,313 @@
+namespace oath.declarative
+
+fn Checker.extend(mut c: Checker, mut scope: Scope, name: str, text: str, claim: u32) {
+    let old = scope.ctx
+    let ctx = c.d.add(.Both(old,claim))
+    let weaken = c.s.fact(ctx,old,.Project)
+    for r in mut scope.facts {
+        if r.fact is .Some(i) { r.fact = .Some(c.s.fact(ctx,r.claim,.Cut(weaken,i))) }
+    }
+    scope.ctx = ctx
+    scope.hyps.push(claim)
+    scope.given.push((name.clone(),text.clone()))
+    let p = c.s.fact(ctx,claim,.Project)
+    scope.facts.push(Reference { name: name.clone(), claim, fact: .Some(p) })
+}
+
+priv fn Checker.scope(mut c: Checker, unit: u64, name: str, params: Vec<Parameter>)
+    -> Scope fails { Diagnostic }
+{
+    let path = "${c.lib.units[unit].name}/$name"
+    let scope = Scope { unit, path, ctx: c.d.add(.Top) }
+    for p in params {
+        if reserved(p.name.text) { fail problem(p.name.at,"name","reserved parameter name") }
+        if binding(scope.env,p.name.text) is .Some { fail problem(p.name.at,"name","duplicate parameter") }
+        let sort = sort_of(p.sort) ?? fail type_error(p.name.at,"unknown sort `${p.sort}`")
+        let i = scope.vars.len().to_u16()
+        scope.env.push(c.d.variable(p.name.text,sort,i)?)
+        scope.vars.push(i)
+    }
+    move scope
+}
+
+// The consumer determines role names and their order. Keep the existing
+// bit-list encoding for attachment roles, including linked statements.
+fn Dag.identity(mut d: Dag, name: str) -> u32 {
+    let tree = d.add(.Nil)
+    for i in 0..name.len {
+        let byte = name.byte(name.len-1-i)
+        for j in 0..8 {
+            let bit = d.bit(((byte.to_u64() >> j) & 1) != 0)
+            tree = d.add(.Fork(bit,tree))
+        }
+    }
+    tree
+}
+
+// A lemma's full path occurs in each caller's public frame. Encode each
+// byte as a pair of unary nibbles so the DAG shares digits and repeated
+// bytes. The closed tree still determines the exact path without a table.
+priv fn Dag.lemma_identity(mut d: Dag, name: str) -> u32 {
+    let tree = d.add(.Nil)
+    for i in 0..name.len {
+        let b = name.byte(name.len-1-i).to_u64()
+        let hi = d.unary(b >> 4)
+        let lo = d.unary(b & 15)
+        let byte = d.add(.Fork(hi,lo))
+        tree = d.add(.Fork(byte,tree))
+    }
+    tree
+}
+
+// An attachment's imported lemmas are internal to one closed graph.
+// Name them by their unique declaration ordinal before dependency
+// pruning. Each use still imports the exact quantified claim and key.
+// Repeating source paths in every grant can otherwise dominate the row
+// limit. Public laws and all consumer roles retain their full names.
+priv fn Dag.internal_identity(mut d: Dag, index: u64) -> u32 {
+    let key = d.add(.Nil)
+    let n = index+1
+    while n > 0 {
+        let digit = d.unary(n%8)
+        key = d.add(.Fork(digit,key))
+        n /= 8
+    }
+    key
+}
+
+// OKP1 carries only the graph pin and proof. Include the consumer's
+// descriptor digest in the public identity for subject-bound requests,
+// even if different images lower to the very same safety formula.
+fn Dag.entry_identity(mut d: Dag, name: str, subject: oath_kernel.Subject, bind_subject: bool) -> u32 {
+    let role = d.identity(name)
+    if !bind_subject { return role }
+    let bytes = descriptor(subject) ?? return INVALID
+    let binding = d.lemma_identity(digest(bytes.view_of()))
+    d.add(.Fork(role,binding))
+}
+
+priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference, identity: u32) -> Reference {
+    let closed = Reference { name: scope.path.clone(), claim: INVALID, fact: .None, origin: result.origin }
+    if result.origin is .Some(i) { c.out.roots.push(c.out.goals[i].id.clone()) }
+    if result.claim == INVALID { return closed }
+    closed.claim = result.claim
+    for i in 0..scope.hyps.len() {
+        closed.claim = c.d.add(.Implies(scope.hyps[scope.hyps.len()-1-i],closed.claim))
+    }
+    for i in 0..scope.vars.len() { closed.claim = c.d.add(.All(closed.claim,scope.vars[scope.vars.len()-1-i])) }
+    let fact = result.fact ?? return closed
+    let frame = c.close_fact(scope,result.claim,fact) ?? return closed
+    if frame.decl.claim != closed.claim { return closed }
+    frame.decl.identity = identity
+    c.exports.push(move frame)
+    move closed
+}
+
+// A frame has its own fact numbers. Theorems cross frames only by grant.
+fn Checker.reset_frame(mut c: Checker) {
+    c.s = Search { ticks: c.s.ticks, limit: std.num.min(c.request.search_limit,oath_kernel.WORK_CAP) }
+}
+
+priv fn Checker.invalid(mut c: Checker, unit: u64, name: str, e: Diagnostic) -> Reference {
+    let scope = Scope { unit, path: "${c.lib.units[unit].name}/$name", ctx: c.d.add(.Top) }
+    let t = Task { name: "@type", at: e.at, need: name.clone(), claim: INVALID, error: .Some(e.clone()) }
+    c.record(scope,t,.None)
+}
+
+priv fn Checker.definition(mut c: Checker, unit: u64, def: Definition) fails { Diagnostic } {
+    let scope = c.scope(unit,def.name.text,def.params)?
+    let sort: Option<Sort> = if def.sort == "" { .None } else {
+        .Some(sort_of(def.sort) ?? fail type_error(def.name.at,"invalid definition result sort"))
+    }
+    let _ = c.lib.typed(unit,mut c.d,scope.env,def.body,sort)?
+}
+
+priv fn Checker.library(mut c: Checker, unit: u64) {
+    // Validate transparent definitions even if no theorem refers to them.
+    for i in 0..c.lib.units[unit].file.definitions.len() {
+        let def = c.lib.units[unit].file.definitions[i].clone()
+        if (try c.definition(unit,def)) is .Err(e) {
+            let _ = c.invalid(unit,def.name.text,e)
+        }
+    }
+    for i in 0..c.lib.units[unit].file.lemmas.len() {
+        let lemma = c.lib.units[unit].file.lemmas[i].clone()
+        c.reset_frame()
+        let scope = match try c.scope(unit,lemma.name.text,lemma.params) {
+            .Ok(s) => move s
+            .Err(e) => {
+                let closed = c.invalid(unit,lemma.name.text,e)
+                c.laws.push(Law { unit, index: i, closed, frame: .None })
+                continue
+            }
+        }
+        let invalid: Vec<Reference> = []
+        for h in lemma.premises {
+            let v = match try c.lib.typed(unit,mut c.d,scope.env,h.value,.Some(.Bool)) {
+                .Ok(a) => move a
+                .Err(e) => {
+                    let t = Task { name: "@requires/${h.name.text}", at: h.name.at, claim: INVALID,
+                        need: c.lib.units[unit].file.describe(h.value), error: .Some(move e) }
+                    let r = c.record(scope,t,.None)
+                    r.name = h.name.text.clone()
+                    invalid.push(r.clone())
+                    scope.facts.push(move r)
+                    continue
+                }
+            }
+            let claim = c.d.holds(v)
+            let text = c.lib.units[unit].file.describe(h.value)
+            c.extend(mut scope,h.name.text,text,claim)
+        }
+        let target = c.goal(scope,"finish",lemma.claim)
+        for r in invalid { target.dep(r) }
+        let end = c.block(scope.clone(),lemma.body,move target)
+        let n = c.exports.len()
+        let identity = if c.linked is .Some && unit+1 < c.lib.units.len() {
+            c.d.internal_identity(n)
+        } else { c.d.lemma_identity(scope.path) }
+        let closed = c.publish(scope,end,identity)
+        let frame: Option<u64> = if c.exports.len() > n { .Some(n) } else { .None }
+        if invalid.len() > 0 { closed.claim = INVALID }
+        c.laws.push(Law { unit, index: i, closed, frame })
+    }
+}
+
+priv fn Checker.attachments(mut c: Checker, unit: u64, checks: Vec<Obligation>) fails { Diagnostic } {
+    let blocks = c.lib.units[unit].file.attachments.len()
+    if blocks != c.request.roles.len() {
+        fail problem(Position {},"role","attachments must cover exactly the consumer roles")
+    }
+    let entry = c.linked.clone()
+    for i in 0..blocks {
+        c.linked = if i < checks.len() { .Some(checks[i].clone()) } else { entry.clone() }
+        c.reset_frame()
+        let a = c.lib.units[unit].file.attachments[i].clone()
+        let role = c.request.roles[i].clone()
+        if a.role.text != role.name { fail problem(a.role.at,"role","unexpected attachment role or order") }
+        let scope = c.scope(unit,role.name,role.params)?
+        // The typed Library ABI packs a Boolean as a one-digit word.
+        // The standalone law language instead tests the raw tree.
+        if c.linked is .Some(ob) && ob.fragment is .Typed {
+            for j in 0..scope.env.len() {
+                if scope.env[j].data.sort != .Bool { continue }
+                let raw = c.d.add(.Var(j.to_u16()))
+                let digit = c.d.add(.Left(raw))
+                let bit = c.d.guard(digit)
+                let one = c.d.bit(true)
+                scope.env[j].data.value = c.d.add(.Equal(bit,one))
+                scope.env[j].data.bits = [bit]
+                scope.env[j].packed_bool = true
+            }
+        }
+        scope.sites = role.sites.clone()
+        if c.linked is .Some(ob) {
+            for (name,condition) in ob.conditions {
+                if scope.lookup(name) is .Some { fail problem(a.role.at,"name","duplicate entry condition") }
+                c.extend(mut scope,name,name,condition)
+            }
+        }
+        for h in role.premises {
+            if scope.lookup(h.name) is .Some { fail problem(a.role.at,"name","duplicate role hypothesis") }
+            let v = c.d.expression(scope.env,h.text,.Some(.Bool))?
+            let claim = c.d.holds(v)
+            c.extend(mut scope,h.name,h.text,claim)
+        }
+        let target = if c.linked is .Some(ob) {
+            Task { name: "finish", at: a.role.at, need: role.claim.clone(), claim: ob.root, start: c.s.ticks }
+        } else { match try c.d.expression(scope.env,role.claim,.Some(.Bool)) {
+            .Ok(v) => c.task("finish",a.role.at,role.claim,v)
+            .Err(e) => Task { name: "finish", at: a.role.at, need: role.claim.clone(),
+                              claim: INVALID, error: .Some(move e) }
+        } }
+        let end = c.block(scope.clone(),a.body,move target)
+        let identity = c.d.entry_identity(scope.path,c.request.expected,c.linked is .Some(ob) && ob.bind_subject)
+        let _ = c.publish(scope,end,identity)
+    }
+}
+
+priv fn Checker.finish(mut c: Checker, first: u64) {
+    let internal = if c.linked is .Some(ob) && ob.fragment is .Shift(s) { 2+s.windows().len() } else { 0u64 }
+    if c.linked is .Some(ob) && ob.thresholds is .Some(h) { internal = h.cuts.len() }
+    if c.exports.len() == 0 || c.exports.len() != c.out.roots.len()+internal ||
+       !c.out.goals.all(|g| g.status == .Proved) || c.request.focus is .Some { return }
+    let r = c.request
+    let artifact = c.seal(first,r.format) ?? return
+    let streams = match r.format {
+        .OKP1 => decode_proof(artifact.evidence.view_of(),r.budget) ?? return
+        .OKC1 => {
+            let cert = oath_kernel.decode_cert(artifact.evidence.view_of()) ?? return
+            oath_kernel.expand_graph(r.budget,cert.compact.pin.view_of(),cert.compact.proof.view_of()) ?? return
+        }
+    }
+    let cost = bill(streams,r.budget) ?? return
+    cost.oks = artifact.statements.len()
+    if r.format is .OKP1 { cost.okp = artifact.evidence.len() } else { cost.okc = artifact.evidence.len() }
+    c.out.bill = .Some(cost)
+    c.out.verdict = .Proved(move artifact)
+}
+
+/// Check a complete source closure. A focused check may report local
+/// facts but cannot release a whole-target artifact.
+pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } {
+    check_in(source,request,Dag.new(),.None)?
+}
+
+fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<Obligation>, checks: Vec<Obligation> = [])
+    -> Snapshot fails { Diagnostic }
+{
+    let lib = request.sources.load(source)?
+    let root = lib.units.len()-1
+    let revision: Vec<u8> = []
+    let bad = problem(Position {},"limit","consumer descriptor exceeds the kernel bound")
+    let expected = descriptor(request.expected) ?? fail bad
+    let actual = descriptor(request.actual) ?? fail bad
+    revision.push_bytes(std.crypto.sha256(expected.view_of()))
+    revision.push_bytes(std.crypto.sha256(actual.view_of()))
+    revision.push(if request.format is .OKC1 { 1 } else { 0 })
+    revision.push_u64_le(request.roles.len())
+    for role in request.roles {
+        let fields: Vec<str> = [role.name.clone(),role.claim.clone()]
+        for p in role.params { fields.push(p.name.text.clone()); fields.push(p.sort.clone()) }
+        for h in role.premises { fields.push(h.name.clone()); fields.push(h.text.clone()) }
+        for a in role.sites {
+            fields.push(a.selector.side.clone())
+            fields.push(a.selector.kind.clone())
+            fields.push(a.selector.quoted.text.clone())
+            fields.push(a.selector.within.clone() ?? "")
+            fields.push(a.claim.clone())
+            fields.push(a.term.clone())
+            fields.push(std.enc.hex_str(a.path.view_of()))
+        }
+        revision.push_u64_le(role.params.len())
+        revision.push_u64_le(role.premises.len())
+        revision.push_u64_le(role.sites.len())
+        revision.push_bytes(std.crypto.sha256(std.json.encode(fields)))
+    }
+    for u in lib.units {
+        revision.push(if u.installed { 1 } else { 0 })
+        revision.push_u64_le(u.name.len)
+        revision.push_bytes(u.name)
+        revision.push_u64_le(u.file.source.len)
+        revision.push_bytes(u.file.source)
+        if u.file.prelude is .Some(p) { revision.push_bytes(p.digest) }
+    }
+    let out = Snapshot { name: source.name.clone(), revision: digest(revision.view_of()),
+        focus: request.focus.clone(), format: request.format, attachment: request.roles.len() != 0 }
+    let c = Checker { lib, request: request.clone(), out, d, linked }
+    c.reset_frame()
+    for i in 0..root { c.library(i) }
+    let first = c.exports.len()
+    c.library(root)
+    c.attachments(root,checks)?
+    let ids = Set.new<str>()
+    for g in c.out.goals {
+        if !ids.insert(g.id.clone()) { fail problem(g.at,"goal","duplicate goal `${g.id}`") }
+    }
+    if request.focus is .Some(id) && !ids.contains(id) {
+        fail problem(Position {},"goal","unknown focus")
+    }
+    c.out.search = c.s.ticks
+    c.finish(first)
+    move c.out
+}

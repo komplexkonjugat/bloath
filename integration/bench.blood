@@ -1,149 +1,111 @@
-/// Run from the repository root after building the verifier. Each sample
-/// uses a fresh process. Timings and RSS are observations; the gates cover
-/// repeatable work counts, peak live terms and encoded sizes.
+/// Whole-process native source Check and Replay. Compare deterministic
+/// target costs separately from observed elapsed times.
 namespace benchmark
 
 struct Problem { why: str }
-struct Budget {
-    name: str
-    laws: Vec<str>
-    nodes: u64
-    elaborate_peak: u64
-    check_peak: u64
-    elaborate: u64
-    check: u64
-    statements: u64
-    evidence: u64
-}
+struct Budget { name: str, goals: u64, rows: u64, ticks: u64, oks: u64, okp: u64 }
 
 fn workloads() -> Vec<Budget> {
     [
-        Budget { name: "foundations", nodes: 1400, elaborate_peak: 1900, check_peak: 4000, elaborate: 17000, check: 12000,
-            statements: 45000, evidence: 52000,
-            laws: ["zero_add", "add_zero", "add_assoc", "add_comm", "nil_append", "append_nil", "append_order", "fold_rebuild"] },
-        Budget { name: "paths", nodes: 550, elaborate_peak: 1000, check_peak: 1200, elaborate: 2500, check: 2500,
-            statements: 13000, evidence: 15000, laws: ["contraction", "apd", "pair_path"] },
-        Budget { name: "sorting", nodes: 15500, elaborate_peak: 8200, check_peak: 46000, elaborate: 270000, check: 335000,
-            statements: 540000, evidence: 605000,
-            laws: ["insertion_sorted", "insertion_stable", "insertion_permutation", "insertion_length", "insertion_count",
-                "merge_sort_sorted", "merge_sort_stable", "merge_sort_permutation", "merge_sort_length", "merge_sort_count",
-                "stable_unique", "sort_equivalent"] },
-        Budget { name: "search", nodes: 19600, elaborate_peak: 14800, check_peak: 68500, elaborate: 467000, check: 598000,
-            statements: 760000, evidence: 900000,
-            laws: ["lower_reference", "upper_reference", "lower_partition", "upper_partition", "lower_safe", "upper_safe",
-                "height_log", "lower_log", "upper_log", "lower_sharp", "upper_sharp"] },
-        Budget { name: "access", nodes: 22900, elaborate_peak: 14800, check_peak: 83000, elaborate: 587000, check: 760000,
-            statements: 896000, evidence: 1090000,
-            laws: ["pivot_access", "lower_at", "upper_at", "lower_valid", "upper_valid"] },
-        // About 10% headroom over the 620-line oath_kernel release workload.
-        Budget { name: "index", nodes: 31500, elaborate_peak: 14800, check_peak: 105000, elaborate: 799000, check: 1290000,
-            statements: 1180000, evidence: 1370000,
-            laws: ["range_bucket", "lookup_stable", "lookup_build_index", "lookup_insertion", "index_substitution"] },
-        Budget { name: "counter_index", nodes: 31700, elaborate_peak: 16700, check_peak: 106000, elaborate: 835000, check: 1315000,
-            statements: 1192000, evidence: 1385000, laws: ["actual_all_matches", "refute_all_matches"] },
-        Budget { name: "primes", nodes: 19400, elaborate_peak: 8100, check_peak: 66500, elaborate: 320000, check: 632000,
-            statements: 742000, evidence: 874000,
-            laws: ["sorted_factors", "exact_factor", "skip_composite", "adjacent_multiples", "count_prime", "count_composite"] }
+        Budget { name: "foundations", goals: 60, rows: 1400, ticks: 3300, oks: 6000, okp: 6600 },
+        Budget { name: "paths", goals: 18, rows: 450, ticks: 650, oks: 3200, okp: 2000 },
+        Budget { name: "sorting", goals: 2502, rows: 115000, ticks: 380000, oks: 570000, okp: 770000 },
+        Budget { name: "search", goals: 4589, rows: 112000, ticks: 580000, oks: 640000, okp: 730000 },
+        Budget { name: "access", goals: 4919, rows: 106000, ticks: 570000, oks: 600000, okp: 690000 },
+        Budget { name: "index", goals: 5123, rows: 190000, ticks: 950000, oks: 990000, okp: 1300000 },
+        Budget { name: "counter_index", goals: 5133, rows: 21000, ticks: 21000, oks: 9200, okp: 135000 }
     ]
 }
 
-priv fn number(value: std.json.Value, field: str) -> u64 fails { Problem, std.NotFound } {
-    value.get(field)?.as_u64() ?? fail Problem { why: "missing unsigned metric: $field" }
-}
-
-fn within(name: str, stats: std.json.Value, field: str, limit: u64) fails { Problem, std.NotFound } {
-    let value = number(stats, field)?
+fn within(name: str, stats: std.json.Value, field: str, limit: u64) -> u64 fails { Problem, std.NotFound } {
+    let value = stats.get(field)?.as_u64() ?? 0
     if value == 0 || value > limit {
         fail Problem { why: "$name: $field = $value outside 1..$limit" }
     }
+    value
 }
 
-fn validate(b: Budget, report: std.json.Value) fails { Problem, std.NotFound } {
-    let axioms = report.get("axioms")?
-    if report.get("verdict")?.as_str() != .Some("CHECKED") || !axioms.is_array() || axioms.len() != 0 {
-        fail Problem { why: "${b.name}: expected a checked module with no axioms" }
-    }
-    let theorems = report.get("theorems")?
-    let seen = Set.new<str>()
-    for i in 0..theorems.len() {
-        let name = theorems.at(i)?.as_str() ?? fail Problem { why: "missing theorem name" }
-        let _ = seen.insert(name.clone())
-        if (try std.text.split_once(name,".")) is .Ok(parts) {
-            let _ = seen.insert(parts.after.clone())
-        }
-    }
-    for law in b.laws {
-        if !seen.contains(law) { fail Problem { why: "${b.name}: missing theorem $law" } }
-    }
-    within(b.name, report, "statements_bytes", b.statements)?
-    within(b.name, report, "certificate_bytes", b.evidence)?
-    let m = report.get("benchmark")?
-    within(b.name, m, "module_nodes", b.nodes)?
-    within(b.name, m, "elaborate_fuel", b.elaborate)?
-    within(b.name, m, "check_fuel", b.check)?
-    within(b.name, m, "elaborate_peak_nodes", b.elaborate_peak)?
-    within(b.name, m, "check_peak_nodes", b.check_peak)?
-    for field in ["fuel", "peak_nodes"] {
-        if number(m, "check_$field")? != number(m, "replay_$field")? {
-            fail Problem { why: "${b.name}: check and replay disagree on $field" }
-        }
-    }
+@derive(Eq, std.Json)
+struct Receipt {
+    name: str, goals: u64, plan: str, certificate: str,
+    rows: u64, ticks: u64, oks: u64, okp: u64, source_ticks: u64
 }
 
-priv fn sample(b: Budget) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+fn validate(b: Budget, report: std.json.Value, op: str) -> Receipt fails { Problem, std.NotFound } {
+    let bad = Problem { why: "${b.name}: incomplete native $op report" }
+    let targets = report.get("targets")?
+    if targets.len() != 1 || report.get("exit")?.as_u64() != .Some(0) ||
+       report.get("op")?.as_str() != .Some(op.clone()) { fail bad }
+    let t = targets.at(0)?
+    if t.get("verdict")?.as_str() != .Some("PROVED") || t.get("name")?.as_str() != .Some(b.name.clone()) ||
+       t.get("residual")?.len() != 0 || t.get("goals_proved")?.as_u64() != .Some(b.goals) ||
+       t.get("goals_total")?.as_u64() != .Some(b.goals) {
+        fail bad
+    }
+    let jobs = t.get("jobs")?
+    if jobs.len() == 0 { fail bad }
+    let job = jobs.at(jobs.len()-1)?
+    let plan = t.get("plan")?.as_str() ?? fail bad
+    let cert = job.get("certificate")?.as_str() ?? fail bad
+    if job.get("role")?.as_str() != .Some("target") || job.get("format")?.as_str() != .Some("OKP1/D") ||
+       plan.len != 64 || cert.len != 64 { fail bad }
+    let total = job.get("total")?
+    // At budget zero the supplied proof steps still incur checking work.
+    Receipt { name: b.name.clone(), goals: b.goals, plan, certificate: cert,
+        source_ticks: t.get("search")?.get("ticks")?.as_u64() ?? fail bad,
+        rows: within(b.name,total,"rows",b.rows)?, ticks: within(b.name,total,"ticks",b.ticks)?,
+        oks: within(b.name,total,"oks",b.oks)?, okp: within(b.name,total,"okp",b.okp)? }
+}
+
+fn sample(b: Budget, path: str, op: str) -> (Receipt,u64)
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound }
+{
     let cmd = std.sys.command("build/bin/bloath")
-    cmd.args = ["proof", "bench", "math/${b.name}.proof", "--json"]
+    cmd.args = [op.clone(),"math/${b.name}.proof"]
+    if op == "prove" { cmd.args.push("--out") }
+    cmd.args.append_move([path.clone(),"--budget","0","--json"])
+    let start = std.perf.now_ns()
     let out = std.sys.Process.run_status(cmd)?
-    if !(out.status is .Code { code: 0 }) {
-        fail Problem { why: "${b.name}: ${out.stderr}${out.stdout}" }
+    let elapsed = std.perf.now_ns()-start
+    if !(out.status is .Code { code: 0 }) { fail Problem { why: "${b.name} $op failed: ${out.stderr}" } }
+    let r = validate(b,std.json.Value.parse(out.stdout)?,op)?
+    let bytes = std.sys.Fs.read_regular_bounded(path,b.okp)?
+    if bytes.len() != r.okp || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != r.certificate {
+        fail Problem { why: "${b.name}: certificate differs from receipt" }
     }
-    move out.stdout
+    (move r,elapsed)
 }
+
+@derive(std.Json)
+struct Sample { job: Receipt, prove_ns: u64, replay_ns: u64 }
 
 priv fn run() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound } {
+    let dir = "build/.bench-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(dir,448)?
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
     let raw = ""
-    let table = "| Module | Elaborate ns | Check ns | Encode ns | Replay ns | Heap B | Peak RSS B | Nodes | Elab fuel | Check fuel | Elab peak | Check peak | OKS1 B | OKP1 B |\n"
-    table = "$table|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    let table = "| Module | Prove ns | Source Replay ns | Goals | Rows | Ticks | OKS1 B | OKP1 B |\n|---|---:|---:|---:|---:|---:|---:|---:|\n"
     for b in workloads() {
-        let warm = std.json.Value.parse(sample(b)?)?
-        validate(b, warm)?
-        let baseline = warm.get("benchmark")?
-        let rows: Vec<std.json.Value> = []
-        for _i in 0..7 {
-            let json = sample(b)?
-            let report = std.json.Value.parse(json)?
-            validate(b, report)?
-            for field in ["subject", "theorems", "statements_bytes", "certificate_bytes"] {
-                if report.get(field)? != warm.get(field)? { fail Problem { why: "${b.name}: $field changed between runs" } }
-            }
-            let metrics = report.get("benchmark")?
-            for field in ["module_nodes", "elaborate_fuel", "check_fuel", "elaborate_peak_nodes", "check_peak_nodes"] {
-                if number(metrics, field)? != number(baseline, field)? {
-                    fail Problem { why: "${b.name}: $field changed between runs" }
-                }
-            }
-            raw = "$raw$json"
-            rows.push(move metrics)
+        let path = "$dir/${b.name}.okp"
+        let (warm,_) = sample(b,path,"prove")?
+        let prove: Vec<u64> = []
+        let replay: Vec<u64> = []
+        for i in 0..8 {
+            let (fresh,prove_ns) = sample(b,path,"prove")?
+            let (again,replay_ns) = sample(b,path,"replay")?
+            if warm != fresh || warm != again { fail Problem { why: "${b.name}: target jobs disagree" } }
+            if i == 0 { continue }
+            prove.push(prove_ns)
+            replay.push(replay_ns)
+            let row = Sample { job: move fresh, prove_ns, replay_ns }
+            raw.push("${std.json.encode(row)}\n")
         }
-        let line = "| ${b.name} |"
-        for field in ["elaborate_ns", "check_ns", "encode_ns", "replay_ns", "heap_bytes", "peak_rss_bytes",
-                      "module_nodes", "elaborate_fuel", "check_fuel", "elaborate_peak_nodes", "check_peak_nodes"] {
-            let values: Vec<u64> = []
-            for row in rows {
-                if field == "peak_rss_bytes" && row.get(field)? is .Null { continue }
-                values.push(number(row, field)?)
-            }
-            if values.len() == 0 { line = "$line n/a |"; continue }
-            values.sort()
-            let median = values[values.len() / 2]
-            line = "$line $median |"
-        }
-        let spec = number(warm,"statements_bytes")?
-        let proof = number(warm,"certificate_bytes")?
-        table = "$table$line $spec | $proof |\n"
+        prove.sort()
+        replay.sort()
+        table.push("| ${b.name} | ${prove[3]} | ${replay[3]} | ${b.goals} | ${warm.rows} | ${warm.ticks} | ${warm.oks} | ${warm.okp} |\n")
     }
-    std.sys.Fs.write_atomic("build/bench.jsonl", raw)?
-    std.sys.Fs.write_atomic("build/bench.md", table)?
+    std.sys.Fs.write_atomic("build/bench.jsonl",raw)?
+    std.sys.Fs.write_atomic("build/bench.md",table)?
     std.sys.Stdio.write_out(table)?
 }
 
@@ -151,7 +113,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     let reason = try { run()?; return 0 } catch {
         Problem { why } => why
         std.sys.IoError { path, kind } => "$path: ${kind.message()}"
-        std.json.Bad { .. } | std.NotFound {} => "invalid proof bench report"
+        std.json.Bad { .. } | std.NotFound {} => "invalid native benchmark report"
     }
     std.sys.Stdio.write_err_bytes("benchmark: $reason\n") ?? ()
     1

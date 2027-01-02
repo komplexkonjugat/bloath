@@ -1,4 +1,5 @@
-import Oath.Wasm.Replay.Pin
+import Oath.Wasm.Replay.Batch
+import Oath.Wasm.LLVM.Fallback.Build
 
 /- Bridge the actual decoded export to the source arguments. An LLVM
    unit checked with the clean policy has either a terminating register

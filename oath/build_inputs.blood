@@ -10,7 +10,7 @@ struct BuildInputs {
     store: blood.drive.QueryStd
     siblings: Vec<(Vec<str>,Option<str>)> = []
     proofs: Map<str,str> = Map.new()
-    originals: Map<str,str> = Map.new()
+    native_catalog: bool = false
 }
 
 // A compiler workspace already contains the standard library. The
@@ -80,54 +80,11 @@ fn project_path(root: str, cache: Option<str>, path: str) -> str fails { Problem
 }
 
 priv fn proof_bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
-    std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
+    std.sys.Fs.read_regular_bounded(path,262144)
         ?? fail Problem { why: "cannot read proof input $path" }
 }
 
-// Pin the choice as well as the bytes. A new, higher priority sibling
-// invalidates the build even when the previous attachment still exists.
-fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program, direct: bool = false)
-    -> Option<str> needs { std.sys.Fs } fails { Problem }
-{
-    let source = p.sources[0]
-    let path = std.path.join(pr.root,source.file)
-    let candidates = sibling_paths(path,source)
-    let selected = first_sibling(candidates)?
-    inputs.siblings.push((move candidates,selected.clone()))
-    let file = selected ?? return .None
-    // Imports are siblings. Discover them with the proof reader, then
-    // give elaboration a private copy of exactly the bytes we hashed,
-    // including the import headers. A changed import cannot cause the
-    // checker to open an unrecorded file in the user's checkout.
-    let dir = "${pr.work}/proof-${inputs.siblings.len()}"
-    let bad = Problem { why: "cannot capture proof inputs for $file" }
-    let parent = std.path.parent_in(std.path.host_flavor(),file) ?? fail bad
-    std.sys.Fs.create_dir_mode(dir,448) ?? fail bad
-    let paths: Vec<str> = [file.clone()]
-    if direct || p.views || signed_entry(p) {
-        let kind: ExecutionLibrary = if p.views { .Views }
-            else if trace(p)?.certificate.recursion is .Some { .Recursion } else { .Loops }
-        let l = direct_library(p.base,[],kind)?
-        let s = l.sources()
-        if (try s.attach(file,l.name())) is .Err(d) { fail source_problem(d) }
-        paths = [name.clone() for name in s.files.keys_view()]
-    }
-    let remaining = oath.proof.MAX_BYTES
-    for name in paths {
-        let leaf = std.path.file_name_in(std.path.host_flavor(),name) ?? fail bad
-        if !leaf.ends_with(".proof") || name != "$parent/$leaf" { fail bad }
-        let bytes = proof_bytes(name)?
-        if bytes.len() > remaining { fail bad }
-        remaining -= bytes.len()
-        inputs.pin(name,sha(bytes.view_of()))?
-        inputs.originals.insert("$dir/$leaf",name.clone())
-        std.sys.Fs.write_atomic("$dir/$leaf",bytes.view_of()) ?? fail bad
-    }
-    let leaf = std.path.file_name_in(std.path.host_flavor(),file) ?? fail bad
-    .Some("$dir/$leaf")
-}
-
-priv fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fails { Problem } {
+fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fails { Problem } {
     if inputs.proofs.get_view(path) is .Some(prev) && prev != value {
         fail Problem { why: "proof changed during build: $path" }
     }
@@ -135,7 +92,7 @@ priv fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fai
 }
 
 fn BuildInputs.confirm(inputs: BuildInputs, pr: Project, dest: Option<std.sys.FileId> = .None)
-    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let disk = blood.drive_core.system_disk()
     let bad = Problem { why: "project inputs changed during build" }
@@ -154,6 +111,9 @@ fn BuildInputs.confirm(inputs: BuildInputs, pr: Project, dest: Option<std.sys.Fi
     }
     for (candidates,selected) in inputs.siblings {
         if first_sibling(candidates)? != selected { fail Problem { why: "sibling proof selection changed during build" } }
+    }
+    if inputs.native_catalog && oath.math.native_catalog() is .None {
+        fail Problem { why: "native proof library changed during build" }
     }
     for path in inputs.proofs.keys_view() {
         disjoint(dest,path)?

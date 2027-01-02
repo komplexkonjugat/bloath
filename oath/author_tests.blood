@@ -1,0 +1,373 @@
+namespace oath
+
+// Pin, reopen, and check two independent implementation checkouts.
+@timeout(secs: 120)
+test "native selection accepts an unmarked Carbon mapping only through the reopened pin" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-pinned-mods")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/mods.blood"
+    let name = "macos.carbon_mods"
+    let text = "$MODS { mods & settings.CTRL }".replace("@oath ","")
+    std.sys.Fs.write_atomic(path,text)?
+    let tool = test_compiler(dir)?
+    let req = AuthorRequest { op: "check", path: path.clone(), function: name.clone() }
+    let refused = try { let _ = req.link(mut tool,"$dir/before",path)?; false } catch {
+        oath.declarative.Diagnostic { code } => code == "select.outside_cone"
+        _ => ?
+    }
+    assert refused
+    let (p,_,_) = tool.selected_source(path,.Some(name.clone()),"$dir/original")?
+    let opt = PinOptions { file: path.clone(), target: .Some(name.clone()) }
+    let admission = admit_pin(p,.None)?
+    save_pin(mut tool,opt,p,admission,dir)?
+    let a = req.link(mut tool,"$dir/current",path)?
+    assert a.display.pin == .Some(admission.signature().oath_hash)
+    let .Some(.Pinned(pair)) = a.goal else { fail std.Malformed { at: 1 } }
+    let goal = NativeGoal.Pinned(pair.clone())
+    let cache = "$dir/certs"
+    req.cache = .Some(cache.clone())
+    let checked = req.verify(a,oath.declarative.Sources {})?
+    let .Proved(art) = checked.verdict else { fail std.Malformed { at: 2 } }
+    assert goal.replay(art,.OKC1) is .Proved
+    let detached = req.clone()
+    detached.output = .Some("$dir/initial.okp")
+    detached.cache = .Some("$dir/detached")
+    let proof = detached.verify(a,oath.declarative.Sources {})?
+    let .Proved(okp) = proof.verdict else { fail std.Malformed { at: 9 } }
+    detached.output = .None
+    detached.deterministic = true
+    let hot = detached.verify(a,oath.declarative.Sources {})?
+    assert hot.search == 0 && hot.format is .OKP1 && hot.verdict == proof.verdict
+    assert std.json.Value.parse(proof.json_v2(a.display))?.get("cached")?.as_bool() == .Some(false)
+    assert std.json.Value.parse(hot.json_v2(a.display))?.get("cached")?.as_bool() == .Some(true)
+    let other = pair.clone()
+    other.oath_hash = sha("different pin")
+    let stale_pin = a.clone()
+    stale_pin.goal = .Some(.Pinned(move other))
+    let stale_report: Option<oath.declarative.Snapshot> = try stale_pin.replay(oath.declarative.Sources {},okp.evidence.clone(),.OKP1)
+    assert stale_report is .None
+    let unpinned = NativeGoal.Typed { reference: pair.reference.clone(), candidate: pair.candidate.clone() }
+    assert (try unpinned.lower()) is .Err && (try NativeGoal.Contract(pair.candidate.clone()).lower()) is .Err
+    std.sys.Fs.write_atomic(path,text.replace("settings.CTRL","settings.ALT"))?
+    let changed = req.link(mut tool,"$dir/changed",path)?
+    assert changed.goal is .Some(g) && g.replay(art,.OKC1) == .Unknown
+    let (observed,view) = req.evaluate(changed.clone())?
+    assert req.report(observed,view).code == 1 && observed.refuted(view)
+    let dest = "$dir/mods.ocv"
+    let refute = author_request(["refute",path.clone(),name.clone(),"--out",dest.clone(),"--json"])
+        ?? fail std.Malformed { at: 3 }
+    let selected = refute.link(mut tool,"$dir/negative",path)?
+    let result = refute.consumer_replay(selected)?
+    let doc = std.json.Value.parse(result.text)?
+    let row = doc.get("targets")?.at(0)?
+    assert result.code == 1 && row.get("pinned")?.as_bool() == .Some(true)
+    assert row.get("mode")?.as_str() == .Some("reference") && row.get("verdict")?.as_str() == .Some("REFUTED")
+    let v = doc.get("counterexample")?
+    assert v.get("expected")?.as_u64() == .Some(0) && v.get("observed")?.as_u64() == .Some(1)
+    let point = author_request(["refute",path.clone(),name.clone(),"--counterexample","1","--budget","0","--cache",cache.clone(),"--json"])
+        ?? fail std.Malformed { at: 8 }
+    assert std.json.Value.parse(point.consumer_replay(selected)?.text)?.get("counterexample")? == v
+    point.point = .None
+    assert std.json.Value.parse(point.consumer_replay(selected)?.text)?.get("cached")?.as_bool() == .Some(true)
+    point.point = .Some(.Words([0]))
+    let same: Option<AuthorReport> = try point.consumer_replay(selected)
+    assert same is .None
+    let again = author_request(["refute",path.clone(),name.clone(),"--replay",dest.clone(),"--budget","0","--json"])
+        ?? fail std.Malformed { at: 4 }
+    let replay = author_request(["replay",path.clone(),name.clone(),dest.clone(),"--budget","0","--json"])
+        ?? fail std.Malformed { at: 5 }
+    for read in [again,replay.clone()] {
+        let fresh = read.link(mut tool,"$dir/again-${read.op}",path)?
+        let report = read.consumer_replay(fresh)?
+        assert report.code == 1 && std.json.Value.parse(report.text)?.get("counterexample")? == v
+    }
+    let stale: Option<AuthorReport> = try replay.consumer_replay(a)
+    assert stale is .None
+    let .Some(.Pinned(current)) = selected.goal else { fail std.Malformed { at: 6 } }
+    let key = current.counter_key(selected.lock)
+    let raw = std.sys.Fs.read(dest)?
+    let .Comparison { input, expected, fault, baseline } = decode(key,raw.view_of(),true)? else { fail std.Malformed { at: 7 } }
+    baseline[baseline.len()-1] ^= 1
+    std.sys.Fs.write_atomic(dest,encode(key,.Comparison { input, expected, fault, baseline }).view_of())?
+    let invalid: Option<AuthorReport> = try replay.consumer_replay(selected)
+    assert invalid is .None
+}
+
+test "native build checks the captured bit reversal attachment and its complete sibling closure" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-build-bit-reverse")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/modular.bit_reverse.proof"
+    let law = "$dir/bounds.proof"
+    let text = "import bounds\nattach entry { finish by exits; }"
+    let bound = "import order\nlemma bound(slot,x) ensures order.Le(x,x); { finish by order.le_refl { a: x }; }"
+    std.sys.Fs.write_atomic(file,text)?
+    std.sys.Fs.write_atomic(law,bound)?
+    let inputs = BuildInputs { lock: OathLock {}, cache: .None, observed: Map.new(), store: blood.drive.QueryStd {} }
+    let native = inputs.native_attachment(.Some(file.clone()))?
+    assert native is .Some && inputs.proofs.len() == 2 && inputs.native_catalog
+    assert inputs.proofs.get_cloned(law) == .Some(sha(bound))
+    assert inputs.siblings == [(["$dir/order.proof"],Option<str>.None)]
+    let goal = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
+    let _ = goal.authorize_native(native)?
+    let _ = goal.authorize_native(.None)?
+    std.sys.Fs.write_atomic(law,bound.replace("order.le_refl { a: x }","?"))?
+    assert (try inputs.native_attachment(.Some(file.clone()))) is .Err
+    inputs.proofs = Map.new()
+    let changed = inputs.native_attachment(.Some(file.clone()))?
+    assert (try goal.authorize_native(changed)) is .Err
+    let bad = NativeGoal.Contract(boundary_program(REVERSE.replace("r < 256","r < 128"),"modular.bit_reverse")?)
+    assert (try bad.authorize_native(native)) is .Err
+    inputs.proofs = Map.new()
+    std.sys.Fs.write_atomic(file,"attach entry { finish by")?
+    assert (try inputs.native_attachment(.Some(file.clone()))) is .Err
+}
+
+test "native consumer Replay requires an actual varint contract violation at the supplied point" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-varint")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let path = "${temp.path()}/length.ocv"
+    let src = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
+    let p = compile(src.replace("% 127","% v"),"example.pb_varint_len")?
+    let g = NativeGoal.Contract(p.clone())
+    let a = AuthorInput { source: oath.declarative.Source { name: "length.blood", text: src.clone() },
+        name: p.target.clone(), goal: .Some(g.clone()), display: g.describe("replay",.None)? }
+    let r = author_request(["replay","length.blood",p.target.clone(),path.clone(),"--json","--budget","0"])
+        ?? fail std.Malformed { at: 1 }
+    std.sys.Fs.write_atomic(path,encode(p.key,.Violation([0])).view_of())?
+    let confirmed = r.consumer_replay(a)?
+    let doc = std.json.Value.parse(confirmed.text)?
+    let target = doc.get("targets")?.at(0)?
+    assert confirmed.code == 1 && doc.get("exit")?.as_u64() == .Some(1) && target.get("verdict")?.as_str() == .Some("REFUTED")
+    assert doc.get("counterexample")?.get("trap")?.as_str() == .Some("division_by_zero")
+    assert target.get("goals")?.at(0)?.get("witness")?.get("kind")?.as_str() == .Some("consumer_replay")
+    assert target.get("goals")?.at(0)?.get("blame_layer")?.is_null() && target.get("goals")?.at(0)?.get("fix")?.is_null()
+    std.sys.Fs.write_atomic(path,encode(p.key,.Violation([1])).view_of())?
+    let rejected: Option<AuthorReport> = try r.consumer_replay(a)
+    assert rejected is .None
+    // A named refutation can inspect a standalone source, even when it
+    // has no marker. Verification still requires the marker or a pin.
+    let file = "${temp.path()}/length.blood"
+    std.sys.Fs.write_atomic(file,src.replace("% 127","% v").replace("@oath",""))?
+    let tool = test_compiler(temp.path())?
+    let inspect = author_request(["refute",file.clone(),p.target.clone(),"--out",path.clone(),"--emit-bir","--json"])
+        ?? fail std.Malformed { at: 2 }
+    let selected = inspect.link(mut tool,"${temp.path()}/selected",file)?
+    let fresh = inspect.consumer_replay(selected)?
+    assert fresh.code == 1
+    let raw = std.sys.Fs.read("${temp.path()}/length.bir")?
+    let .Some(.Contract(link)) = selected.goal else { fail std.Malformed { at: 3 } }
+    assert std.bytes.eq(raw.view_of(),link.module.bytes.view_of())
+    let digest = blood.digest("oath.bir.v1",raw.view_of()).hex()
+    assert std.json.Value.parse(fresh.text)?.get("bir")?.as_str() == .Some(digest.clone())
+    inspect.point = .Some(.Words([1]))
+    inspect.output = .Some("${temp.path()}/normal.ocv")
+    let declined = inspect.consumer_replay(selected)?
+    let report = std.json.Value.parse(declined.text)?
+    assert declined.code == 2 && report.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert report.get("bir")?.as_str() == .Some(digest)
+    assert !std.sys.Fs.exists("${temp.path()}/normal.bir")? && !std.sys.Fs.exists("${temp.path()}/normal.ocv")?
+    for op in ["check","prove","refute"] {
+        let req = AuthorRequest { op: op.clone(), path: file.clone(), counter: op == "refute",
+            function: if op == "refute" { "" } else { p.target.clone() } }
+        let refused: Option<AuthorInput> = try req.link(mut tool,"${temp.path()}/refused-$op",file)
+        assert refused is .None
+    }
+}
+
+@timeout(secs: 120)
+test "native budget zero leaves an empty cache untouched with a sibling bit reversal proof" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-authored-cache")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE)?
+    std.sys.Fs.write_atomic("$dir/reverse.proof","attach entry { finish by exits; }")?
+    std.sys.Fs.make_dir_all("$dir/cache")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["prove","reverse.blood","modular.bit_reverse","--cache","cache","--json","--budget","0"]
+    let cold = std.sys.Process.run_status(cmd)?
+    let target = std.json.Value.parse(cold.stdout)?.get("targets")?.at(0)?
+    assert cold.status is .Code { code: 2 } && target.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert target.get("goals")?.at(0)?.get("result")?.get("code")?.as_str() == .Some("cache.miss")
+    assert target.get("search")?.get("ticks")?.as_u64() == .Some(0) && std.sys.Fs.list("$dir/cache")?.len() == 0
+    let fill = cmd.clone()
+    fill.args.truncate(fill.args.len()-2)
+    assert std.sys.Process.run_status(fill)?.status is .Code { code: 0 }
+    let warm = std.sys.Process.run_status(cmd)?
+    assert warm.status is .Code { code: 0 } && std.json.Value.parse(warm.stdout)?.get("cached")?.as_bool() == .Some(true)
+}
+
+test "native budget zero consumes current bit reversal evidence and rejects stale jobs, grants and unused holes" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-reversal")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/reverse.blood"
+    std.sys.Fs.write_atomic(file,REVERSE)?
+    let g = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
+    let a = g.attachment(g.describe("check",.None)?,file,.None)?
+    let src = oath.declarative.Sources {}
+    let r = author_request(["check",file,"--cache","$dir/cache","--json"]) ?? fail std.Malformed { at: 1 }
+    let bounded = author_request(["prove",r.path.clone(),"--budget","1"]) ?? fail std.Malformed { at: 2 }
+    let short = bounded.verify(a,src)?
+    assert short.verdict == .Unknown && short.search <= 1
+    let initial = r.verify(a,src)?
+    let .Proved(art) = initial.verdict else { fail std.Malformed { at: 2 } }
+    let cert = oath_kernel.decode_cert(art.evidence.view_of()) ?? fail std.Malformed { at: 3 }
+    assert cert.mask == 0
+    r.deterministic = true
+    let replayed = r.verify(a,src)?
+    assert replayed.verdict == initial.verdict && replayed.search == 0 && replayed.bill is .Some(b) && b.ticks > 0
+    let bad = a.clone()
+    bad.lock = "changed"
+    let miss = try { let _ = r.verify(bad,src)?; false } catch {
+        oath.declarative.Diagnostic { code } => code == "cache.miss"
+        _ => ?
+    }
+    assert miss
+    bad.authored = true
+    bad.source.text = "attach entry { have spare: n == n by ?; finish by exits; }"
+    let open = bad.replay(src,art.evidence.clone(),.OKC1)?
+    assert open.verdict == .Unknown && open.goals[0].status == .Hole && open.goals[0].probes == 0
+    let files = std.sys.Fs.list("$dir/cache")?
+    assert files.len() == 1
+    let forged = art.evidence.clone()
+    forged[13] = 1
+    let sum = std.crypto.sha256(forged.view_of()[..forged.len()-32])
+    let end = forged.len()-32
+    for i in 0..32u64 { forged[end+i] = sum[i] }
+    std.sys.Fs.write_atomic("$dir/cache/${files[0].name}",forged.view_of())?
+    let refused = try { let _ = r.verify(a,src)?; false } catch {
+        oath.declarative.Diagnostic { code } => code == "replay.refused"
+        _ => ?
+    }
+    assert refused
+}
+
+test "native ICE witness follows an actual varint back edge and keeps local failures distinct" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let text = VARINT_ATTACHMENT.replace("summarize","have small: v < 128u64 by word; summarize")
+    let a = g.attachment(g.describe("check",.None)?,"length.proof",.Some(text))?
+    let src = oath.declarative.Sources {}
+    let s = a.check(src,.None,.OKC1)?
+    let row = s.goals[0]
+    assert row.status == .Falsified && row.triage == .Some("false_step") && s.verdict == .Unknown
+    assert row.context.len() == 1
+    let .Transition { before, transition, after, reachable } = row.context[0] else { fail std.Malformed { at: 1 } }
+    assert reachable == .Some(true) && transition.len() == 2 && before.len() == 2
+    assert after.any(|x| x.1 == "2") && after.any(|x| x.1 == "144115188075855871")
+    assert !s.json_v2().contains("REFUTED")
+    a.source.text = VARINT_ATTACHMENT.replace("samples: 9","samples: 8")
+    let short = a.check(src,.None,.OKC1)?
+    assert short.goals[4].witness is .Some(.SummaryTrace) && short.goals[4].status == .Unproved
+    a.source.text = VARINT_ATTACHMENT.replace("samples: 9","samples: 10")
+    let shape = a.check(src,.None,.OKC1)?
+    assert shape.goals[4].witness is .None && shape.goals[4].phase == "reconstruct"
+}
+
+test "native false optimization triage evaluates the failing calc input on both linked images" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "macos.carbon_mods"
+    let p = boundary_program("$MODS { mods & settings.CTRL }",name)?
+    let q = boundary_program("$MODS { mods & settings.ALT }",name)?
+    let g = NativeGoal.Typed { reference: move p, candidate: move q }
+    let text = "attach entry { calc mask { from mods; == 0u32 by word; } finish by ?; }"
+    let a = g.attachment(g.describe("check",.None)?,"mask.proof",.Some(text))?
+    let s = a.check(oath.declarative.Sources {},.None,.OKC1)?
+    assert s.goals[0].words == [1u64] && s.goals[0].triage == .Some("false_optimization")
+    assert s.goals[0].comparison == .Some(("Normal(0)","Normal(1)"))
+    assert s.verdict == .Unknown && !s.json_v2().contains("REFUTED")
+}
+
+test "native scaffold derives typed entry requirements and anchors from the selected bit reversal" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let p = boundary_program(REVERSE,"modular.bit_reverse")?
+    let g = NativeGoal.Contract(move p)
+    let display = g.describe("scaffold",.None)?
+    let input = g.attachment(display,"bit_reverse.proof",.None)?
+    let text = input.source.text
+    assert text.contains("requires req1: n <= 8") && text.contains("impl.loop `for i in 0..n`")
+    assert text.contains("attach entry {") && text.contains("finish by ?entry;")
+    let src = oath.declarative.Sources {}
+    let s = input.check(src,.None,.OKC1)?
+    let id = s.goals[0].id
+    assert s.goals[0].status == .Hole && s.goals[0].vars[1] == ("n","u32")
+    assert input.methods(s,id) == ["exits"]
+    let step = input.clone()
+    step.source.text = s.probe(input.source,id,"exits")?
+    let local = step.check(src,.Some(id.clone()),.OKC1)?
+    assert local.goals[0].status == .Proved && local.verdict == .Unknown
+    assert local.goals[0].obligation_key == s.goals[0].obligation_key
+    assert text == input.source.text && step.check(src,.None,.OKC1)?.verdict is .Proved
+}
+
+test "native batch includes each marked table reader and excludes the unmarked sibling" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-native-batch")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let file = "${temp.path()}/aac.blood"
+    std.sys.Fs.write_atomic(file,"namespace aac
+        @oath fn table_entry(t: [u8], i: u64) -> u8 { if i < t.len() { return t[i] }; 0 }
+        fn unused(t: [u8]) -> u8 { t[t.len()] }
+        @oath fn mod_u32_at(t: [u32], i: u64) -> u32 { if i < t.len() { return t[i] }; 0 }")?
+    let r = AuthorRequest { op: "check", path: file, json: true }
+    let items = r.requests()?
+    assert [i.function.clone() for i in items] == ["aac.table_entry","aac.mod_u32_at"]
+    r.output = .Some("${temp.path()}/ambiguous.okp")
+    let ambiguous: Option<Vec<AuthorRequest>> = try r.requests()
+    assert ambiguous is .None
+}
+
+test "native CLI uses the same consumer with plain and JSON output" {
+    for op in ["check","prove","goals","diagnose","explain","scaffold","refute"] {
+        let args: Vec<str> = [op.clone(),"reverse.blood","bit_reverse"]
+        let plain = author_request(args) ?? fail std.Malformed { at: 1 }
+        assert !plain.json && plain.function == "bit_reverse"
+        args.push("--json")
+        assert author_request(args) is .Some(AuthorRequest { json: true })
+        args.push("--unknown-checker")
+        assert author_request(args) is .None
+    }
+    assert author_request(["replay","reverse.blood","bit_reverse","reverse.okp","--budget","0"])
+        is .Some(AuthorRequest { deterministic: true, safety: false })
+    assert author_route(["check","reverse.blood","--proof","unreadable.proof"])
+    assert author_request(["prove","reverse.blood","bit_reverse","--opt","0.1.1"]) is .Some
+    assert author_request(["goals","reverse.blood","bit_reverse","--safety","--plan-out","plan"]) is .Some
+    assert author_request(["replay","reverse.blood","bit_reverse","x.okp","--require-translation","x86_64","p","b"]) is .Some
+    assert author_request(["check","reverse.oath"]) is .None
+}
+
+test "native CLI keeps try scoped to one reason and rejects mixed requests" {
+    let invalid: Vec<Vec<str>> = [
+        ["try","elapsed.proof","--by","refl"],
+        ["search","elapsed.proof","--json"],
+        ["diagnose","--json","--json","elapsed.proof"],
+        ["check","elapsed.proof","--json=2"],
+        ["explain","elapsed.proof","--by","logic"]
+    ]
+    for args in invalid { assert author_request(args) is .None }
+    let r = author_request(["try","elapsed.proof","--goal","elapsed.proof:4:13","--by","compute","--json"])
+        ?? fail std.Malformed { at: 1 }
+    assert r.json && r.method == .Some("compute")
+    let bad = r.failure(author_error("goal","stale ID"))
+    let doc = std.json.Value.parse(bad.text)?
+    assert bad.code == 2 && doc.get("targets")?.at(0)?.get("verdict")?.is_null()
+    let step = doc.get("targets")?.at(0)?.get("goals")?.at(0)?
+    assert step.get("result")?.get("hints")?.len() == 1
+}

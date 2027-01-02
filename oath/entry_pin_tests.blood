@@ -7,7 +7,7 @@ test "a structured pin restores the linked array and slice and refuses altered l
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     let path = "$dir/source.blood"
-    std.sys.Fs.write_atomic(path,std.sys.Fs.read_text("lean/Checks/views/mixed.blood")?)?
+    std.sys.Fs.write_atomic(path,check_fixture("views/mixed.blood")?)?
     let tool = test_compiler(dir)?
     let (p,_,_) = tool.selected_source(path,.Some("probe.pick"),"$dir/original")?
     let a = admit_pin(p,.None)?
@@ -21,7 +21,8 @@ test "a structured pin restores the linked array and slice and refuses altered l
     let e = lock.entries[0]
     let b = e.reopen(mut tool,"$dir/reopen")?
     assert b.admitted.signature() == sig && b.program.bir == p.bir
-    assert (try b.check_pin(p,path,0)) is .Err(Problem { why: "unsupported non-scalar reference comparison" })
+    let pair = b.native_pair(mut tool,"$dir/typed",p.clone())?
+    assert pair is .Pinned(link) && link.oath_hash == sig.oath_hash
     for edit in 0..5 {
         let changed = e.clone()
         match edit {
@@ -58,7 +59,7 @@ test "mutable Vec pins preserve nominal identity, element width and the inout co
     assert sig.result == "u64" && sig.value == 0 && sig.witness == [0u64,0]
     save_pin(mut tool,PinOptions { file: file.clone() },p,a,dir)?
     let b = read_lock(dir)?.entries[0].reopen(mut tool,"$dir/restored")?
-    assert b.admitted.signature() == sig && (try b.check_pin(p,file,0)) is .Err
+    assert b.admitted.signature() == sig
     assert (try admit_reference(p,.None)) is .Err
     for slot in [false,true] {
         let q = p.clone()
@@ -71,7 +72,8 @@ test "mutable Vec pins preserve nominal identity, element width and the inout co
     std.sys.Fs.write_atomic(file,src.replace("f64","f32"))?
     let (q,_,_) = tool.selected_source(file,.Some("probe.size"),"$dir/other")?
     assert admit_pin(q,.None)?.signature().oath_hash != sig.oath_hash
-    assert (try b.check_pin(q,file,0)) is .Err(Problem { why: "pinned entry signature differs from the implementation" })
+    let pair = b.native_pair(mut tool,"$dir/typed",move q)?
+    assert (try pair.lower()) is .Err
 }
 
 test "an entry pin cannot assume a successful admission or treat a borrowed vector as mutable" provide {

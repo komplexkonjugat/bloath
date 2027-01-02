@@ -1,120 +1,441 @@
 import height
 import sequences
 import halves
+import capacity
+import addition
+import order
+import logic
 
-theorem halves_smaller(n: Nat) -> And(Lt(left_size(n),Succ(n)),Lt(right_size(n),Succ(n))) {
-    let a = left_size(n);
-    let b = right_size(n);
-    let sum = half_sum(n);
-    pair(rewrite(sum,Le(a),le_add(a,b)),rewrite(sum,Le(b),le_add_left(a,b)))
-}
-theorem left_fits(n: Nat, c: Nat, fit: Le(n,c + c)) -> Le(left_size(n),c) {
-    let a = left_size(n);
-    let b = right_size(n);
-    cases le(a,c) {
-        True(t) => t
-        False(f) =>
-            let ca = not_le(a,c,f);
-            let cb: Le(c,b) = le_trans(Succ(c),a,Succ(b),ca,snd(balanced(n)));
-            let large = plus_mono(Succ(c),c,a,b,ca,cb);
-            void(Le(a,c),impossible(c + c,n,rewrite(half_sum(n),Lt(c + c),large),fit))
-    }
-}
-theorem right_fits(n: Nat, c: Nat, fit: Le(n,c + c)) -> Le(right_size(n),c) {
-    le_trans(right_size(n),left_size(n),c,fst(balanced(n)),left_fits(n,c,fit))
-}
-theorem left_covers(n: Nat, c: Nat, cover: Le(left_size(n),c)) -> Le(n,c + c) {
-    let a = left_size(n);
-    let b = right_size(n);
-    let bc = le_trans(b,a,c,fst(balanced(n)),cover);
-    rewrite(half_sum(n),fn(m) => Le(m,c + c),plus_mono(a,b,c,c,cover,bc))
-}
-
-// A focus consists of the prefix, an actual element, and the suffix.
-// Walking starts with a nonempty interval. It uses no default element,
-// partial indexing operation, or assumption about the existence of T.
-def Focus(T: Type) -> Type { Sigma(List<T>,fn(_) => And(T,List<T>)) }
-def focus(T: Type, l: List<T>, x: T, r: List<T>) -> Focus(T) { pair(l,pair(x,r)) }
-def before(T: Type, s: Focus(T)) -> List<T> { fst(s) }
-def pivot(T: Type, s: Focus(T)) -> T { fst(snd(s)) }
-def after(T: Type, s: Focus(T)) -> List<T> { snd(snd(s)) }
-def unfocus(T: Type, s: Focus(T)) -> List<T> {
-    join(T,before(T,s),Link(T,pivot(T,s),after(T,s)))
-}
-def back(T: Type, x: T, s: Focus(T)) -> Focus(T) {
-    focus(T,Link(T,x,before(T,s)),pivot(T,s),after(T,s))
-}
-def walk(T: Type, k: Nat) -> T -> List<T> -> Focus(T) {
-    induction k {
-        Zero => fn(x,xs) => focus(T,Empty(T),x,xs)
-        Succ(_, ih) => fn(x,xs) => induction xs {
-            Empty => focus(T,Empty(T),x,Empty(T))
-            Link(y,ys,_) => back(T,x,ih(y,ys))
+// Heads of a numeric argument are immaterial. Length chooses the unary
+// representative; both components of halves already have this form.
+lemma canonical(slot,n)
+ensures sequences.length(halves.left_size(n)) == halves.left_size(n) &&
+    sequences.length(halves.right_size(n)) == halves.right_size(n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(a,k) => {
+            have l: halves.left_size(n) == fork(nil,halves.right_size(k)) by compute;
+            have r: halves.right_size(n) == halves.left_size(k) by compute;
+            have step: sequences.length(fork(nil,halves.right_size(k))) ==
+                fork(nil,sequences.length(halves.right_size(k))) by compute;
+            rewrite l forward at goal;
+            rewrite r forward at goal;
+            rewrite step forward at goal;
+            finish by congr using [k_ih];
         }
     }
 }
-def middle(T: Type, x: T, xs: List<T>) -> Focus(T) {
-    walk(T,left_size(length(T,xs)),x,xs)
-}
-theorem walk_rebuild(T: Type, k: Nat) -> forall(x: T, xs: List<T>) ->
-    unfocus(T,walk(T,k,x,xs)) == Link(T,x,xs) {
-    induction k {
-        Zero => fn(_,_) => refl
-        Succ(_, ih) => fn(x,xs) => induction xs {
-            Empty => refl
-            Link(y,ys,_) => cong(Link(T,x),ih(y,ys))
-        }
-    }
-}
-theorem middle_rebuild(T: Type, x: T, xs: List<T>) ->
-    unfocus(T,middle(T,x,xs)) == Link(T,x,xs) {
-    walk_rebuild(T,left_size(length(T,xs)),x,xs)
-}
-def Sizes(T: Type, s: Focus(T), a: Nat, b: Nat) -> Type {
-    And(length(T,before(T,s)) == a,length(T,after(T,s)) == b)
-}
-def predecessor(n: Nat) -> Nat {
-    induction n { Zero => 0 Succ(k,_) => k }
-}
-theorem zero_succ(n: Nat, h: 0 == Succ(n)) -> Void {
-    rewrite(h,fn(m) => Le(m,0),refl)
-}
-theorem walk_sizes(T: Type, k: Nat) -> forall(x: T, xs: List<T>, r: Nat) ->
-    length(T,xs) == k + r -> Sizes(T,walk(T,k,x,xs),k,r) {
-    induction k {
-        Zero => fn(_,_,_,h) => pair(refl,h)
-        Succ(j, ih) => fn(x,xs) => induction xs {
-            Empty => fn(r,h) => void(Sizes(T,walk(T,Succ(j),x,Empty(T)),Succ(j),r),zero_succ(j + r,h))
-            Link(y,ys,_) => fn(r,h) =>
-                let prev = ih(y,ys,r,cong(predecessor,h));
-                pair(cong(Succ,fst(prev)),snd(prev))
-        }
-    }
-}
-theorem middle_sizes(T: Type, x: T, xs: List<T>) ->
-    Sizes(T,middle(T,x,xs),left_size(length(T,xs)),right_size(length(T,xs))) {
-    let n = length(T,xs);
-    walk_sizes(T,left_size(n),x,xs,right_size(n),symm(half_sum(n)))
+
+lemma sum(slot,n)
+ensures addition.add(halves.left_size(n),halves.right_size(n)) == sequences.length(n); {
+    have c: sequences.length(halves.left_size(n)) == halves.left_size(n) &&
+        sequences.length(halves.right_size(n)) == halves.right_size(n) by canonical;
+    have r: sequences.length(halves.right_size(n)) == halves.right_size(n) by congr using [c];
+    rewrite r backward at lhs;
+    finish by halves.half_sum;
 }
 
-// Access at offset |before| is valid, and either recursive choice
-// strictly shortens the interval. Reconstruction identifies that record.
-def Decreases(T: Type, s: Focus(T), n: Nat) -> Type {
-    And(Lt(length(T,before(T,s)),n),Lt(length(T,after(T,s)),n))
+lemma halves_smaller(slot,n)
+ensures order.Lt(halves.left_size(n),fork(nil,n)) && order.Lt(halves.right_size(n),fork(nil,n)); {
+    have a: order.Le(sequences.length(n),n) by order.drop_add {a:n,b:nil};
+    have b: order.Le(halves.left_size(n),n) by order.le_trans {a:halves.left_size(n),b:sequences.length(n),c:n}
+        where { ab by { rewrite sum backward at lhs; finish by order.le_add {a:halves.left_size(n),b:halves.right_size(n)}; }; };
+    have c: order.Le(halves.right_size(n),n) by order.le_trans {a:halves.right_size(n),b:sequences.length(n),c:n}
+        where { ab by { rewrite sum backward at lhs; finish by order.le_add_left {a:halves.left_size(n),b:halves.right_size(n)}; }; };
+    rewrite order.drop_heads {x:nil,y:nil,a:halves.left_size(n),b:n} forward at goal;
+    rewrite order.drop_heads {x:nil,y:nil,a:halves.right_size(n),b:n} forward at goal;
+    finish by congr using [b,c];
 }
-theorem middle_decreases(T: Type, x: T, xs: List<T>) ->
-    Decreases(T,middle(T,x,xs),length(T,Link(T,x,xs))) {
-    let n = length(T,xs);
-    let sizes = middle_sizes(T,x,xs);
-    let small = halves_smaller(n);
-    pair(rw(fst(sizes),fst(small)),rw(snd(sizes),snd(small)))
+
+lemma twice_tail(slot,n)
+ensures halves.left_size(right(right(n))) == right(halves.left_size(n)); {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have a: right(n) == k by compute;
+            rewrite a forward at lhs;
+            induction k {
+                nil => { finish by compute; }
+                fork(b,t) => { finish by compute; }
+            }
+        }
+    }
 }
-def Fits(T: Type, s: Focus(T), c: Nat) -> Type {
-    And(Le(length(T,before(T,s)),c),Le(length(T,after(T,s)),c))
+
+lemma drop_sum(slot,x,a,b)
+ensures order.le(x,addition.add(a,b)) == order.le(order.le(x,b),a); {
+    induction a {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have step: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            rewrite step forward at lhs;
+            calc drop {
+                from order.le(x,fork(nil,addition.add(k,b)));
+                == right(order.le(x,addition.add(k,b))) by compute;
+                == right(order.le(order.le(x,b),k)) by congr using [k_ih];
+                == order.le(order.le(x,b),a) by compute;
+            }
+            finish by drop;
+        }
+    }
 }
-theorem middle_fits(T: Type, x: T, xs: List<T>, h: Nat, fit: Le(length(T,Link(T,x,xs)),capacity(Succ(h))))
-    -> Fits(T,middle(T,x,xs),capacity(h)) {
-    let sizes = middle_sizes(T,x,xs);
-    let n = length(T,xs);
-    pair(rw(fst(sizes),left_fits(n,capacity(h),fit)),rw(snd(sizes),right_fits(n,capacity(h),fit)))
+
+// Removing two places from the whole removes one from the larger
+// half, even when either removal saturates at zero.
+lemma half_drop(slot,n,c)
+ensures order.le(halves.left_size(n),c) == halves.left_size(order.le(n,addition.add(c,c))); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have residual: order.le(halves.left_size(n),c) == right(order.le(halves.left_size(n),k)) by compute;
+            have drop: order.le(n,addition.add(c,c)) == right(right(order.le(n,addition.add(k,k)))) by {
+                have a: order.le(n,c) == right(order.le(n,k)) by compute;
+                rewrite drop_sum {x:n,a:c,b:c} forward at lhs;
+                rewrite drop_sum {x:n,a:k,b:k} forward at rhs;
+                rewrite a forward at lhs;
+                rewrite order.drop_tail {a:order.le(n,k),b:k} backward at rhs;
+                finish by compute;
+            };
+            rewrite drop forward at rhs;
+            rewrite twice_tail {n:order.le(n,addition.add(k,k))} forward at rhs;
+            rewrite residual forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma left_fits(slot,n,c) requires fit: order.Le(n,addition.add(c,c));
+ensures order.Le(halves.left_size(n),c); {
+    rewrite half_drop forward at lhs;
+    rewrite fit forward at lhs;
+    finish by compute;
+}
+
+lemma smaller(slot,n)
+ensures order.Le(halves.right_size(n),halves.left_size(n)); {
+    finish by logic.first_eq {a:order.le(halves.right_size(n),halves.left_size(n)),b:nil,
+        c:order.le(halves.left_size(n),fork(nil,halves.right_size(n))),d:nil} where { h by halves.balanced; };
+}
+
+lemma right_fits(slot,n,c) requires fit: order.Le(n,addition.add(c,c));
+ensures order.Le(halves.right_size(n),c); {
+    finish by order.le_trans {a:halves.right_size(n),b:halves.left_size(n)}
+        where { ab by smaller; bc by left_fits; };
+}
+
+lemma left_covers(slot,n,c) requires cover: order.Le(halves.left_size(n),c);
+ensures order.Le(n,addition.add(c,c)); {
+    have b: order.Le(halves.right_size(n),c) by order.le_trans {a:halves.right_size(n),b:halves.left_size(n)}
+        where { ab by smaller; };
+    finish by order.le_trans {a:n,b:sequences.length(n),c:addition.add(c,c)} where {
+        ab by order.le_add {a:n,b:nil};
+        bc by {
+            rewrite sum backward at lhs;
+            finish by capacity.plus_mono {a:halves.left_size(n),b:halves.right_size(n),d:c};
+        };
+    };
+}
+
+// A cut is a prefix and the remaining suffix. Advance by one real cell,
+// leaving both sides unchanged when the suffix has been exhausted.
+fn cell(xs) = select(xs,nil,sequences.single(left(xs)));
+fn advance(s) = fork(sequences.join(left(s),cell(right(s))),right(right(s)));
+fn cut(slot,n,xs) = fold(n,fork(nil,xs),t,advance(right(right(t))));
+fn prefix(slot,n,xs) = left(cut(slot,n,xs));
+fn rest(n,xs) = order.le(xs,n);
+
+lemma cut_step(slot,inner,h,n,xs)
+ensures cut(slot,fork(h,n),xs) == advance(cut(slot,n,xs)); {
+    have projected: right(right(fork(fork(h,n),fork(cut(slot,h,xs),cut(slot,n,xs))))) == cut(slot,n,xs) by compute;
+    rewrite projected backward at rhs;
+    finish by compute;
+}
+
+lemma suffix(slot,inner,n,xs)
+ensures right(cut(slot,n,xs)) == rest(n,xs); {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            rewrite cut_step {n:k} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma prefix_step(slot,inner,h,n,xs)
+ensures prefix(slot,fork(h,n),xs) == sequences.join(prefix(slot,n,xs),cell(rest(n,xs))); {
+    rewrite cut_step forward at lhs;
+    rewrite suffix forward at lhs;
+    finish by compute;
+}
+
+lemma first_rest(slot,xs)
+ensures sequences.join(cell(xs),right(xs)) == xs; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => { finish by compute; }
+    }
+}
+
+lemma reconstruct(slot,inner,n,xs)
+ensures sequences.join(prefix(slot,n,xs),rest(n,xs)) == xs; {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have later: rest(n,xs) == right(rest(k,xs)) by compute;
+            rewrite prefix_step {n:k} forward at lhs;
+            rewrite later forward at lhs;
+            rewrite sequences.join_assoc {xs:prefix(slot,k,xs),ys:cell(rest(k,xs)),zs:right(rest(k,xs))} forward at lhs;
+            rewrite first_rest {xs:rest(k,xs)} forward at lhs;
+            finish by k_ih;
+        }
+    }
+}
+
+lemma tail_length(slot,xs)
+ensures sequences.length(right(xs)) == right(sequences.length(xs)); {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have r: right(xs) == k by compute;
+            rewrite r forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma length_rest(slot,n,xs)
+ensures sequences.length(rest(n,xs)) == rest(n,sequences.length(xs)); {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have a: rest(n,xs) == right(rest(k,xs)) by compute;
+            have b: sequences.length(right(rest(k,xs))) == right(sequences.length(rest(k,xs))) by tail_length {xs:rest(k,xs)};
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma cancel_right(slot,a,b,c) requires eq: addition.add(a,sequences.length(c)) == addition.add(b,sequences.length(c));
+ensures sequences.length(a) == sequences.length(b); {
+    have same: addition.add(c,sequences.length(a)) == addition.add(c,sequences.length(b)) by {
+        rewrite addition.add_comm {a:c,b:a,c:nil} forward at lhs;
+        rewrite addition.add_comm {a:c,c:nil} forward at rhs;
+        finish by eq;
+    };
+    calc cancel {
+        from sequences.length(a);
+        == order.le(addition.add(c,sequences.length(a)),c) by {
+            rewrite order.drop_add {a:c,b:sequences.length(a)} forward at rhs;
+            finish by refl;
+        };
+        == order.le(addition.add(c,sequences.length(b)),c) by congr using [same];
+        == sequences.length(b) by order.drop_add {a:c,b:sequences.length(b)};
+    }
+    finish by cancel;
+}
+
+lemma prefix_length(slot,inner,n,xs) requires fit: order.Le(n,sequences.length(xs));
+ensures sequences.length(prefix(slot,n,xs)) == sequences.length(n); {
+    have a: order.Le(n,xs) by order.le_trans {a:n,b:sequences.length(xs),c:xs}
+        where { bc by order.drop_add {a:xs,b:nil}; };
+    finish by cancel_right {a:prefix(slot,n,xs),b:n,c:rest(n,xs)} where { eq by {
+        rewrite addition.add_zero {n:prefix(slot,n,xs),b:sequences.length(rest(n,xs))} backward at lhs;
+        rewrite sequences.length_join {xs:prefix(slot,n,xs),ys:rest(n,xs)} backward at lhs;
+        rewrite reconstruct forward at lhs;
+        rewrite order.prefix_gap {a:n,b:xs} forward at rhs;
+        finish by refl;
+    }; };
+}
+
+// The focus stores the nonempty suffix as a cell, so no distinguished
+// element is needed. A walk past the end stops at the last record.
+fn focus(l,x,r) = fork(l,fork(x,r));
+fn before(s) = left(s);
+fn pivot(s) = left(right(s));
+fn after(s) = right(right(s));
+pred Focus(s) = s == focus(before(s),pivot(s),after(s));
+fn unfocus(s) = sequences.join(before(s),fork(pivot(s),after(s)));
+fn back(x,s) = focus(fork(x,before(s)),pivot(s),after(s));
+fn clip(k,xs) = select(order.le(k,xs),k,xs);
+fn walk(slot,k,x,xs) = cut(slot,clip(k,xs),fork(x,xs));
+fn middle(slot,x,xs) = walk(slot,halves.left_size(sequences.length(xs)),x,xs);
+fn predecessor(n) = right(n);
+pred Sizes(s,a,b) = fork(sequences.length(before(s)),sequences.single(sequences.length(after(s)))) ==
+    fork(a,sequences.single(b));
+pred Decreases(s,n) = order.Lt(sequences.length(before(s)),n) && order.Lt(sequences.length(after(s)),n);
+pred Fits(s,c) = order.Le(sequences.length(before(s)),c) && order.Le(sequences.length(after(s)),c);
+
+lemma zero_succ(n) requires h: nil == fork(nil,n);
+ensures logic.Void; {
+    finish by sequences.nonempty {x:nil,xs:n};
+}
+
+lemma back_rebuild(slot,x,s)
+ensures unfocus(back(x,s)) == fork(x,unfocus(s)); {
+    have a: before(back(x,s)) == fork(x,before(s)) by compute;
+    have b: pivot(back(x,s)) == pivot(s) by compute;
+    have c: after(back(x,s)) == after(s) by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    finish by compute;
+}
+
+lemma clip_fits(slot,k,xs)
+ensures order.Le(clip(k,xs),xs); {
+    rewrite height.choose_size {r:order.le(k,xs),a:k,b:xs,k:xs} forward at lhs;
+    rewrite order.le_refl {a:xs} forward at lhs;
+    finish by height.clear {r:order.le(k,xs)};
+}
+
+lemma shape(slot,r) requires live: select(r,fork(nil,nil),nil) == nil;
+ensures fork(left(r),right(r)) == r; {
+    have all: select(r,r,fork(left(r),right(r))) == r by {
+        induction r {
+            nil => { finish by compute; }
+            fork(a,b) => { finish by compute; }
+        }
+    };
+    calc expose {
+        from fork(left(r),right(r));
+        == select(nil,fork(left(r),right(r)),r) by compute;
+        == select(select(r,fork(nil,nil),nil),fork(left(r),right(r)),r) by congr using [live];
+        == select(r,r,fork(left(r),right(r))) by {
+            rewrite order.bit {x:r} backward at lhs;
+            rewrite order.reverse_test {x:r,y:fork(left(r),right(r))} backward at lhs;
+            finish by refl;
+        };
+        == r by all;
+    }
+    finish by expose;
+}
+
+lemma cut_pair(slot,inner,n,xs)
+ensures cut(slot,n,xs) == fork(prefix(slot,n,xs),rest(n,xs)); {
+    rewrite suffix backward at rhs;
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            rewrite cut_step {n:k} forward at goal;
+            finish by compute;
+        }
+    }
+}
+
+lemma focus_cell(slot,inner,k,x,xs)
+ensures fork(pivot(walk(slot,k,x,xs)),after(walk(slot,k,x,xs))) == rest(clip(k,xs),fork(x,xs)); {
+    rewrite suffix {n:clip(k,xs),xs:fork(x,xs)} forward at lhs;
+    finish by shape {r:rest(clip(k,xs),fork(x,xs))} where {
+        live by order.fail_le {a:fork(x,xs),b:clip(k,xs),x:fork(nil,nil),y:nil} where {
+            h by {
+                rewrite order.drop_heads {a:clip(k,xs),b:xs,x:nil,y:x} forward at lhs;
+                finish by clip_fits;
+            };
+        };
+    };
+}
+
+lemma walk_focus(slot,inner,k,x,xs)
+ensures Focus(walk(slot,k,x,xs)); {
+    rewrite focus_cell forward at rhs;
+    finish by cut_pair {n:clip(k,xs),xs:fork(x,xs)};
+}
+
+lemma walk_rebuild(slot,inner,k,x,xs)
+ensures unfocus(walk(slot,k,x,xs)) == fork(x,xs); {
+    rewrite focus_cell forward at lhs;
+    finish by reconstruct {n:clip(k,xs),xs:fork(x,xs)};
+}
+
+lemma middle_rebuild(slot,inner,x,xs)
+ensures unfocus(middle(slot,x,xs)) == fork(x,xs); {
+    finish by walk_rebuild {k:halves.left_size(sequences.length(xs))};
+}
+
+lemma walk_sizes(slot,inner,k,x,xs,r)
+requires size: sequences.length(xs) == addition.add(k,r);
+ensures Sizes(walk(slot,k,x,xs),sequences.length(k),r); {
+    have a: order.Le(k,sequences.length(xs)) by {
+        rewrite size forward at lhs;
+        finish by order.le_add {a:k,b:r};
+    };
+    have fits: order.Le(k,xs) by order.le_trans {a:k,b:sequences.length(xs),c:xs}
+        where { bc by order.drop_add {a:xs,b:nil}; };
+    have full: clip(k,xs) == k by { rewrite fits forward at lhs; finish by compute; };
+    have l: sequences.length(prefix(slot,k,fork(x,xs))) == sequences.length(k) by
+        prefix_length {n:k,xs:fork(x,xs)} where {
+            fit by {
+                have step: sequences.length(fork(x,xs)) == fork(nil,sequences.length(xs)) by compute;
+                rewrite step forward at lhs;
+                finish by order.raise {a:k,b:sequences.length(xs)};
+            };
+        };
+    have b: right(fork(x,xs)) == xs by compute;
+    have tail: sequences.length(right(rest(k,fork(x,xs)))) == r by {
+        rewrite order.drop_tail {a:fork(x,xs),b:k} backward at lhs;
+        rewrite b forward at lhs;
+        rewrite length_rest {n:k} forward at lhs;
+        rewrite size forward at lhs;
+        finish by order.drop_add {a:k,b:r};
+    };
+    rewrite full forward at goal;
+    rewrite suffix {n:k,xs:fork(x,xs)} forward at goal;
+    finish by congr using [l,tail];
+}
+
+lemma middle_sizes(slot,inner,x,xs)
+ensures Sizes(middle(slot,x,xs),halves.left_size(sequences.length(xs)),halves.right_size(sequences.length(xs))); {
+    have canon: sequences.length(halves.left_size(sequences.length(xs))) == halves.left_size(sequences.length(xs))
+        by logic.first_eq {a:sequences.length(halves.left_size(sequences.length(xs))),b:halves.left_size(sequences.length(xs)),
+            c:sequences.length(halves.right_size(sequences.length(xs))),d:halves.right_size(sequences.length(xs))}
+            where { h by canonical {n:sequences.length(xs)}; };
+    rewrite canon backward at rhs;
+    finish by walk_sizes {k:halves.left_size(sequences.length(xs)),
+            r:halves.right_size(sequences.length(xs))} where { size by {
+                rewrite sum {n:sequences.length(xs)} forward at rhs;
+                rewrite addition.add_zero {n:xs,b:nil} forward at rhs;
+                finish by refl;
+            }; };
+}
+
+lemma middle_decreases(slot,inner,x,xs)
+ensures Decreases(middle(slot,x,xs),sequences.length(fork(x,xs))); {
+    have sz: Sizes(middle(slot,x,xs),halves.left_size(sequences.length(xs)),halves.right_size(sequences.length(xs)))
+        by middle_sizes;
+    have l: sequences.length(before(middle(slot,x,xs))) == halves.left_size(sequences.length(xs)) by congr using [sz];
+    have r: sequences.length(after(middle(slot,x,xs))) == halves.right_size(sequences.length(xs)) by congr using [sz];
+    have step: sequences.length(fork(x,xs)) == fork(nil,sequences.length(xs)) by compute;
+    rewrite step forward at goal;
+    rewrite l forward at goal;
+    rewrite r forward at goal;
+    finish by halves_smaller {n:sequences.length(xs)};
+}
+
+lemma middle_fits(slot,inner,x,xs,h)
+requires fit: order.Le(sequences.length(fork(x,xs)),capacity.capacity(slot,fork(nil,h)));
+ensures Fits(middle(slot,x,xs),capacity.capacity(slot,h)); {
+    have sz: Sizes(middle(slot,x,xs),halves.left_size(sequences.length(xs)),halves.right_size(sequences.length(xs)))
+        by middle_sizes;
+    have smaller: order.Le(sequences.length(xs),addition.add(capacity.capacity(slot,h),capacity.capacity(slot,h))) by {
+        have step: sequences.length(fork(x,xs)) == fork(nil,sequences.length(xs)) by compute;
+        rewrite order.drop_heads {a:sequences.length(xs),b:addition.add(capacity.capacity(slot,h),capacity.capacity(slot,h)),
+            x:nil,y:nil} backward at lhs;
+        rewrite step backward at lhs;
+        rewrite capacity.capacity_step {x:nil} backward at lhs;
+        finish by fit;
+    };
+    have a: order.Le(halves.left_size(sequences.length(xs)),capacity.capacity(slot,h))
+        by left_fits {n:sequences.length(xs),c:capacity.capacity(slot,h)};
+    have b: order.Le(halves.right_size(sequences.length(xs)),capacity.capacity(slot,h))
+        by right_fits {n:sequences.length(xs),c:capacity.capacity(slot,h)};
+    have l: sequences.length(before(middle(slot,x,xs))) == halves.left_size(sequences.length(xs)) by congr using [sz];
+    have r: sequences.length(after(middle(slot,x,xs))) == halves.right_size(sequences.length(xs)) by congr using [sz];
+    rewrite l forward at goal;
+    rewrite r forward at goal;
+    finish by congr using [a,b];
 }

@@ -1,0 +1,99 @@
+/// Fixed-width structural word operators. There is no ordering or
+/// equivalence test on selector expressions. Literal masks and shift
+/// distances wire the appropriate columns, including zero padding.
+namespace oath.declarative
+
+pub fn Dag.columns(mut d: Dag, slot: u16, width: u64) -> Option<Vec<u32>> {
+    let b = d.variable("input",.Word(width,false),slot) ?? return .None
+    .Some(move b.data.bits)
+}
+
+pub fn Dag.digits(mut d: Dag, n: u64, width: u64) -> Vec<u32> {
+    let bits: Vec<u32> = []
+    for i in 0..width { bits.push(d.bit(i < 64 && ((n >> i) & 1) != 0)) }
+    move bits
+}
+
+// Each column consumes one incoming carry (borrow for subtraction).
+// With two padding digits, 0 + 0 + c has no carry, whereas 0 - 0 - c
+// still borrows c from the next column.
+fn Dag.column(mut d: Dag, a: u32, b: u32, c: u32, sub: bool) -> (u32,u32) {
+    let z = d.add(.Nil)
+    if a == z && b == z { return (c,if sub { c } else { z }) }
+    let diff = if a == z { b } else if b == z { a } else { d.xor_bit(a,b) }
+    let digit = if c == z && (a == z || b == z) { diff } else { d.xor_bit(diff,c) }
+    let next = if sub { d.mux(diff,c,b) }
+        else if a == z || b == z { d.mux(diff,z,c) }
+        else { d.mux(diff,a,c) }
+    (digit,next)
+}
+
+pub fn Dag.ripple(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
+    let c = d.add(.Nil)
+    let out: Vec<u32> = []
+    for i in 0..x.len() {
+        let (digit,next) = d.column(x[i],y[i],c,sub)
+        out.push(digit)
+        c = next
+    }
+    (move out,c)
+}
+
+/// One full-width shift/add body, shared by every multiplier digit.
+/// The fold over the little-endian multiplier computes 2*tail + bit*x.
+/// The upper half is retained for the checked overflow test.
+pub fn Dag.long_product(mut d: Dag, x: Vec<u32>, y: Vec<u32>) -> (Vec<u32>,u32) {
+    let width = x.len()
+    let size = width*2
+    let z = d.add(.Nil)
+    let bit = d.current_head(60)
+    let prev = d.previous_right(60)
+    let lhs: Vec<u32> = [z]
+    for _ in 1..size {
+        lhs.push(d.add(.Left(prev)))
+        prev = d.add(.Right(prev))
+    }
+    let rhs = Vec.filled(size,z)
+    for i in 0..width { rhs[i] = d.add(.Select(bit,z,x[i])) }
+    let (sum,_) = d.ripple(lhs,rhs,false)
+    let step = d.pack(sum)
+    let base = d.pack(Vec.filled(size,z))
+    let arg = d.pack(y)
+    let result = d.add(.Fold(arg,base,step,60))
+    let lo: Vec<u32> = []
+    let hi: Vec<u32> = []
+    for i in 0..size {
+        let b = d.add(.Left(result))
+        if i < width { lo.push(b) } else { hi.push(b) }
+        result = d.add(.Right(result))
+    }
+    let overflow = d.any_bit(hi)
+    (move lo,overflow)
+}
+
+/// End-around carry implements remainder by 2^k-1. Add each k-bit
+/// digit, fold the carry into bit zero, then map all ones to zero.
+/// Inputs and the running residue need never be interpreted in Blood.
+pub fn Dag.remainder(mut d: Dag, x: Vec<u32>, k: u64) -> Vec<u32> {
+    let z = d.add(.Nil)
+    let o = d.bit(true)
+    let r = Vec.filled(k,z)
+    let pos = 0u64
+    while pos < x.len() {
+        let digit = Vec.filled(k,z)
+        for i in 0..k { if pos+i < x.len() { digit[i] = x[pos+i] } }
+        let (sum,carry) = d.ripple(r,digit,false)
+        let wrap = Vec.filled(k,z)
+        wrap[0] = carry
+        let (low,_) = d.ripple(sum,wrap,false)
+        let full = o
+        for b in low {
+            if b == z { full = z; break }
+            full = d.add(.Select(b,z,full))
+        }
+        r = move low
+        if full != z { for b in mut r { b = d.add(.Select(full,b,z)) } }
+        pos += k
+    }
+    d.extend(r,x.len(),false)
+}

@@ -3,7 +3,7 @@
 namespace oath
 
 const BUILD_USAGE: str = "Usage: bloath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
-  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--format json]
+  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--json]
 Omit ENTRY to use package.blood. A package with FFI symbols and no entry defaults to --cdylib.
 --compare writes baseline and optimized binaries together in a new directory.
 Add --translation --lto off to capture the checked inputs and linked bytes of a closed
@@ -524,7 +524,7 @@ struct CompiledProject {
     symbol_order: Vec<str>
     inputs: BuildInputs
     frozen: Option<FrozenTranslation>
-    pinned: Option<Report>
+    pinned: Option<NativeProof>
 }
 
 fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)

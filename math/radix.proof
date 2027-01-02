@@ -1,101 +1,148 @@
 import words
+import product
+import capacity
+import unsigned
+import order
+import run
 
-// Convert with the width still abstract. This avoids unfolding the
-// bit fold when transporting an equality through a concrete word.
-theorem and_zip(w: Nat, a: Nat, b: Nat) -> bit_zip(both,w,a,b) == band(w,a,b) { refl }
-theorem or_zip(w: Nat, a: Nat, b: Nat) -> bit_zip(either_bit,w,a,b) == bor(w,a,b) { refl }
-theorem shr_zip(a: Nat, k: Nat) -> quotient(a,Succ(capacity(k))) == shr(a,k) { refl }
-theorem narrow_zip(a: Nat, k: Nat) -> remainder(a,Succ(capacity(k))) == narrow(k,a) { refl }
-theorem word_eq(a: Nat, b: Nat, c: Nat, p: a == b, q: b == c) -> a == c { trans(p,q) }
-theorem word_let(f: Nat -> Nat, a: Nat, b: Nat, c: Nat, p: a == b, q: f(b) == c) ->
-    f(a) == c { trans(cong(f,p),q) }
-theorem map_arg(A: Type, B: Type, f: A -> B, a: A, b: A, p: a == b) ->
-    f(a) == f(b) { cong(f,p) }
-theorem beta_at(A: Type, B: Type, f: A -> B, a: A, b: B, h: f(a) == b) -> f(a) == b { h }
+lemma and_zip(slot,inner,outer,w,a,b)
+ensures words.bit_zip(slot,inner,words.both,w,a,b) == words.band(slot,inner,w,a,b); { finish by refl; }
 
-// A domain endpoint is useful only with an independent width bound.
-theorem word_fit(w: Nat, hi: Nat, x: Nat, h: And(Le(0,x),Le(x,hi)), bound: Fits(w,hi)) -> Fits(w,x) {
-    le_trans(x,hi,capacity(w),snd(h),bound)
-}
-theorem domain_fit(w: Nat, hi: Nat, x: Nat, h: Holds(both(le(0,x),le(x,hi))), bound: Fits(w,hi)) ->
-    Holds(le(x,capacity(w))) {
-    le_trans(x,hi,capacity(w),both_right(le(0,x),le(x,hi),h),bound)
+lemma or_zip(slot,inner,outer,w,a,b)
+ensures words.bit_zip(slot,inner,words.either,w,a,b) == words.bor(slot,inner,w,a,b); { finish by refl; }
+
+lemma shr_zip(slot,inner,outer,a,k)
+ensures product.quotient(slot,a,words.inc(capacity.capacity(slot,k))) == words.shr(slot,a,k); {
+    rewrite capacity.capacity_power {h:k} forward at rhs;
+    finish by refl;
 }
 
-// Two Euclidean splits can be joined without evaluating the dividend.
-theorem field_bound(a: Nat, b: Nat, x: Nat, y: Nat, hx: Lt(x,a), hy: Lt(y,b)) ->
-    Lt(a*y+x,a*b) {
-    let e = trans(add_comm(a*y,a),symm(mul_succ(a,y)));
-    le_trans(Succ(a*y+x),a*Succ(y),a*b,
-        rewrite(e,Le(Succ(a*y+x)),add_strict(a*y,x,a,hx)),times_mono(a,Succ(y),b,hy))
+lemma narrow_zip(slot,inner,outer,a,k)
+ensures product.remainder(slot,a,words.inc(capacity.capacity(slot,k))) == words.narrow(slot,k,a); {
+    rewrite capacity.capacity_power {h:k} forward at rhs;
+    finish by refl;
 }
-theorem split_twice(n: Nat, a: Nat, b: Nat, ha: Lt(0,a), hb: Lt(0,b)) ->
-    And(quotient(n,a*b) == quotient(quotient(n,a),b),
-        remainder(n,a*b) == a*remainder(quotient(n,a),b)+remainder(n,a)) {
-    let m = quotient(n,a);
-    let r = remainder(n,a);
-    let q = quotient(m,b);
-    let s = remainder(m,b);
-    let e = trans(symm(add_assoc(a*b*q,a*s,r)),
-        cong(fn(t: Nat) => t+r,trans(cong(fn(t: Nat) => t+a*s,mul_assoc(a,b,q)),
-            symm(mul_add(a,b*q,s)),cong(mul(a),divmod_eq(m,b,hb)))),divmod_eq(n,a,ha));
-    divmod_unique(n,a*b,q,a*s+r,mul_mono(1,1,a,b,ha,hb),e,
-        field_bound(a,b,r,s,remainder_lt(n,a,ha),remainder_lt(m,b,hb)))
+
+lemma word_eq(slot,inner,outer,a,b,c)
+requires p: a == b;
+requires q: b == c;
+ensures a == c; {
+    rewrite p forward at lhs;
+    finish by q;
 }
-theorem radix_add(i: Nat, j: Nat) -> pow2(i+j) == pow2(i)*pow2(j) {
-    induction i {
-        Zero => symm(one_mul(pow2(j)))
-        Succ(k,ih) => trans(cong(bit0,ih),symm(add_mul(pow2(k),pow2(k),pow2(j))))
+
+lemma word_let(slot,inner,outer,f,a,b,c)
+requires p: a == b;
+requires q: run.lookup(f,b) == c;
+ensures run.lookup(f,a) == c; {
+    rewrite p forward at lhs;
+    finish by q;
+}
+
+// Generic arguments are whole trees, addressed by the complete binary
+// application code, with nil as the second argument for unary maps.
+lemma map_arg(slot,inner,outer,f,a,b)
+requires p: a == b;
+ensures product.apply(f,a,nil) == product.apply(f,b,nil); { finish by congr using [p]; }
+
+lemma beta_at(slot,inner,outer,f,a,b)
+requires h: product.apply(f,a,nil) == b;
+ensures product.apply(f,a,nil) == b; { finish by h; }
+
+lemma word_fit(slot,inner,outer,w,hi,x)
+requires h: order.Le(nil,x) && order.Le(x,hi);
+requires bound: unsigned.Fits(slot,w,hi);
+ensures unsigned.Fits(slot,w,x); { finish by order.le_trans {a:x,b:hi,c:capacity.capacity(slot,w)}; }
+
+lemma check(slot,inner,outer,r)
+ensures select(run.both(words.one,run.neg(r)),nil,r) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
     }
 }
-theorem shr_power(x: Nat, k: Nat) -> shr(x,k) == quotient(x,pow2(k)) {
-    cong(quotient(x),symm(capacity_power(k)))
-}
-theorem shr_add(x: Nat, i: Nat, j: Nat) -> shr(x,i+j) == shr(shr(x,i),j) {
-    trans(shr_power(x,i+j),cong(quotient(x),radix_add(i,j)),
-        fst(split_twice(x,pow2(i),pow2(j),pow2_pos(i),pow2_pos(j))),
-        cong(fn(t: Nat) => quotient(t,pow2(j)),symm(shr_power(x,i))),symm(shr_power(shr(x,i),j)))
-}
-theorem shr_zero(x: Nat) -> shr(x,0) == x { div_exact(x,1,x,refl,one_mul(x)) }
-theorem shr_empty(w: Nat, x: Nat, k: Nat, h: Fits(w,x), wide: Le(w,k)) -> shr(x,k) == 0 {
-    let d = Succ(capacity(k));
-    fst(divmod_unique(x,d,0,x,refl,cong(fn(z: Nat) => z+x,mul_zero(d)),wider(w,k,x,h,wide)))
-}
-theorem low_shift(k: Nat) -> forall(x: Nat) -> low(shr(x,k)) == bit_at(k,x) {
-    induction k {
-        Zero => fn(x) => cong(low,shr_zero(x))
-        Succ(t,ih) => fn(x) => trans(cong(low,shr_add(x,1,t)),ih(shr(x,1)))
-    }
-}
-theorem bit_shift(i: Nat, x: Nat, k: Nat) -> bit_at(i,shr(x,k)) == bit_at(k+i,x) {
-    trans(symm(low_shift(i,shr(x,k))),cong(low,symm(shr_add(x,k,i))),low_shift(k+i,x))
+
+lemma to_le(slot,inner,outer,r)
+requires h: run.both(words.one,run.neg(r)) == words.one;
+ensures r == nil; {
+    have u: select(words.one,nil,r) == r by compute;
+    rewrite u backward at lhs;
+    rewrite h backward at lhs;
+    finish by check;
 }
 
-// A slice starts at bit i and contains at most k bits. The modulus stays
-// symbolic, including when k is the whole machine width.
-def slice_bits(i: Nat, k: Nat, x: Nat) -> Nat { narrow(k,shr(x,i)) }
-theorem narrow_power(k: Nat, x: Nat) -> narrow(k,x) == remainder(x,pow2(k)) {
-    cong(remainder(x),symm(capacity_power(k)))
+lemma domain_fit(slot,inner,outer,w,hi,x)
+requires h: run.both(run.neg(order.le(nil,x)),run.neg(order.le(x,hi))) == words.one;
+requires bound: unsigned.Fits(slot,w,hi);
+ensures run.neg(order.le(x,capacity.capacity(slot,w))) == words.one; {
+    have eq: run.neg(order.le(nil,x)) == words.one by {
+        rewrite words.zero_le forward at lhs;
+        finish by compute;
+    };
+    have p: run.both(words.one,run.neg(order.le(x,hi))) == run.both(run.neg(order.le(nil,x)),run.neg(order.le(x,
+        hi))) by congr using [eq];
+    have ok: run.both(words.one,run.neg(order.le(x,hi))) == words.one by {
+        rewrite p forward at lhs;
+        finish by h;
+    };
+    have v: order.Le(x,hi) by to_le {r:order.le(x,hi)};
+    rewrite order.le_trans {a:x,b:hi,c:capacity.capacity(slot,w)} forward at lhs;
+    finish by compute;
 }
-theorem digit_value(x: Nat, y: Nat) -> digit(low(x),y) == 2*y+remainder(x,2) {
-    let r = remainder(x,2);
-    let twice_y = cong(add(y),add_zero(y));
-    cases lt(0,r) {
-        True(t) =>
-            let e: r == 1 = le_antisym(r,1,remainder_lt(x,2,refl),t);
-            trans(cong(fn(v: Nat) => digit(same(v,1),y),e),
-                symm(trans(cong(add(2*y),e),add_one(2*y),cong(Succ,twice_y))))
-        False(f) =>
-            let e = le_antisym(r,0,not_lt(0,r,f),refl);
-            trans(cong(fn(t: Nat) => digit(same(t,1),y),e),
-                symm(trans(cong(add(2*y),e),add_zero(2*y),twice_y)))
-    }
+
+lemma field_bound(slot,inner,outer,a,b,x,y)
+requires hx: order.Lt(x,a);
+requires hy: order.Lt(y,b);
+ensures order.Lt(words.plus(product.mul(slot,a,y),x),product.mul(slot,a,b)); { finish by words.field; }
+
+lemma split_twice(slot,inner,outer,n,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures product.quotient(slot,n,product.mul(slot,a,b)) == product.quotient(slot,product.quotient(slot,n,a),b)
+    && product.remainder(slot,n,product.mul(slot,a,b)) == words.plus(product.mul(slot,a,product.remainder(slot,
+    product.quotient(slot,n,a),b)),product.remainder(slot,n,a)); {
+    rewrite words.parts forward at goal;
+    finish by compute;
 }
-theorem narrow_digit(k: Nat, x: Nat) ->
-    narrow(Succ(k),x) == digit(low(x),narrow(k,quotient(x,2))) {
-    let e: pow2(Succ(k)) == 2*pow2(k) = symm(cong(add(pow2(k)),add_zero(pow2(k))));
-    trans(narrow_power(Succ(k),x),cong(remainder(x),e),
-        snd(split_twice(x,2,pow2(k),refl,pow2_pos(k))),
-        cong(fn(t: Nat) => 2*t+remainder(x,2),symm(narrow_power(k,quotient(x,2)))),
-        symm(digit_value(x,narrow(k,quotient(x,2)))))
+
+lemma radix_add(slot,inner,outer,i,j)
+ensures capacity.pow2(slot,words.plus(i,j)) == product.mul(slot,capacity.pow2(slot,i),capacity.pow2(slot,
+    j)); { finish by words.power_sum; }
+
+lemma shr_power(slot,inner,outer,x,k)
+ensures words.shr(slot,x,k) == product.quotient(slot,x,capacity.pow2(slot,k)); { finish by refl; }
+
+lemma shr_add(slot,inner,outer,x,i,j)
+ensures words.shr(slot,x,words.plus(i,j)) == words.shr(slot,words.shr(slot,x,i),j); { finish by words.shift_sum; }
+
+lemma shr_zero(slot,inner,outer,x)
+ensures words.shr(slot,x,nil) == words.nat(x); { finish by words.shift_zero; }
+
+lemma shr_empty(slot,inner,outer,w,x,k)
+requires fit: unsigned.Fits(slot,w,x);
+requires wide: order.Le(w,k);
+ensures words.shr(slot,x,k) == nil; { finish by words.empty; }
+
+lemma low_shift(slot,inner,outer,k,x)
+ensures words.low(slot,words.shr(slot,x,k)) == words.bit_at(slot,k,x); { finish by refl; }
+
+lemma bit_shift(slot,inner,outer,i,x,k)
+ensures words.bit_at(slot,i,words.shr(slot,x,k)) == words.bit_at(slot,words.plus(k,i),x); { finish by words.bit_shift; }
+
+fn slice_bits(slot,i,k,x) = words.narrow(slot,k,words.shr(slot,x,i));
+
+lemma narrow_power(slot,inner,outer,k,x)
+ensures words.narrow(slot,k,x) == product.remainder(slot,x,capacity.pow2(slot,k)); { finish by refl; }
+
+lemma digit_value(slot,inner,outer,x,y)
+ensures words.digit(words.low(slot,x),y) == words.plus(product.mul(slot,words.two,y),product.remainder(slot,x,
+    words.two)); { finish by words.digit_value; }
+
+lemma narrow_digit(slot,inner,outer,k,x)
+ensures words.narrow(slot,words.inc(k),x) == words.digit(words.low(slot,x),words.narrow(slot,k,product.quotient(slot,
+    x,words.two))); {
+    rewrite words.double_power backward at lhs;
+    rewrite words.r_parts {n:x,a:words.two,b:capacity.pow2(slot,k)} forward at lhs where { hb by words.pos; };
+    rewrite digit_value {y:words.narrow(slot,k,product.quotient(slot,x,words.two))} forward at rhs;
+    finish by refl;
 }

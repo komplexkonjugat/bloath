@@ -11,13 +11,14 @@
 > [!WARNING]
 > **Pre-alpha, unaudited software** targeting [Blood 0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30). End-to-end source-to-binary verification covers supported single-export builds; see [What you trust](docs/PROGRESS.md#what-you-trust) for exact scope and platform assumptions.
 
-Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and **end-to-end verification** to [Blood](https://github.com/anomalyco/blood). Pin a simple reference implementation once in `oath.lock` and let a human or coding agent rewrite the algorithm beyond recognition. Bloath **formally proves** the rewrite matches **for every input the contract allows** without explicitly testing every edge case. Additionally it strips proven-redundant runtime checks, and validates the compiled WebAssembly (`.wasm`) or Linux x86-64 (`.so`) machine code directly against your Blood source so you won't even have to trust the compiler or LLVM to preserve that guarantee.
+Bloath is a **formal verifier and proof-backed optimizer for [Blood](https://github.com/anomalyco/blood)**, bringing **proof-backed rewriting**, **proof-directed optimization**, and **end-to-end verification** to Blood projects. Pin a simple reference implementation once in `oath.lock` and let a human or coding agent rewrite the algorithm beyond recognition. Bloath **formally proves** the rewrite matches **for every input the contract allows** without explicitly testing every edge case. Additionally it strips proven-redundant runtime checks, and validates the compiled WebAssembly (`.wasm`) or Linux x86-64 (`.so`) machine code directly against your Blood source so you won't even have to trust the compiler or LLVM to preserve that guarantee.
 
 - **Proof-backed rewriting.** Pin a clear reference implementation once in `oath.lock`, then replace it with a radically different algorithm backed by a formal equivalence proof across the entire input domain; whoever rewrites the code cannot weaken what must be proved.
+- **Declarative `.proof` language built for agents.** Headerless Blood-native proofs with typed `?` holes, `bloath scaffold`, in-memory `bloath try`, `bloath search`, `bloath diagnose`, and structured `--json` diagnostics separating broken rewrites (`false_optimization`) from bad proof steps (`false_step`), compiling directly to the unchanged kernel.
 - **Proof-directed optimization.** Automatic safety proofs authorize the compiler to strip proven-redundant overflow, bounds, and divide-by-zero checks, delivering a **1.50x** geometric mean speedup across 20 real, randomly sampled ecosystem functions (up to **33.65x**) while leaving unmarked functions untouched.
 - **Zero trust in the rewrite or the proof.** A **620-line** pure-Blood [Proof Kernel](kernel/core/) (`oath_kernel`, with compact `OKC1`/`OKP1` proof-graph certificates, cross-goal DAG sharing, and structured cuts) checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
-- **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules using `{propext, Quot.sound}` only (all 3,726 `nanoda`-checked theorem roots), with core grounding and paper suites cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
-- **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes using the bundled **965 KB pure-Blood `bloath-e2ev`** validator (zero Lean at runtime): validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform, with optional `bloath-lean` (`oath-replay`) available for independent Lean cross-checking.
+- **Independent soundness proofs of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules using `{propext, Quot.sound}` only (all 3,629 `nanoda`-checked theorem roots), with core grounding and paper suites cross-checked by five independent checkers across six configurations (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
+- **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes using the bundled pure-Blood `bloath-e2ev` validator (zero Lean at runtime): validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform, with optional `bloath-lean` (`oath-replay`) available for independent Lean cross-checking.
 
 ## A worked example
 
@@ -79,44 +80,32 @@ So, is `0x0102_0408_1028_4081 % 127` right for every `u64` from `0` to `2^64 - 1
 
 But there is a better way...
 
-### Prove equivalence
+### Prove equivalence (built for the agent loop)
 
-Print the exact theorem `varint_len.proof` needs to prove:
+An agent can scaffold a starting sketch with typed proof holes (`?`), inspect open goals (`bloath goals`), search matching proof methods or offline library lemmas (`bloath search`), and test a single step in memory without modifying the workspace (`bloath try`):
 
 ```console
-$ bloath goals .
-import loops
-
-theorem entry(v: Nat, h: machine.Holds(machine.both(machine.le(0,v),machine.le(v,18446744073709551615)))) ->
-  loops.EqualRuns(
-    fn (k: Nat) =>
-    machine.guard(machine.le(v,machine.capacity(64)),
-      loops.visits(machine.And(Nat,Nat),fn (s: machine.And(Nat,Nat)) =>
-      fn (more: (machine.And(Nat,Nat) -> machine.Run)) =>
-      (fn (s1: Nat) =>
-      machine.branch(machine.le(128,snd(s)),
-        machine.guard(machine.lt(7,64),
-          machine.guard(machine.le(s1,machine.capacity(64)),
-            more(pair(s1,machine.quotient(snd(s),Succ(machine.capacity(7))))))),
-        machine.returned(fst(s))))(machine.add(fst(s),1)),k,pair(1,v))),
-    fn (k: Nat) =>
-    ... /* branchless bit-smear and mod-127 guards and expression */) {
-    ?
+$ bloath scaffold . example.pb_varint_len
+// example.pb_varint_len: all u64
+// pinned oath hash 32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
+// ref.loop `while x >= 128u64`
+attach entry {
+    summarize ref.loop `while x >= 128u64` as loop0 by ?summary0;
+    // normal return with the same shift count
+    finish by ?entry;
 }
+$ bloath search varint_len.proof --goal <ID> --json
+$ bloath try varint_len.proof --goal <ID> --by "shift_count { stride: 7, steps: 6 }" --json
 ```
 
-Then have an agent write the sibling proof [`varint_len.proof`](release-examples/ecosystem/varint_len/varint_len.proof) ([`.proof` language guide](docs/PROOFS.md)). All `.proof` files are untrusted; if a single step is wrong, the kernel rejects it:
+The finished sibling proof [`varint_len.proof`](release-examples/ecosystem/varint_len/varint_len.proof) ([`.proof` language guide](docs/PROOFS.md)) is 5 lines. All `.proof` files are untrusted; open holes always refuse `PROVED`, and the 620-line pure-Blood kernel verifies the final certificate from scratch:
 
 ```text
-import loops
-import normalize
-import invariants
-import mersenne
-
-attach entry := fn(v,h) =>
-    let fit = in_domain64(v,h);
-    let p: pow2(7) == 128 = by_word;
-    rw(fit,symm(p),by_bv(stride_loop(64,v,6,7,9,1,fit,refl,refl,refl,refl)))
+attach entry {
+    summarize ref.loop `while x >= 128u64` as length
+        by shift_count { stride: 7, steps: 6, samples: 9 };
+    finish by lanes using [length];
+}
 ```
 
 Check the proof against the pinned `oath.lock`:
@@ -124,25 +113,20 @@ Check the proof against the pinned `oath.lock`:
 ```console
 $ bloath prove .
 PROVED  example.pb_varint_len
-  verifier    Bloath 0.9.1
+  verifier    Bloath 2027.1.0
   compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   checker     oath_kernel (OKC1/D)
-  axioms      none
-  BIR v33     79840568960219d055d1f68c7719f24c4bccbea502e2efc82458c264e71455ed
-  std-store   2a10267d75aa534f9f6bef4b3e36e7847c1b6ed49f276d0f88c452a99a38c8d4
   oath hash   32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
   reference   oath.lock:example.pb_varint_len
-  impl        2585c12b41225007aa0fa4adf2a752f368e323a1830bc95a2b824355d0b98444
-  subject     6640ea39c9b51a41c4ae22ed0ce9deee5b20ef8c795acb4b75e4f6157a057fab
-  evidence id d8c26015ac4e9502203327013088be460234a2785a2e511ecc24f71589a00a7f
-  contract    example.pb_varint_len
-              (no explicit clauses)
+  axioms      none
   proof       both return normally and agree on 0..18446744073709551615; admission at [0]
-  kernel      11 modules, 50324 nodes, 890001 ticks, 151877 rows; 40816 OKS1 / 633475 OKP1 bytes
+  kernel      4 frames, 39758 ticks, 36781 rows
 ```
 
 Bloath checks `varint_len.proof` from scratch in the Proof Kernel, proving both functions terminate safely and return identical `u64` values for every one of the `2^64` inputs (confirmed on an admission witness).
+
+When an agent writes a buggy step or a broken rewrite, structured `--json` diagnostics (`bloath diagnose` / `bloath check --json`) separate a bad proof step (`false_step`) from a broken implementation (`false_optimization`) and pinpoint the failing input before burning extra turns. For everyday panic-freedom checks without an equivalence pair, `bloath prove . <fn> --safety --out safe.okp` emits a replayable certificate checked offline at `--budget 0`. To export canonical linked Blood IR directly into external proof tools, `bloath emit . <fn> --out fn.bir` writes the compiled IR without running proof search.
 
 ### Validate the compiled machine code
 
@@ -171,22 +155,13 @@ Bloath validates LLVM `-O3` output automatically (falling back to a structurally
 ```console
 $ bloath refute . example.pb_varint_len --out varint_bug.ocv
 REFUTED  example.pb_varint_len
-  verifier    Bloath 0.9.1
+  verifier    Bloath 2027.1.0
   compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
-  evaluator   blood.eval (OCV2)
+  evaluator   blood.eval (OCV1)
   checker     oath_kernel (OKC1/D)
-  axioms      none
-  BIR v33     4fdd67cf47c78022e3f19e78bf31e3550a4d63d669fc3948ee66c2a001f2c289
-  std-store   2a10267d75aa534f9f6bef4b3e36e7847c1b6ed49f276d0f88c452a99a38c8d4
   oath hash   32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
   reference   oath.lock:example.pb_varint_len
-  impl        4c7096eb24d71480eecbfeed4ef1939e3fb1922bfd942118d84832bafbed4626
-  subject     55d370e5522a0a579543f20b48ddef0447a6aa39c1c4677a21b1c28bb391086a
-  evidence id b5634106882d9d1feaf58967fd47a5a93c2a62d049e11fb7f4de05f25544ad53
-  contract    example.pb_varint_len
-              (no explicit clauses)
-  kernel      9 modules, 36650 nodes, 522084 ticks, 114420 rows; 32451 OKS1 / 470129 OKP1 bytes
   input       v = 4611686018427387904
   expected    9 (checked)
   observed    5
@@ -205,22 +180,17 @@ REFUTED  example.pb_varint_len
 **Faulty proof or tampered lock.** A wrong proof step, hole (`?`), or edited `oath.lock` returns `UNKNOWN` and blocks the build:
 
 ```console
-$ bloath prove .   # after replacing the proof step in varint_len.proof with ?
+$ bloath prove .   # after replacing the finish step in varint_len.proof with ?
 UNKNOWN  example.pb_varint_len
-  verifier    Bloath 0.9.1
+  verifier    Bloath 2027.1.0
   compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
-  model       oath-bir-v4 x86_64-unknown-linux-gnu
   checker     oath_kernel (OKC1/D)
-  axioms      none
-  ...
-  reason      ./varint_len.proof:9:5 in entry [hole]: a complete term is required here
+  reason      incomplete proof (open hole `?` in entry)
 $ bloath prove .   # after editing oath.lock
 UNKNOWN  .
-  verifier    Bloath 0.9.1
+  verifier    Bloath 2027.1.0
   compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
-  model       oath-bir-v4
   checker     oath_kernel (OKC1/D)
-  axioms      none
   reason      invalid or altered oath.lock at .../oath.lock
 ```
 
@@ -237,7 +207,7 @@ Four additional third-party Blood functions are pinned, rewritten, proved, and a
 
 ## Get started
 
-Use the pure-Blood Linux x86-64 tarball (`bloath-0.9.1-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-0.9.1-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
+Use the pure-Blood Linux x86-64 tarball (`bloath-2027.1.0-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-2027.1.0-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
 
 ```sh
 blood run integration/build.blood -- --release
@@ -272,7 +242,6 @@ All four papers link directly to their reproducible Lean 4.37.1 formalization ([
 
 ## Roadmap
 
-- **0.10.0:** Native declarative `.proof` language and interactive proof-feedback protocol (headerless Blood-native proofs, proof holes, step-level local checking, ICE counterexamples, and JSON v2 diagnostics compiling directly to the unchanged 620-line kernel), plus algebraic data types, byte views, `char`, three outcomes for `fails`, unified multi-argument `pin`, path-sensitive guard automation, and expanded pure-Blood `bloath-e2ev` binary validation.
-- **0.11.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut` borrowing, checked callee summaries, and zero-`.proof` automatic equivalence tactics.
-- **0.12.0:** Contracted `std` library summaries, collection contracts, concrete generics, and closures.
-- **0.13.0:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.
+- **Next:** Certifying proof tactics (`by norm`, `by arith`, `by bv`), scalar `via` proof splitting, linked direct & trait-`impl` callees, `ResultOf`/handler unwind, exclusive `mut` borrowing & fixed mutable frames, native macOS Apple Silicon (`aarch64-apple-darwin`) CLI and CI, and full editor parity across VS Code, Neovim, Zed, Vim, and Sublime.
+- **After:** IEEE-754 floats, SIMD, contracted `std` library summaries, collection contracts, concrete generics, closures, and AArch64/Mach-O end-to-end binary grounding.
+- **Further out:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.

@@ -136,7 +136,8 @@ priv fn compare(mut g: Dag, tag: u64, x: Word, y: Word) -> u64 fails { Refusal }
     result
 }
 
-priv fn shift(mut g: Dag, x: Word, amount: Word, left: bool, modulus: u64) -> Word fails { Refusal } {
+priv fn shift(mut g: Dag, x: Word, amount: Word, left: bool, modulus: u64,
+              arithmetic: bool = false) -> Word fails { Refusal } {
     let result = x.clone()
     let n = x.bits.len()
     let step = 1u64
@@ -147,7 +148,7 @@ priv fn shift(mut g: Dag, x: Word, amount: Word, left: bool, modulus: u64) -> Wo
             for i in 0..n {
                 let bit = if left && i >= step { before.bits[i - step] }
                     else if !left && i + step < n { before.bits[i + step] }
-                    else { 0u64 }
+                    else if arithmetic { before.bits[n-1] } else { 0u64 }
                 result.bits[i] = mux(mut g, amount.bits[j], bit, before.bits[i])?
             }
         }
@@ -219,12 +220,12 @@ priv fn binary(mut g: Dag, tag: u64, x: Word, y: Word, path: u64, checked: bool)
         for j in 0..width { bits.push(gate(mut g, tag, x.bits[j], y.bits[j])?) }
         return Word { bits: move bits }
     }
-    if tag is 12 | 13 {
+    if tag is 12 | 13 | 14 {
         if checked {
             let large = compare(mut g, 26, y, literal(width, width))?
             if gate(mut g, AND, path, large)? != 0 { fail stop(g, "possible shift trap") }
         }
-        return shift(mut g, x, y, tag == 12, width)?
+        return shift(mut g, x, y, tag == 12, width, tag == 14)?
     }
     if tag >= 21 && tag <= 26 { return Word { bits: [compare(mut g, tag, x, y)?] } }
     fail stop(g, "unmodeled operation")

@@ -1,0 +1,186 @@
+/// Compare two exit trees under the current path equations. A case
+/// split needs a proof of coverage. Each branch reduces only selectors
+/// whose test was proved, leaving shared payloads opaque.
+namespace oath.declarative
+
+@derive(Copy)
+priv struct Head {
+    value: u32
+    change: u16
+    split: Option<u32> = .None
+}
+
+priv struct ExitProof {
+    columns: bool = false
+    order: BitOrder = BitOrder {}
+    whole: bool = true
+    factor: bool = true
+    factored: bool = false
+    covers: Map<u32,u16> = Map.new()
+    heads: Map<(u32,u32),Head> = Map.new()
+    facts: Map<(u32,u32,u32),u16> = Map.new()
+}
+
+priv fn ExitProof.head(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Option<Head> {
+    if p.heads.get_cloned((ctx,x)) is .Some(done) { return .Some(done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    // A case adds one equation on the left. Retain already established
+    // constructor results by an explicit projection and cut, even across
+    // a long sequence of input tests.
+    let parent = c.node(ctx)
+    if parent.op == 10 && p.heads.get_cloned((parent.b,x)) is .Some(h) &&
+       h.value != x && c.node(h.value).op is 0 | 2 {
+        let project = c.s.fact(ctx,parent.b,.Project)
+        let done = Head { value: h.value, change: c.through(project,h.change) }
+        if done.change == 65535 { return .None }
+        p.heads.insert((ctx,x),done)
+        return .Some(done)
+    }
+    let h = p.step(mut c,ctx,x) ?? return .None
+    if h.change == 65535 { return .None }
+    p.heads.insert((ctx,x),h)
+    .Some(h)
+}
+
+priv fn ExitProof.step(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Option<Head> {
+    let n = c.node(x)
+    let same = Head { value: x, change: c.eq(ctx,x,x,.Refl) }
+    // Expose just one concrete cut. Unfold checks the full step plug,
+    // including both smaller folds. A projection through an undecided
+    // continuation waits for its guard's case proof.
+    if n.op == 6 {
+        let unfold = c.reduce(ctx,x)
+        if unfold == 65535 { return .None }
+        let h = p.head(mut c,ctx,c.conclusion(unfold).b) ?? return .None
+        h.change = c.trans(unfold,h.change)
+        return .Some(h)
+    }
+    if n.op is 3 | 4 {
+        if p.columns && c.node(n.a).op == 6 && ctx == c.d.add(.Top) &&
+           c.progress_field(n.a,n.op == 3) is .Some(change) {
+            let h = p.head(mut c,ctx,c.conclusion(change).b) ?? return .None
+            h.change = c.trans(change,h.change)
+            return .Some(h)
+        }
+        // A projection of a free input has no constructor reduction.
+        let root = c.node(n.a)
+        while root.op is 3 | 4 { root = c.node(root.a) }
+        if root.op == 1 { return .Some(same) }
+        let a = p.head(mut c,ctx,n.a) ?? return .None
+        if !(c.node(a.value).op is 0 | 2) { same.split = a.split; return .Some(same) }
+        let at = c.d.add(if n.op == 3 { .Left(a.value) } else { .Right(a.value) })
+        let get = c.reduce(ctx,at)
+        if at != x {
+            let v = c.d.add(.Var(63))
+            let body = c.d.add(if n.op == 3 { .Left(v) } else { .Right(v) })
+            let lift = c.eq(ctx,x,at,.Congruence(a.change,body,63))
+            get = c.trans(lift,get)
+        }
+        if get == 65535 { return .None }
+        let h = p.head(mut c,ctx,c.conclusion(get).b) ?? return .None
+        h.change = c.trans(get,h.change)
+        return .Some(h)
+    }
+    if n.op != 5 { return .Some(same) }
+    let z = c.d.bit(false)
+    let o = c.d.bit(true)
+    if n.b == z && n.c == o {
+        for value in [z,o] {
+            let eq = c.d.add(.Equal(x,value))
+            if c.s.project(c.d,ctx,eq) is .Some(change) { return .Some(Head { value, change }) }
+        }
+        same.split = .Some(x)
+        // A normalized comparison is itself a bit, regardless of how
+        // many digits feed it. Share its proved cases across both paths.
+        if p.whole && c.d.guards.contains(x) { return .Some(same) }
+    }
+    let guard = p.head(mut c,ctx,n.a) ?? return .None
+    if !(c.node(guard.value).op is 0 | 2) {
+        if guard.split is .Some { same.split = guard.split }
+        return .Some(same)
+    }
+    let pick = c.select_eq(guard.change,n.b,n.c)
+    let tail = p.head(mut c,ctx,c.conclusion(pick).b) ?? return .None
+    tail.change = c.trans(pick,tail.change)
+    .Some(tail)
+}
+
+priv fn ExitProof.compare(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32, y: u32) -> Option<u16> {
+    if p.facts.get_cloned((ctx,x,y)) is .Some(done) { return .Some(done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    if x == y { return .Some(c.eq(ctx,x,y,.Refl)) }
+    let a = p.head(mut c,ctx,x) ?? return .None
+    let b = p.head(mut c,ctx,y) ?? return .None
+    let l = c.node(a.value)
+    let r = c.node(b.value)
+    let proof = if a.value == b.value {
+        c.eq(ctx,a.value,b.value,.Refl)
+    } else if l.op == 2 && r.op == 2 {
+        let left = p.compare(mut c,ctx,l.a,r.a) ?? return .None
+        let right = p.compare(mut c,ctx,l.b,r.b) ?? return .None
+        c.pair_eq(left,right)
+    } else if p.columns {
+        let left = p.order.column(mut c,a.value) ?? return .None
+        let right = p.order.column(mut c,b.value) ?? return .None
+        let back = c.reverse_eq(right)
+        c.trans(left,back)
+    } else if p.factor && l.op == 5 && r.op == 5 && l.a == r.a && (l.b == r.b || l.c == r.c) {
+        // Identical fast path: prove the delta once and put it back
+        // under the common selector by congruence. A delta which needs
+        // the branch hypothesis is handled by the case pass below.
+        p.factored = true
+        let v = c.d.add(.Var(63))
+        let low = l.c == r.c
+        let i = if low { p.compare(mut c,ctx,l.b,r.b) ?? return .None }
+                else { p.compare(mut c,ctx,l.c,r.c) ?? return .None }
+        let pattern = c.d.add(if low { .Select(l.a,v,l.c) } else { .Select(l.a,l.b,v) })
+        c.eq(ctx,a.value,b.value,.Congruence(i,pattern,63))
+    } else {
+        let bit = a.split ?? (b.split ?? return .None)
+        let cover = if p.covers.get_cloned(bit) is .Some(i) { i } else {
+            let i = c.bit_cases(bit) ?? return .None
+            p.covers.insert(bit,i)
+            i
+        }
+        let cases = c.conclusion(cover)
+        let low = c.d.add(.Both(cases.a,ctx))
+        let high = c.d.add(.Both(cases.b,ctx))
+        let no = p.compare(mut c,low,a.value,b.value) ?? return .None
+        let yes = p.compare(mut c,high,a.value,b.value) ?? return .None
+        c.by_cases(ctx,cover,no,yes)
+    }
+    let back = c.reverse_eq(b.change)
+    let start = c.trans(a.change,proof)
+    let i = c.trans(start,back)
+    if i == 65535 { return .None }
+    p.facts.insert((ctx,x,y),i)
+    .Some(i)
+}
+
+fn Checker.exits(mut c: Checker, claim: u32, columns: bool = false) -> Option<u16> {
+    let eq = c.node(claim)
+    if eq.op != 9 { return .None }
+    let top = c.d.add(.Top)
+    if columns {
+        let proof = ExitProof { columns }
+        return proof.compare(mut c,top,eq.a,eq.b)
+    }
+    let start = c.s.proof.facts.len()
+    let size = c.d.nodes.len()
+    let factor = true
+    loop {
+        let proof = ExitProof { factor }
+        if proof.compare(mut c,top,eq.a,eq.b) is .Some(i) { return .Some(i) }
+        // Try the shared cases with their full path hypotheses before
+        // refining correlated comparisons into individual digits.
+        c.s.proof.facts.truncate(start)
+        c.s.normal = Map.new()
+        c.d.rewind(size)
+        if !proof.factored { break }
+        factor = false
+    }
+    let refined = ExitProof { whole: false, factor: false }
+    refined.compare(mut c,top,eq.a,eq.b)
+}

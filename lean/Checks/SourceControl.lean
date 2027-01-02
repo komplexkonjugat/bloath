@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 import Oath.Source
 import Lean.Data.Json
@@ -266,6 +266,13 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
     verify s name (← faultBytes s!"source/{name}") none
     if let some tool := cmd then
       let out := (dir / name).toString
+      -- Only the scalar fixture already opts in. Keep the sources embedded
+      -- in Refusal and shared with stock Blood unchanged.
+      let file ← if name != "choose" then do
+          let marked := out ++ ".blood"
+          writeMarked marked (← IO.FS.readFile file) name
+          pure marked
+        else pure file
       let result ← IO.Process.output {cmd := tool,args := #["refute",file,moduleFor name ++ "." ++ name,"--json",
         "--emit-bir","--out",out ++ ".ocv"]}
       require s!"control {name}: {result.stderr} {result.stdout}" (result.exitCode == 1)

@@ -1,0 +1,87 @@
+namespace oath
+
+// Restrict the Library path to a single closed u64 recurrence. Both
+// signatures have already been checked by the typed comparison.
+priv fn pinned_shift(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
+    let bad = Problem { why: "expected a pinned u64 recurrence" }
+    if p.module.functions.len() != 1 || q.module.functions.len() != 1 ||
+       p.sources[0].params.len() != 1 || p.module.functions[0].function.blocks.len() <= 1 ||
+       q.module.functions[0].function.blocks.len() != 1 { fail bad }
+    let a = native_trace(p,true)?
+    let b = native_trace(q,true)?
+    if a.certificate.cuts.len() != 1 || b.inputs != 1 || b.values[0].width != 64 || b.result_width != 64 ||
+       spread_column(b) is .None { fail bad }
+    let d = oath.declarative.Dag.new()
+    let right = native_words(mut d,b)?
+    native_stride(p,q,a,b,move right,false,move d)?
+}
+
+// Discover the saturation column by following the shift operands.
+// The candidate itself has already been lowered, including every
+// arithmetic safety condition, without consulting this proof recipe.
+priv fn spread_column(t: Trace) -> Option<(u64,u64)> {
+    let current = 0u64
+    let stride = 1u64
+    let steps = 0u64
+    for i in 0..t.values.len() {
+        let .Binary { op: .BitOr, x, y } = t.values[i].expr else { continue }
+        let .Binary { op: .ShrChecked | .ShrInRange, x: from, y: amount } = t.values[y].expr else { continue }
+        if x != current || from != current || !(t.values[amount].expr is .Literal(k) && k == stride) { continue }
+        stride *= 2
+        steps += 1
+        current = i
+        if stride == 64 { return .Some((current,steps)) }
+    }
+    .None
+}
+
+fn native_stride(p: Program, q: Program, a: Trace, b: Trace, move right: NativeWords, positive: bool,
+                 move d: oath.declarative.Dag) -> oath.declarative.Linked fails { Problem } {
+    let bad = Problem { why: "expected a shift-count recurrence and a straight-line word candidate" }
+    let cert = a.certificate
+    let path = cert.path
+    if a.inputs != 1 || a.values[0].width != 64 || a.result_width != 64 || path.len() != 6 ||
+       cert.cuts[0].cells.len() != 2 || cert.cuts[0].cells.any(|s| s.width != 64) ||
+       cert.edges.len() != 2 || cert.edges.any(|e| e.state.len() != 2) ||
+       !(path[0].event is .Enter(0)) || !(path[4].event is .Back(1)) { fail bad }
+    let .Branch { condition, other: 5 } = path[1].event else { fail bad }
+    let .Guard { result: shift, .. } = path[2].event else { fail bad }
+    let .Guard { result: add, .. } = path[3].event else { fail bad }
+    let .Return(out) = path[5].event else { fail bad }
+    let .Binary { op: .ShrChecked | .ShrInRange, x, y } = a.values[shift].expr else { fail bad }
+    let .Literal(k) = a.values[y].expr else { fail bad }
+    let .Binary { op: .IntAddChecked | .IntAddNoWrap, x: count, y: inc } = a.values[add].expr else { fail bad }
+    let .Carried { step: 0, index: digit } = a.values[x].expr else { fail bad }
+    let .Carried { step: 0, index: counter } = a.values[count].expr else { fail bad }
+    let enter = cert.edges[0].state
+    let back = cert.edges[1].state
+    if k == 0 || k >= 64 || digit == counter || enter[digit] != 0 || back[digit] != shift ||
+       back[counter] != add || out != count || !(a.values[inc].expr is .Literal(1)) { fail bad }
+    let .Literal(initial) = a.values[enter[counter]].expr else { fail bad }
+    let .Binary { op, x: arg, y: rhs } = a.values[condition].expr else { fail bad }
+    let .Literal(limit) = a.values[rhs].expr else { fail bad }
+    if x != arg { fail bad }
+    let skip = match op {
+        .Gt if limit == 0 => 0u64
+        .Ge if limit == (1u64 << k) => k
+        _ => fail bad
+    }
+    let (column,steps) = spread_column(b) ?? fail bad
+    let mask: Option<u64> = .None
+    if skip != 0 {
+        for v in b.values {
+            let .Binary { op: .BitAnd, x: high, y: key } = v.expr else { continue }
+            let .Binary { op: .ShrChecked | .ShrInRange, x: src, y: amount } = b.values[high].expr else { continue }
+            if src == column && b.values[amount].expr is .Literal(n) && n == k &&
+               b.values[key].expr is .Literal(m) { mask = .Some(m) }
+        }
+        if mask is .None { fail bad }
+    }
+    let s = oath.declarative.Shift { stride: k, skip, initial, steps, mask, positive,
+        input: right.rows[0].bits.clone(), spread: right.rows[column].bits.clone(),
+        output: move right.out.bits, normal: right.out.normal }
+    let site = native_loop(p,a,.Ref)?
+    let goal = d.shift_obligation(move s) ?? fail bad
+    native_link(p,q,.Reference,if positive { "u64 > 0" } else { "all u64" },
+        "normal return with the same shift count",move d,move goal,.Some(site))?
+}

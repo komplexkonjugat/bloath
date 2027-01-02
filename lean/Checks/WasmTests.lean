@@ -1,6 +1,6 @@
 import Checks.Wasm
 import Checks.WasmExecution
-import Checks.Runner
+import Checks.Support
 
 namespace Checks.Wasm
 open Oath.Wasm

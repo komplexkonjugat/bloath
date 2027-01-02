@@ -1,0 +1,28 @@
+namespace e2ev
+
+@timeout(ms: 120000)
+test "ThinLTO contract wrappers bind the split dispatcher and TLS link" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-trap")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for example in ["slots_of","guarded"] {
+        let name = test_symbol(example)
+        let dir = compile_pair(temp.path(),example,"so")?
+        let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+        let image = std.sys.Fs.read("$dir/inlined.so")?
+        checked_image(false,name,bir,image)?
+        let x = decode_x64(image,name)?
+        let layout = native_layout(image,x)?
+        assert layout.wrapper == (if example == "slots_of" { Wrapper.Thin64 } else { Wrapper.Thin32 })
+        let block = x.ops[layout.trap].at
+        let service = relative(image,block+31,[0xe8])?
+        let inner = relative(image,service+6,[0xe8])?
+        let dispatch = relative(image,inner+21,[0xe8])?
+        let link = x.entry.file+41
+        assert image[link] == 0x90 && image[inner+14] == 5 && image[dispatch+0x2e] == 0x34
+        for at in [link,block+32,inner+14,dispatch+0x2e,dispatch+0x2f1+3,x.ops[layout.first].at+2] {
+            changed_target(false,name,bir,image,at,1)?
+        }
+    }
+}

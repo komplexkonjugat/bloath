@@ -1,0 +1,19 @@
+/// Loop selectors operate on the selected entry's captured item only. All
+/// spans are half-open UTF-8 byte ranges relative to Source.text. The proof
+/// parser supplies the contents of the quotes, without their delimiters.
+namespace oath
+
+@derive(Copy, bind.Pack)
+enum LoopSide { Ref, Impl }
+
+priv fn header_span(text: str, lo: u32, body: blood.SurfaceExpr) -> blood.TextSpan {
+    let size = text[lo.to_u64()..body.span.lo.to_u64()].trim().len
+    blood.TextSpan { lo, hi: lo+size.to_u32() }
+}
+
+// The parser records inner loops before their enclosing expressions.
+priv fn sort_loop_spans(mut spans: Vec<blood.TextSpan>) {
+    spans.sort_by(|x: blood.TextSpan, y: blood.TextSpan| -> Ordering {
+        if x.lo == y.lo { x.hi.cmp(y.hi) } else { x.lo.cmp(y.lo) }
+    })
+}

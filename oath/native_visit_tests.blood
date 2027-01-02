@@ -1,0 +1,79 @@
+namespace oath
+
+// Reconstruct each pair from its own sources. A change to either link
+// must invalidate the old certificate even when the lock stays fixed.
+priv fn visit_change(name: str, implementation: bool, old: str, new: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-visit")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    let tool = test_compiler(root)?
+    let dir = "release-examples/ecosystem/$name"
+    let lock = read_lock(dir)?
+    let entry = lock.entries[0]
+    let ref = std.sys.Fs.read_text("$dir/reference.blood")?
+    assert entry.baseline[0].text == ref
+    let impl = std.sys.Fs.read_text("$dir/$name.blood")?
+    let reference = tool.native_selected(ref,"$root/ref",entry.function,.Typed)?
+    let candidate = tool.native_selected(impl,"$root/impl",entry.function,.Typed)?
+    let pair = PinnedComparison { reference, candidate, oath_hash: entry.signature.oath_hash.clone() }
+    let goal = NativeGoal.Pinned(pair.clone())
+    let script = std.sys.Fs.read_text("$dir/$name.proof")?
+    let result = goal.check(script,.OKC1)?
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: 1 } }
+    assert goal.replay(a,.OKC1) is .Proved
+    let text = if implementation { move impl } else { move ref }
+    let changed = text.replace(old,new)
+    assert changed != text
+    let other = tool.native_selected(changed,"$root/change",entry.function,.Typed)?
+    if implementation { pair.candidate = move other } else { pair.reference = move other }
+    let wrong = NativeGoal.Pinned(move pair)
+    assert wrong.replay(a,.OKC1) == .Unknown
+    if (try wrong.check(script,.OKC1)) is .Ok(check) { assert check.verdict == .Unknown }
+}
+
+test "varint visits bind the continuation threshold" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",false,"x >= 128u64","x > 128u64")? }
+
+test "varint visits bind the shift distance" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",false,"x >> 7u64","x >> 6u64")? }
+
+test "varint visits bind the encoded byte increment" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",false,"n += 1u64","n += 2u64")? }
+
+test "varint visits bind the remainder divisor" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",true,"% 127","% 126")? }
+
+test "ilog visits bind the lower limit" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("ilog",false,"v > 0","v > 1")? }
+
+test "ilog visits bind the counter update" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("ilog",false,"bits += 1","bits += 2")? }
+
+test "slots_of visits bind the threshold comparison" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("slots_of",false,"3 < n","3 <= n")? }
+
+test "slots_of visits bind the early return" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("slots_of",true,"n <= 48","n <= 49")? }
+
+test "value_size visits bind the final column" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("value_size",false,"0u64..8","0u64..7")? }
+
+test "value_size visits bind the column mask" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("value_size",true,"0xff","0x7f")? }
+
+test "frame_samples binds the packet configuration shift" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("frame_samples",true,"t >> 3","t >> 4")? }

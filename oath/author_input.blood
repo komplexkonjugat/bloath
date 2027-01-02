@@ -1,0 +1,318 @@
+/// Build the same consumer for discovery, local steps, whole checks and
+/// replay. In particular a proof filename cannot select a Blood function.
+namespace oath
+
+struct AuthorInput {
+    goal: Option<NativeGoal> = .None
+    source: oath.declarative.Source
+    display: oath.declarative.Display
+    name: str
+    fragment: Option<oath.declarative.Fragment> = .None
+    authored: bool = true
+    lock: str = ""
+    baseline: Option<NativeAttachment> = .None
+}
+
+fn author_error(code: str, message: str) -> oath.declarative.Diagnostic {
+    oath.declarative.Diagnostic { at: oath.declarative.Position {}, code: code.clone(), message: message.clone() }
+}
+
+fn native_text(path: str) -> str needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+    let bad = author_error("input","cannot read bounded proof source $path")
+    let bytes = std.sys.Fs.read_regular_bounded(path,262144) ?? fail bad
+    std.bytes.to_str(bytes.view_of()) ?? fail bad
+}
+
+fn NativeGoal.program(g: NativeGoal) -> Program {
+    match g {
+        .Equivalent { candidate, .. } | .Typed { candidate, .. } => candidate.clone()
+        .Pinned(pair) => pair.candidate.clone()
+        .Safety(target) => target.program.clone()
+        .Contract(p) | .First(p) | .Midpoint(p) => p.clone()
+    }
+}
+
+priv fn loop_headers(p: Program, side: str, mut sites: Vec<str>) {
+    let src = p.sources[0].text
+    let tree = blood.parse(src) ?? return
+    let headers: Vec<blood.TextSpan> = []
+    for expr in tree.exprs {
+        let body = match expr.kind {
+            .While { body, .. } | .For { body, .. } => body
+            _ => continue
+        }
+        headers.push(header_span(src,expr.span.lo,tree.exprs[body.index()]))
+    }
+    sort_loop_spans(mut headers)
+    for span in headers {
+        let header = src[span.lo.to_u64()..span.hi.to_u64()].clone().replace("`","``")
+        sites.push("$side.loop `$header`")
+    }
+}
+
+fn NativeGoal.describe(g: NativeGoal, op: str, pin: Option<str>) -> oath.declarative.Display fails { Problem } {
+    let p = g.program()
+    let body = p.module.functions[0].function
+    let capture = oath.declarative.CaptureProfile { target: p.platform.clone(),
+        profile: translation_profile(p.platform)?, exits: [], requirements: [] }
+    if body.blocks.any(|b| b.term is .Return) { capture.exits.push("Normal") }
+    if body.fails is .Some { capture.exits.push("Fail") }
+    if p.module.functions.any(|f| f.function.blocks.any(|b| b.term is .Trap ||
+        b.insts.any(|i| i.op is .SliceSub | .StrSlice | .LoadLe ||
+            i.op is .Binary { op: operation, .. } && binary_rule(operation) is .Some))) { capture.exits.push("Trap") }
+    for clause in p.sources[0].clauses {
+        if clause.starts_with("requires ") {
+            let label = "req${capture.requirements.len()+1}"
+            capture.requirements.push((label,clause[9..].clone()))
+        }
+    }
+    let sites: Vec<str> = []
+    if g is .Typed { reference, .. } | .Equivalent { reference, .. } { loop_headers(reference,"ref",mut sites) }
+    if g is .Pinned(pair) { loop_headers(pair.reference,"ref",mut sites) }
+    loop_headers(p,"impl",mut sites)
+    oath.declarative.Display { op: op.clone(), pin: pin.clone(), profile: .Some(move capture), sites }
+}
+
+// Requirements remain part of the checked BIR branch structure. Showing
+// their names in comments must never turn them into additional assumptions.
+fn starter(job: oath.declarative.Linked, view: oath.declarative.Display) -> str fails { oath.declarative.Diagnostic } {
+    let out = "// ${job.name}: ${job.mode}\n"
+    if view.pin is .Some(hash) { out.push("// pinned oath hash $hash\n") }
+    for param in job.role.params { out.push("// ${param.name.text}: ${param.sort}\n") }
+    if view.profile is .Some(profile) {
+        for (name,expr) in profile.requirements {
+            out.push("// requires $name: ${std.text.join(std.text.split_whitespace(expr)," ")}\n")
+        }
+    }
+    for site in view.sites { out.push("// ${site.replace("\n","\n// ")}\n") }
+    for (role,_) in job.checks {
+        for param in role.params { out.push("// ${param.name.text}: ${param.sort}\n") }
+        out.push("// ${role.claim.replace("\n","\n// ")}\nattach ${role.name} { finish by ?${role.name}; }\n")
+    }
+    out.push("attach ${job.role.name} {\n")
+    for i in 0..job.role.sites.len() {
+        let site = job.role.sites[i].selector
+        let quote = site.quoted.text.replace("`","``")
+        out.push("    summarize ${site.side}.${site.kind} `$quote` as loop$i by ?summary$i;\n")
+    }
+    out.push("    // ${job.role.claim.replace("\n","\n    // ")}\n    finish by ?entry;\n}\n")
+    let _ = oath.declarative.parse(out)?
+    out
+}
+
+fn NativeGoal.attachment(g: NativeGoal, view: oath.declarative.Display, file: str, text: Option<str>)
+    -> AuthorInput fails { Problem, oath.declarative.Diagnostic }
+{
+    let job = g.lower()?
+    let skeleton = starter(job,view)?
+    let display = view.clone()
+    if display.profile is .Some(p) && job.exits.len() != 0 {
+        let profile = p.clone()
+        profile.exits = move job.exits
+        display.profile = .Some(move profile)
+    }
+    display.skeleton = .Some(skeleton.clone())
+    let body = if text is .Some(t) { t.clone() }
+        else if view.op is "check" | "prove" | "replay" && job.obligation.fragment is .Typed {
+            "attach ${job.role.name} { finish by exits; }"
+        } else { move skeleton }
+    let source = oath.declarative.Source { name: file.clone(), text: body }
+    AuthorInput { source, goal: .Some(g.clone()), name: job.name.clone(), display,
+                  authored: text is .Some, fragment: .Some(move job.obligation.fragment) }
+}
+
+fn AuthorInput.law_subject(a: AuthorInput) -> oath_kernel.Subject {
+    oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str(a.name),
+        original: std.bytes.of_str(a.name), linked: [], edits: [], candidate: [], released: [],
+        domain: [], observation: std.bytes.of_str("closed declarations"), external_policy: [] }
+}
+
+fn AuthorInput.check(a: AuthorInput, sources: oath.declarative.Sources, focus: Option<str>, format: oath.declarative.Format,
+                     deterministic: bool = false, search_limit: u64 = oath_kernel.WORK_CAP)
+    -> oath.declarative.Snapshot fails { Problem, oath.declarative.Diagnostic }
+{
+    let src = a.source
+    let file = Option.Some(src.name.clone())
+    if a.goal is .Some(g) {
+        let job = g.lower()?
+        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources,
+                                                      deterministic,search_limit)?
+        g.triage(mut snapshot,src.name)
+        return snapshot
+    }
+    let subject = a.law_subject()
+    let req = oath.declarative.Request { expected: subject.clone(), actual: subject, format, file,
+        sources: sources.clone(), focus: focus.clone(), deterministic, search_limit }
+    oath.declarative.check(oath.declarative.Source { name: a.name.clone(), text: src.text.clone() },req)?
+}
+
+fn AuthorInput.methods(a: AuthorInput, snapshot: oath.declarative.Snapshot, id: str) -> Vec<str> {
+    let i = snapshot.unique_goal(id) ?? return []
+    let g = snapshot.goals[i]
+    let frag = a.fragment ?? return []
+    if g.file != a.source.name { return [] }
+    if g.path == "${a.name}/entry/finish" {
+        if frag is .Typed { return ["exits"] }
+        if frag is .Midpoint { return ["midpoint"] }
+        for j in 0..i {
+            let summary = snapshot.goals[j]
+            if !summary.need.starts_with("base and step of ") { continue }
+            let path = summary.path.split("/")
+            let name = path[path.len()-1]
+            if frag is .Shift { return ["lanes using [$name]"] }
+            if frag is .Scan { return ["scan using [$name]"] }
+        }
+    }
+    if g.need.starts_with("base and step of ") {
+        if frag is .Shift(s) { return ["shift_count { stride: ${s.stride}, steps: ${s.steps} }"] }
+        if frag is .Scan { return ["recurrence"] }
+    }
+    []
+}
+
+fn Baseline.native_pair(b: Baseline, mut tool: Compiler, dir: str, move candidate: Program) -> NativeGoal
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let sig = b.admitted.signature()
+    if !b.locked || b.function != candidate.target || sig.target != b.program.target {
+        fail Problem { why: "expected a reopened pin for the selected function" }
+    }
+    let input = capture_path(b.path,dir)?
+    let ref = tool.checkout(input,"$dir/db",b.program.target,.Typed,b.program.sources[0].file)?
+    if ref.sources[0].text != b.program.sources[0].text || ref.sources[0].definition != b.program.sources[0].definition {
+        fail Problem { why: "the typed reference differs from the reopened pin" }
+    }
+    .Pinned(PinnedComparison { reference: move ref, candidate, oath_hash: move sig.oath_hash })
+}
+
+// Only the reopened lock may supply the baseline's attachment. Capture
+// the source closure before the temporary files disappear.
+fn Baseline.attachment_source(b: Baseline) -> Option<NativeAttachment>
+    needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic }
+{
+    let path = b.attachment ?? return .None
+    let text = native_text(path)?
+    let loaded = oath.math.native_sources(path,text,false)?
+    .Some(NativeAttachment { path: path.clone(), text, sources: move loaded.sources })
+}
+
+fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
+    -> AuthorInput needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
+{
+    let (root,prefix) = project_paths(path)?
+    let file = if prefix == "" { path.clone() } else { root.clone() }
+    let lock = read_lock(root)?
+    let mode: CheckoutMode = if r.counter || r.mode is "first" | "midpoint" | "u64" { .Report } else { .Typed }
+    let bad = author_error("select.outside_cone","select exactly one @oath or pinned function")
+    let selected = try capture_path(file,"$dir/current",prefix)
+    let target: Target = match selected {
+        .Ok(input) => {
+            // Explicit negative inspection can name a single declaration.
+            // It never authorizes proof search, a positive verdict or edits.
+            let inspect = r.counter && r.function != "" && r.op is "refute" | "replay"
+            let targets = input.select(if inspect { .Verify } else { .Edit },lock,r.function,file) ?? fail bad
+            if targets.len() != 1 || !inspect && !targets[0].marked && targets[0].pin is .None { fail bad }
+            if inspect && [t.name.clone() for t in input.declared if t.name == targets[0].name &&
+                t.file.starts_with(input.prefix)].len() != 1 { fail bad }
+            if r.counter && targets[0].pin is .Some { mode = .Typed }
+            else if r.counter && input.sequences.contains(targets[0].name) { mode = .Views }
+            targets[0].clone()
+        }
+        .Err(p) => {
+            if !p.misplaced_marker || !file.ends_with(".blood") || r.function == "" || !(mode is .Typed) {
+                fail Problem { why: p.why.clone() }
+            }
+            Target { name: r.function.clone(), file: "", marked: true, pin: lock.positions().get_cloned(r.function) }
+        }
+    }
+    let name = target.name
+    let candidate = if target.marked && target.file == "" && mode is .Typed {
+        tool.native_selected(read_source(file)?,"$dir/impl",name,mode)?
+    } else {
+        let input = capture_path(file,"$dir/impl",prefix)?
+        tool.checkout(input,"$dir/impl/db",name,mode,target.file)?
+    }
+    if !target.matches(candidate.sources[0]) { fail bad }
+    if r.counter {
+        let pin: Option<str> = .None
+        let baseline: Option<NativeAttachment> = .None
+        let g = if target.pin is .Some {
+            let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
+            pin = .Some(b.admitted.signature().oath_hash)
+            if !r.deterministic { baseline = b.attachment_source()? }
+            b.native_pair(mut tool,"$dir/typed",move candidate)?
+        } else { NativeGoal.Contract(move candidate) }
+        if r.expected is .Some && r.expected != pin { fail bad }
+        let display = g.describe(r.op,pin)?
+        return AuthorInput { source: oath.declarative.Source { name: file, text: "" }, name: name.clone(),
+            display, goal: .Some(move g), authored: false, lock: lock.checksum.clone(), baseline }
+    }
+    if r.safety {
+        let baseline = lock.baseline(mut tool,target,"$dir/lock",file)?
+        let pin: Option<str> = if baseline is .Some(b) { .Some(b.admitted.signature().oath_hash) } else { .None }
+        if r.expected is .Some && r.expected != pin { fail bad }
+        let goal = NativeGoal.Safety(SafetyTarget { program: move candidate, pin: pin.clone() })
+        let result = goal.attachment(goal.describe(r.op,pin)?,file,.None)?
+        result.lock = lock.checksum.clone()
+        return result
+    }
+    let proof: Option<str> = if r.proof is .Some(p) { .Some(p.clone()) } else if r.path.ends_with(".proof") {
+        .Some(r.path.clone())
+    } else { sibling(file,candidate)? }
+    let text: Option<str> = if r.op != "scaffold" && proof is .Some(f) { .Some(native_text(f)?) } else { .None }
+    let pin: Option<str> = .None
+    let baseline: Option<NativeAttachment> = .None
+    let goal: NativeGoal = if target.pin is .Some || r.reference is .Some {
+        if target.pin is .Some && r.reference is .Some || r.mode is "contract" | "midpoint" | "first" { fail bad }
+        if r.reference is .Some(ref_path) {
+            let input = capture_path(ref_path,"$dir/ref")?
+            let refs = input.select(.Edit,read_lock(lock_root(ref_path)?)?,r.reference_fn.clone() ?? name.clone(),ref_path)?
+            if refs.len() != 1 || !refs[0].marked || refs[0].pin is .Some { fail bad }
+            let ref = tool.checkout(input,"$dir/ref/db",refs[0].name,mode,refs[0].file)?
+            if !refs[0].matches(ref.sources[0]) { fail bad }
+            if mode is .Typed { .Typed { reference: move ref, candidate } }
+            else { .Equivalent { reference: move ref, candidate, positive: false } }
+        } else {
+            let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
+            pin = .Some(b.admitted.signature().oath_hash)
+            if text is .None && !r.deterministic && r.op is "check" | "prove" { baseline = b.attachment_source()? }
+            if mode is .Typed { b.native_pair(mut tool,"$dir/typed",move candidate)? }
+            else { .Equivalent { reference: move b.program, candidate, positive: false } }
+        }
+    } else if r.mode == "midpoint" { .Midpoint(move candidate) }
+    else if r.mode == "first" { .First(move candidate) }
+    else if r.mode is "typed" | "u64" { fail bad }
+    else { .Contract(move candidate) }
+    let view = goal.describe(r.op,pin)?
+    if r.expected is .Some && r.expected != view.pin {
+        fail author_error("reconstruct","the selected pin differs from --expect-oath")
+    }
+    let result = goal.attachment(view,proof ?? file.clone(),text)?
+    result.lock = lock.checksum.clone()
+    result.baseline = move baseline
+    result
+}
+
+fn AuthorRequest.input(r: AuthorRequest) -> AuthorInput
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
+{
+    let path = r.path.clone()
+    if path.ends_with(".proof") {
+        let text = native_text(path)?
+        let script = oath.declarative.parse(text)?
+        if script.attachments.len() == 0 {
+            if r.function != "" || r.reference is .Some || r.mode != "" || r.op == "scaffold" || r.expected is .Some {
+                fail author_error("role","this file declares laws, without a program attachment")
+            }
+            let leaf = std.path.file_name_in(std.path.host_flavor(),path) ?? fail author_error("input","missing file name")
+            let src = oath.declarative.Source { name: path.clone(), text }
+            return AuthorInput { source: src, name: leaf[..leaf.len-6].clone(),
+                display: oath.declarative.Display { op: r.op.clone() } }
+        }
+        path = "${path[..path.len-6]}.blood"
+    }
+    let dir = blood.drive_core.scratch_work_dir("native-author") ?? fail Problem { why: "cannot create scratch directory" }
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = Compiler.open(dir,if r.op == "diagnose" { .ReadOnly } else { .ReadWrite })?
+    r.link(mut tool,dir,path)?
+}

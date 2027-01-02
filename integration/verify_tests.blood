@@ -17,7 +17,13 @@ test "verification phases preserve the local commands and split one distribution
     assert full.len() == 9 && full[1].contains("--dist") && full[5].contains("integration")
     assert fast.len() == 3 && fast[1] == full[2] && fast[2].contains("integration/verify_tests.blood")
     assert unit.len() == 6 && unit[1] == full[2] && unit[2] == full[3] && unit[3] == full[4]
-    assert std.text.join(unit[4]," ") == "test kernel proof proofcli prover oath --engine native --timeout 240 --all-errors --json"
+    assert std.text.join(unit[4]," ") == "test kernel declarative math proofcli prover oath --engine native --release --timeout 240 --all-errors --json"
+    assert full[5].contains("--release") && !fast[2].contains("--release")
+    assert fast[2].contains("declarative/parser_tests.blood")
+    assert std.text.join(unit[2]," ") == "test kernel prover --engine vm --timeout 120 --all-errors --json"
+    for step in [full[2].clone(),full[5].clone(),unit[1].clone(),unit[4].clone()] {
+        assert step.contains("declarative") && step.contains("math") && !step.contains("proof")
+    }
     assert unit[5] == full[6] && unit[5].contains("pure")
     assert integration.len() == 2
     assert std.text.join(integration[1]," ") == "test integration --engine native --timeout 240 --all-errors --json"
@@ -37,8 +43,12 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("111","110")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","482")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","483")) is .Some
+    let full = row.replace("\"vm\"","\"release\",\"release\":true").replace("111","711")
+    assert summary("release",full.replace("711","710")) is .None
+    assert summary("release",full) is .Some
+    assert summary("release",full.replace("true","false")) is .None
+    assert summary("native",full) is .None
+    assert summary("native",row.replace("vm","native").replace("111","711")) is .None
     let focused = row.replace("vm","native").replace("111","25")
     assert summary("native",focused,.Fast) is .Some
     assert summary("native",focused.replace("25","24"),.Fast) is .None
@@ -52,20 +62,25 @@ test "verification requires clean lint and actual uncached tests" {
 }
 
 test "split suites enforce independent minima and reject incomplete results" {
-    let row = "{\"requested_engine\":\"native\",\"picked\":140,\"executed\":140,\"passed\":140,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
+    let row = "{\"requested_engine\":\"native\",\"picked\":85,\"executed\":85,\"passed\":85,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
     assert summary("native",row,.Integration) is .Some
-    assert summary("native",row.replace("140","139"),.Integration) is .None
-    assert summary("native",row.replace("140","595"),.Unit) is .Some
-    assert summary("native",row.replace("140","594"),.Unit) is .None
+    assert summary("native",row.replace("85","84"),.Integration) is .None
+    let unit = row.replace("\"native\"","\"release\",\"release\":true").replace("85","626")
+    assert summary("release",unit,.Unit) is .Some
+    assert summary("release",unit.replace("626","625"),.Unit) is .None
+    assert summary("release",unit,.Integration) is .None
+    assert summary("release",unit,.Unit,true) is .None
+    assert summary("native",row.replace("85","626"),.Unit) is .None
     for engine in ["native","vm"] {
-        let pure = row.replace("native",engine).replace("140","9")
+        let pure = row.replace("native",engine).replace("85","9")
         assert summary(engine,pure,.Unit,true) is .Some
         assert summary(engine,pure.replace("9","8"),.Unit,true) is .None
     }
     for key in ["failed","cached","skipped","refused","omitted"] {
         assert summary("native",row.replace("\"$key\":0","\"$key\":1"),.Integration) is .None
+        assert summary("release",unit.replace("\"$key\":0","\"$key\":1"),.Unit) is .None
     }
-    assert summary("native",row.replace("\"picked\":140","\"picked\":141"),.Integration) is .None
-    assert summary("native",row.replace("\"passed\":140","\"passed\":139"),.Integration) is .None
+    assert summary("native",row.replace("\"picked\":85","\"picked\":86"),.Integration) is .None
+    assert summary("native",row.replace("\"passed\":85","\"passed\":84"),.Integration) is .None
     assert summary("native",row.replace("native","vm"),.Integration) is .None
 }

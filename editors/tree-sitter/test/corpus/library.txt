@@ -1,0 +1,445 @@
+==================
+Addition and induction (addition.proof)
+==================
+
+fn add(n,m) = fold(n,m,t,fork(nil,right(right(t))));
+
+lemma add_zero(slot,n,b) ensures add(add(n,nil),b) == add(n,b); {
+    induction n {
+        nil => { finish by compute; }
+        fork(head,tail) => {
+            calc step {
+                from add(add(n,nil),b);
+                == fork(nil,add(add(tail,nil),b)) by compute;
+                == fork(nil,add(tail,b)) by congr using [tail_ih];
+                == add(n,b) by compute;
+            }
+            finish by step;
+        }
+    }
+}
+
+---
+
+(source_file
+  (definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier))
+      (parameter
+        (identifier)))
+    (call
+      (arguments
+        (reference
+          (identifier))
+        (reference
+          (identifier))
+        (reference
+          (identifier))
+        (call
+          (arguments
+            (call
+              (reference
+                (identifier))
+              (arguments
+                (call
+                  (reference
+                    (identifier))
+                  (arguments
+                    (reference
+                      (identifier)))))))))))
+  (lemma
+    (identifier)
+    (parameters
+      (parameter
+        (identifier))
+      (parameter
+        (identifier))
+      (parameter
+        (identifier)))
+    (ensures
+      (binary_expression
+        (call
+          (reference
+            (identifier))
+          (arguments
+            (call
+              (reference
+                (identifier))
+              (arguments
+                (reference
+                  (identifier))))
+            (reference
+              (identifier))))
+        (call
+          (reference
+            (identifier))
+          (arguments
+            (reference
+              (identifier))
+            (reference
+              (identifier))))))
+    (block
+      (induction
+        (identifier)
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier))))))
+        (identifier)
+        (identifier)
+        (block
+          (calc
+            (identifier)
+            (call
+              (reference
+                (identifier))
+              (arguments
+                (call
+                  (reference
+                    (identifier))
+                  (arguments
+                    (reference
+                      (identifier))))
+                (reference
+                  (identifier))))
+            (link
+              (call
+                (arguments
+                  (call
+                    (reference
+                      (identifier))
+                    (arguments
+                      (call
+                        (reference
+                          (identifier))
+                        (arguments
+                          (reference
+                            (identifier))))
+                      (reference
+                        (identifier))))))
+              (reason
+                (method
+                  (reference
+                    (identifier)))))
+            (link
+              (call
+                (arguments
+                  (call
+                    (reference
+                      (identifier))
+                    (arguments
+                      (reference
+                        (identifier))
+                      (reference
+                        (identifier))))))
+              (reason
+                (method
+                  (reference
+                    (identifier)))
+                (using
+                  (reference
+                    (identifier)))))
+            (link
+              (call
+                (reference
+                  (identifier))
+                (arguments
+                  (reference
+                    (identifier))
+                  (reference
+                    (identifier))))
+              (reason
+                (method
+                  (reference
+                    (identifier))))))
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier))))))))))
+
+==================
+Pair path witness (paths.proof)
+==================
+
+lemma pair_path(u,v) requires member: u == fork(left(u),right(u)); requires p: u == v;
+ensures exists(i,left(u) == i && i == left(v) &&
+    fork(i,right(u)) == v && right(u) == right(v)); {
+    rewrite p backward at goal;
+    witness left(u) by congr using [member];
+}
+
+---
+
+(source_file
+  (lemma
+    (identifier)
+    (parameters
+      (parameter
+        (identifier))
+      (parameter
+        (identifier)))
+    (requires
+      (field
+        (identifier)
+        (binary_expression
+          (reference
+            (identifier))
+          (call
+            (arguments
+              (call
+                (reference
+                  (identifier))
+                (arguments
+                  (reference
+                    (identifier))))
+              (call
+                (reference
+                  (identifier))
+                (arguments
+                  (reference
+                    (identifier)))))))))
+    (requires
+      (field
+        (identifier)
+        (binary_expression
+          (reference
+            (identifier))
+          (reference
+            (identifier)))))
+    (ensures
+      (call
+        (arguments
+          (reference
+            (identifier))
+          (binary_expression
+            (binary_expression
+              (binary_expression
+                (binary_expression
+                  (call
+                    (reference
+                      (identifier))
+                    (arguments
+                      (reference
+                        (identifier))))
+                  (reference
+                    (identifier)))
+                (binary_expression
+                  (reference
+                    (identifier))
+                  (call
+                    (reference
+                      (identifier))
+                    (arguments
+                      (reference
+                        (identifier))))))
+              (binary_expression
+                (call
+                  (arguments
+                    (reference
+                      (identifier))
+                    (call
+                      (reference
+                        (identifier))
+                      (arguments
+                        (reference
+                          (identifier))))))
+                (reference
+                  (identifier))))
+            (binary_expression
+              (call
+                (reference
+                  (identifier))
+                (arguments
+                  (reference
+                    (identifier))))
+              (call
+                (reference
+                  (identifier))
+                (arguments
+                  (reference
+                    (identifier)))))))))
+    (block
+      (rewrite
+        (method
+          (reference
+            (identifier))))
+      (finish
+        (witness
+          (call
+            (reference
+              (identifier))
+            (arguments
+              (reference
+                (identifier))))
+          (reason
+            (method
+              (reference
+                (identifier)))
+            (using
+              (reference
+                (identifier)))))))))
+
+==================
+Utilization cases and enumeration (declarative/branch_tests.blood)
+==================
+
+lemma busy_cases(busy: u8) requires covered: busy == 0 || busy == 1;
+ensures busy == busy; { finish by enumerate busy in 0..=1 by refl; }
+
+---
+
+(source_file
+  (lemma
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)))
+    (requires
+      (field
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (reference
+              (identifier))
+            (integer))
+          (binary_expression
+            (reference
+              (identifier))
+            (integer)))))
+    (ensures
+      (binary_expression
+        (reference
+          (identifier))
+        (reference
+          (identifier))))
+    (block
+      (finish
+        (reason
+          (enumerate
+            (identifier)
+            (integer)
+            (integer)
+            (reason
+              (method
+                (reference
+                  (identifier))))))))))
+
+==================
+Machine operations and nested reasons
+==================
+
+let mask: u16 = 0xFF_00u16;
+fn trim(x: u16) -> u16 { (x & mask) >> 0b1000u16 }
+pred active(x: u16) = trim(x).wrapping_add(1).checked_mul(2) != 0;
+lemma busy_guard(x: u16) ensures active(x) || !active(x); {
+    have same: -1i8 == 0i8 -% 1i8 by { finish by compute; };
+    cases active(x) {
+        true => { finish by logic; }
+        false => { finish by logic; }
+    }
+}
+
+---
+
+(source_file
+  (definition
+    (identifier)
+    (identifier)
+    (integer))
+  (definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)))
+    (identifier)
+    (expression_body
+      (binary_expression
+        (parenthesized_expression
+          (binary_expression
+            (reference
+              (identifier))
+            (reference
+              (identifier))))
+        (integer))))
+  (definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)))
+    (binary_expression
+      (method_call
+        (method_call
+          (call
+            (reference
+              (identifier))
+            (arguments
+              (reference
+                (identifier))))
+          (integer))
+        (integer))
+      (integer)))
+  (lemma
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier)))
+    (ensures
+      (binary_expression
+        (call
+          (reference
+            (identifier))
+          (arguments
+            (reference
+              (identifier))))
+        (unary_expression
+          (call
+            (reference
+              (identifier))
+            (arguments
+              (reference
+                (identifier)))))))
+    (block
+      (have
+        (field
+          (identifier)
+          (binary_expression
+            (unary_expression
+              (integer))
+            (binary_expression
+              (integer)
+              (integer))))
+        (reason
+          (block
+            (finish
+              (reason
+                (method
+                  (reference
+                    (identifier))))))))
+      (split
+        (call
+          (reference
+            (identifier))
+          (arguments
+            (reference
+              (identifier))))
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier))))))
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier))))))))))

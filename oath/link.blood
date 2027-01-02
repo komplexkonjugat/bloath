@@ -102,7 +102,8 @@ priv fn linked_constants(prog: blood.query.ClosedBundle, units: Vec<blood.link.L
 }
 
 fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, sites: blood.drive.ImportSites,
-                target: str, image: blood.Hash, library: blood.Hash, opts: LinkOptions) -> Program fails { Problem } {
+                target: str, image: blood.Hash, library: blood.Hash, opts: LinkOptions,
+                method: Option<NativeMethod> = .None, rules: NativeRules = NativeRules {}) -> Program fails { Problem } {
     let entry_unit = match opts.unit {
         .Some(id) => prog.unit_by_id.get_cloned(id) ?? fail Problem { why: "missing selected build unit" }
         .None => if prog.entry is .Main { entry_unit: i } { i } else { fail Problem { why: "expected a single function entry" } }
@@ -117,7 +118,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         let name = by_id.get_cloned(prog.units[entry_unit].id) ?? fail missing
         (sites.context(name) ?? fail missing).item_text
     } else { "" }
-    let entry_only = opts.pin && structured_entry(prog.units[entry_unit].unit,text)?
+    let entry_only = opts.typed || (opts.pin && structured_entry(prog.units[entry_unit].unit,text)?)
     let views = opts.views && !entry_only
     let units = cone_units(prog,entry_unit,views || entry_only)?
     let direct = Set.new<blood.Hash>()
@@ -125,6 +126,15 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     let entry = prog.units[entry_unit].unit.id
     let abi = if views || entry_only { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
     let linked = link_closure(prog,entry_unit,mut units,abi,entry_only,target)?
+    if opts.typed && linked.wire.module.runtime.len() != 0 {
+        // The strict link above resolves and checks the runtime catalog
+        // required by str. For the interpreter retain only the original
+        // call cone. Implicit codegen helpers are not VM operations;
+        // every explicit call must still resolve in this second link.
+        if linked.gaps.len() != 0 { fail Problem { why: "incomplete native runtime closure" } }
+        units = cone_units(prog,entry_unit,true)?
+        linked = link_closure(prog,entry_unit,mut units,abi,false,target,.OmitImplicit)?
+    }
     if linked.gaps.len() != 0 {
         let gap = linked.gaps[0]
         fail Problem { why: "$target: unsupported linked function ${gap.func}: ${gap.what}" }
@@ -138,7 +148,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         fail Problem { why: "unexpected linked BIR profile" }
     }
     if views { validate_library(wire,entry,units,linked.row_hashes)? }
-    if entry_only { check_nominals(wire.module,prog,linked.row_hashes,text)? }
+    if opts.pin && entry_only { check_nominals(wire.module,prog,linked.row_hashes,text)? }
     let sources: Vec<Source> = []
     let leaves: Vec<ScalarLeaf> = []
     for f in wire.module.functions {
@@ -146,27 +156,42 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         if direct.len() != 0 && !direct.contains(hash) { continue }
         let i = prog.unit_by_hash.get_cloned(hash) ?? fail Problem { why: "$target: open callee ${hash.hex()}", missing: .Some(.Callee(hash.hex())) }
         let name = by_id.get_cloned(prog.units[i].id) ?? fail Problem { why: "$target: missing source for callee ${hash.hex()}", missing: .Some(.Callee(hash.hex())) }
-        let item = describe(sites, name, opts.single_file, f.function)?
+        let item = if method is .Some(marked) && i == entry_unit {
+            if !opts.typed || opts.unit != .Some(prog.units[i].id) {
+                fail Problem { why: "unexpected native method unit" }
+            }
+            marked.describe(sites,name,target)?
+        } else { describe(sites, name, opts.single_file, f.function)? }
         if item.params.len() != f.function.params.len() { fail Problem { why: "unexpected parameter lowering" } }
         if views && f.def != wire.module.entry {
             let module = relink_leaf(prog,prog.units[i].unit,wire.module,f.def)?
             leaves.push(ScalarLeaf { id: f.def, module })
+        } else if opts.typed && f.def != wire.module.entry && wire.module.functions.len() == 2 &&
+                  wire.module.functions[0].function.params.any(|arg| wire.module.types[arg.ty.to_u64()] is .Slice) {
+            // A pure scalar helper can additionally be checked in isolation.
+            // Retain the Library envelope and compare the relocated body
+            // against it again before using the independent Report proof.
+            if (try relink_leaf(prog,prog.units[i].unit,wire.module,f.def)) is .Ok(module) {
+                leaves.push(ScalarLeaf { id: f.def, module })
+            }
         }
         sources.push(move item)
     }
     if sources.len() == 0 || sources[0].name != target || wire.module.functions[0].def != wire.module.entry {
         fail Problem { why: "linked entry differs from requested definition" }
     }
-    let key = subject_key(target,image,library,sources,bir)
-    Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module,
-              sources, views, entry_only, leaves, project: opts.unit is .Some }
+    let nominals = if opts.typed { native_nominals(prog,wire.module,linked.row_hashes,rules)? } else { [] }
+    let key = subject_key(target,image,library,sources,bir,nominals)
+    Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module, nominals,
+              sources, views, entry_only, leaves, project: opts.unit is .Some && method is .None }
 }
 
 // A Buf requires runtime support even for a length query. Add exactly
 // the helpers requested by the strict linker, including their transitive
 // dependencies. A retry must consume at least one new compiler binding.
 priv fn link_closure(prog: blood.query.ClosedBundle, i: u64, mut units: Vec<blood.link.LinkUnit>,
-                     abi: compiler.EntryAbi, entry_only: bool, target: str) -> blood.link.LinkedBir fails { Problem } {
+                     abi: compiler.EntryAbi, entry_only: bool, target: str,
+                     policy: blood.link.RuntimePolicy = .Require) -> blood.link.LinkedBir fails { Problem } {
     let entry = prog.units[i].unit.id
     let roots: Vec<u64> = [i]
     let runtime: Vec<blood.link.RtBinding> = []
@@ -175,7 +200,7 @@ priv fn link_closure(prog: blood.query.ClosedBundle, i: u64, mut units: Vec<bloo
         let consts = linked_constants(prog,units)
         try {
             return blood.link.link_bir_named(units,prog.sigs,consts,[],runtime,prog.target,abi,
-                                              .Some(entry),.AllowWithProof,.Refuse,.Require,prog.nominal_keys)?
+                                              .Some(entry),.AllowWithProof,.Refuse,policy,prog.nominal_keys)?
         } catch {
             blood.link.RtMissing { names, .. } if entry_only && names.len() != 0 => {
                 for name in names {

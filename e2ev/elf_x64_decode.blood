@@ -42,6 +42,24 @@ priv fn mapped(image: Image, s: Section, flags: u64) -> bool {
     false
 }
 
+// The trapping ThinLTO adapter and dispatcher use the very same module
+// base. The jump buffer, diagnostic and cleanup slots must all lie in
+// the zero-filled tail, outside the file-backed initializer.
+priv fn split_tls(d: [u8], image: Image) fails { Refusal } {
+    let data = section(image,".tdata")?
+    let zero = section(image,".tbss")?
+    for p in image.segments {
+        if p.kind != 7 { continue }
+        elf_check(d,p.at,p.flags == 4 && little(d,p.at+48,8) == 16 &&
+            data.kind == 1 && data.flags == 0x403 && data.file == p.file && data.va == p.va &&
+            data.size == p.size && p.size == 0x18 && mapped(image,data,6) &&
+            zero.kind == 8 && zero.flags == 0x403 && zero.va == p.va+0x20 &&
+            zero.size == 0x690 && p.memory == 0x6b0,"split TLS mapping")?
+        return
+    }
+    fail problem(d,.Elf,32,"missing split TLS")
+}
+
 priv fn cstring(d: [u8], s: Section, index: u64, pos: u64) -> str fails { Refusal } {
     elf_check(d, pos, s.kind == 3 && index < s.size, "string table index")?
     let start = s.file + index

@@ -1,22 +1,44 @@
-// Path induction with a genuinely dependent motive. In a fiber indexed
-// by y and p, both the endpoint and the witness are allowed to vary.
-def Based(A: Type, x: A) -> Type { Sigma(A, fn(y) => x == y) }
-def point(A: Type, x: A, y: A, p: x == y) -> Based(A, x) { pair(y, p) }
+// A based point retains the endpoint and the entire endpoint record.
+// Check the constructor too: the two projections alone do not rule out nil.
+fn point(x,y) = fork(y,fork(x,y));
+pred Based(x,u) = x == left(u) && u == point(x,left(u));
 
-theorem contraction(A: Type, x: A, y: A, p: x == y)
-    -> point(A, x, x, refl) == point(A, x, y, p) {
-    IdElim(A, x, fn(z, q) => point(A, x, x, refl) == point(A, x, z, q), refl, y, p)
+lemma contraction(x,u) requires valid: Based(x,u);
+ensures point(x,x) == u; {
+    have p: x == left(u) by logic;
+    have record: u == point(x,left(u)) by logic;
+    rewrite record forward at rhs;
+    finish by congr using [p];
 }
 
-// Dependent congruence requires transport between the two fibers.
-theorem apd(A: Type, B: A -> Type, f: forall(z: A) -> B(z), x: A, y: A, p: x == y)
-    -> rewrite(p, B, f(x)) == f(y) {
-    IdElim(A, x, fn(z, q) => rewrite(q, B, f(x)) == f(z), refl, y, p)
+// A section maps full indices to values. As in the binary operation
+// law, reverse postorder directs a lookup in a tree of arbitrary values.
+// Transport keeps a fixed and identifies it with the result at y.
+lemma apd(x,y,section,a,b)
+requires p: x == y;
+requires src: a == fold(fold(x,fork(nil,nil),s,
+    fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+        fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+    section,t,select(left(left(t)),left(right(right(t))),right(right(right(t)))));
+requires dst: b == fold(fold(y,fork(nil,nil),s,
+    fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+        fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+    section,t,select(left(left(t)),left(right(right(t))),right(right(right(t)))));
+ensures fork(x,a) == fork(y,a) && fork(y,a) == fork(y,b) && a == b; {
+    have value: a == b by {
+        rewrite src forward at lhs;
+        rewrite dst forward at rhs;
+        rewrite p forward at lhs;
+        finish by refl;
+    };
+    finish by congr using [p,value];
 }
 
-theorem pair_path(A: Type, B: A -> Type, u: Sigma(A, B), v: Sigma(A, B), p: u == v)
-    -> Sigma(fst(u) == fst(v), fn(q) => rewrite(q, B, snd(u)) == snd(v)) {
-    IdElim(Sigma(A, B), u,
-        fn(w, _) => Sigma(fst(u) == fst(w), fn(q) => rewrite(q, B, snd(u)) == snd(w)),
-        pair(refl, refl), v, p)
+// Witness the common index, transporting the original value into the
+// destination pair before identifying the two second projections.
+lemma pair_path(u,v) requires member: u == fork(left(u),right(u)); requires p: u == v;
+ensures exists(i,left(u) == i && i == left(v) &&
+    fork(i,right(u)) == v && right(u) == right(v)); {
+    rewrite p backward at goal;
+    witness left(u) by congr using [member];
 }

@@ -1,0 +1,118 @@
+/// Proof construction for linked recurrences. Each reference denotes
+/// a sequent; even a known head reduction needs a kernel computation.
+namespace oath.declarative
+
+fn Checker.line(c: Checker, i: u16) -> Inference {
+    c.s.proof.facts.get_cloned(i.to_u64()) ?? Inference { domain: INVALID, claim: INVALID, rule: .Identity }
+}
+
+fn Checker.node(c: Checker, id: u32) -> Node {
+    c.d.nodes.get_cloned(id.to_u64()) ?? Node { op: 255, a: INVALID, b: INVALID, c: INVALID }
+}
+
+fn Checker.conclusion(c: Checker, i: u16) -> Node { c.node(c.line(i).claim) }
+
+fn Checker.eq(mut c: Checker, ctx: u32, x: u32, y: u32, rule: Rule) -> u16 {
+    c.s.eq(mut c.d,ctx,x,y,rule)
+}
+
+fn Checker.through(mut c: Checker, p: u16, q: u16) -> u16 {
+    c.s.fact(c.line(p).domain,c.line(q).claim,.Cut(p,q))
+}
+
+fn Checker.weaken(mut c: Checker, ctx: u32, p: u16) -> u16 {
+    if ctx == c.line(p).domain { return p }
+    let top = c.d.add(.Top)
+    let truth = c.s.fact(ctx,top,.Truth)
+    c.through(truth,p)
+}
+
+fn Checker.reverse_eq(mut c: Checker, i: u16) -> u16 {
+    let e = c.conclusion(i)
+    c.eq(c.line(i).domain,e.b,e.a,.Symmetry(i))
+}
+
+fn Checker.trans(mut c: Checker, p: u16, q: u16) -> u16 {
+    let x = c.conclusion(p)
+    let y = c.conclusion(q)
+    if x.op != 9 || y.op != 9 || x.b != y.a || c.line(p).domain != c.line(q).domain { return 65535 }
+    if x.a == x.b { return q }
+    if y.a == y.b { return p }
+    c.eq(c.line(p).domain,x.a,y.b,.Transitive(p,q))
+}
+
+fn Checker.lift_eq(mut c: Checker, i: u16, pattern: u32) -> u16 {
+    let e = c.conclusion(i)
+    let var = c.d.add(.Var(63))
+    let a = c.d.replace(pattern,var,e.a) ?? return 65535
+    let b = c.d.replace(pattern,var,e.b) ?? return 65535
+    c.eq(c.line(i).domain,a,b,.Congruence(i,pattern,63))
+}
+
+fn Checker.specialize(mut c: Checker, i: u16, slot: u16, arg: u32) -> u16 {
+    let f = c.line(i)
+    let var = c.d.add(.Var(slot))
+    let a = c.d.replace(f.domain,var,arg) ?? return 65535
+    let b = c.d.replace(f.claim,var,arg) ?? return 65535
+    c.s.fact(a,b,.Specialize(i,slot,arg))
+}
+
+fn Checker.reduce(mut c: Checker, ctx: u32, id: u32) -> u16 {
+    let n = c.node(id)
+    if !(n.op is 3 | 4 | 5 | 6) { return 65535 }
+    let (rhs,rule) = reduce_head(mut c.d,n) ?? return 65535
+    c.eq(ctx,id,rhs,rule)
+}
+
+// Prove one branch selection in the context in which the test has
+// already been derived. Do not normalize the unselected argument.
+fn Checker.select_eq(mut c: Checker, cond: u16, no: u32, yes: u32) -> u16 {
+    let e = c.conclusion(cond)
+    let ctx = c.line(cond).domain
+    let start = c.d.add(.Select(e.a,no,yes))
+    if e.a == e.b { return c.reduce(ctx,start) }
+    let arg = c.d.add(.Var(63))
+    let body = c.d.add(.Select(arg,no,yes))
+    let known = c.d.add(.Select(e.b,no,yes))
+    let change = c.eq(ctx,start,known,.Congruence(cond,body,63))
+    let step = c.reduce(ctx,known)
+    c.trans(change,step)
+}
+
+fn Checker.pair_eq(mut c: Checker, i: u16, j: u16) -> u16 {
+    let a = c.conclusion(i)
+    let b = c.conclusion(j)
+    let x = c.d.add(.Fork(a.a,b.a))
+    let y = c.d.add(.Fork(a.b,b.b))
+    c.eq(c.line(i).domain,x,y,.Pair(i,j))
+}
+
+fn Checker.join_facts(mut c: Checker, i: u16, j: u16) -> u16 {
+    let x = c.line(i)
+    let claim = c.d.add(.Both(x.claim,c.line(j).claim))
+    c.s.fact(x.domain,claim,.Join(i,j))
+}
+
+fn Checker.project_fact(mut c: Checker, i: u16, left: bool) -> u16 {
+    let x = c.conclusion(i)
+    if x.op != 10 { return 65535 }
+    let j = c.s.fact(c.line(i).claim,if left { x.a } else { x.b },.Project)
+    c.through(i,j)
+}
+
+// Constructor analysis by induction. The branch proofs can ignore
+// both induction hypotheses, but the kernel checks all three plugs.
+fn Checker.constructors(mut c: Checker, goal: u32, slot: u16) -> Option<u16> {
+    let top = c.d.add(.Top)
+    let nil = c.d.add(.Nil)
+    let x = c.d.add(.Var(slot))
+    let y = c.d.add(.Var(61))
+    let pair = c.d.add(.Fork(x,y))
+    let base = c.d.replace(goal,x,nil) ?? return .None
+    let step = c.d.replace(goal,x,pair) ?? return .None
+    let other = c.d.replace(goal,x,y) ?? return .None
+    let ctx = c.d.add(.Both(goal,other))
+    let p = c.s.solve(mut c.d,top,base) ?? return .None
+    let q = c.s.solve(mut c.d,ctx,step) ?? return .None
+    .Some(c.s.fact(top,goal,.Induct(p,q,nil,pair)))
+}

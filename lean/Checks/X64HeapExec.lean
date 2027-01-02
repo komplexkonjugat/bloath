@@ -1,5 +1,5 @@
 import Checks.X64Heap
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 
 /- Blood 0.0.28 Library links, one selected entry at a time, with

@@ -31,6 +31,7 @@ struct Capture {
     local_std: bool = false
     multi_package: bool = false
     declared: Vec<Target> = []
+    has_selected_marker: bool = false
     needs_services: Set<str> = Set.new()
     generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
@@ -306,7 +307,13 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
                 if blood.export_name_ok(symbol) && !capture.exports.contains(symbol) { capture.exports.push(symbol) }
             }
         }
-        let marked = try { blood.resolve.oath_marked(item)? } catch {
+        let marked = try {
+            // Malformed attributes are retained below for diagnostics. Only
+            // well-formed markers in the requested scope select verification.
+            let valid = blood.resolve.oath_marked(item)?
+            if valid && path.starts_with(capture.prefix) { capture.has_selected_marker = true }
+            valid
+        } catch {
             blood.Rejected { diags } => {
                 // This is a load error for the whole checkout. Keep collecting
                 // the requested names so their checks remain visible.
@@ -346,11 +353,20 @@ fn sibling_paths(path: str, s: Source) -> Vec<str> {
     sibling_names(path,s.name,s.definition.label)
 }
 
+fn symbol_component(s: str) -> bool {
+    if s.len == 0 || s.len > 64 || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len {
+        let b = s.byte(i)
+        if b != '_' && !std.text.is_ascii_alpha(b) && !std.text.is_ascii_digit(b) { return false }
+    }
+    true
+}
+
 fn sibling_names(path: str, full: str, name: str) -> Vec<str> {
     let dir = std.path.parent_in(std.path.host_flavor(),path) ?? "."
     let candidates: Vec<str> = []
     for stem in [full.clone(),name.clone()] {
-        if stem.len <= 240 && stem.split(".").all(|part| oath.proof.binder_name(part)) {
+        if stem.len <= 240 && stem.split(".").all(|part| symbol_component(part)) {
             candidates.push(if dir == "" { "$stem.proof" } else { "$dir/$stem.proof" })
         }
     }

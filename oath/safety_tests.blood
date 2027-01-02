@@ -225,14 +225,14 @@ test "a nested vector length needs the declared path and supplies no slot bound"
     let f = m.functions[0].function
     let data = safety_data(m,f,image.calls)
     let .Some(v) = inferred_indices(bytes.view_of(),image)? else { assert false; return }
-    assert v.sites.len() == 1 && v.usage.fuel > 0
+    assert v.sites.len() == 1 && v.usage.ticks > 0
     // Keep the two nominal declarations and entry frame in the Lean test.
     let types = [m.types[i].clone() for i in 0..9]
     let records = [s.clone() for s in m.structs if types.any(|t| t is .Struct { def } && def == s.def)]
     let fragment = blood.codec.pack(types)
     bind.Pack.pack(records,mut fragment.items)
     bind.Pack.pack(image.frames[0].raw,mut fragment.items)
-    assert std.sys.Fs.read_text("lean/Checks/track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    assert check_fixture("track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     let inst = f.blocks[2].insts[4]
     let .BufLen { dst, source: .Place { place } } = inst.op else { assert false; return }
     let a = safety_action(f,m.types,inst,data)
@@ -335,7 +335,7 @@ test "buffer bounds use the current sequence and reject a stale or unrelated len
         let proof = inferred_indices(src,image)?
         assert propose_safety(src,image,0)? is .None
         assert (proof is .Some) == proved
-        if proof is .Some(v) { assert v.sites.len() == 1 && v.usage.fuel > 0 }
+        if proof is .Some(v) { assert v.sites.len() == 1 && v.usage.ticks > 0 }
     }
 }
 
@@ -366,7 +366,7 @@ test "stock index diagnostics require a supported float width and a live bound" 
         assert seen == count
         let verified = inferred_indices(src,image)?
         assert (verified is .Some) == proved && propose_safety(src,image,0)? is .None
-        if verified is .Some(v) { assert v.sites.len() == 2 && v.usage.fuel > 0 }
+        if verified is .Some(v) { assert v.sites.len() == 2 && v.usage.ticks > 0 }
         assert guard_free_flow(src,image,[])? is .Err
     }
 }
@@ -513,27 +513,27 @@ test "a whole local drop forgets exactly its root and the checker rejects a stal
     place.projections.push(.Deref { elem_ty: f.slots[0].ty, mutable: true })
     inst.ownership = .Some(.Drop { access: .Root { at: place }, flag: .None, reuse: .None })
     assert safety_action(f,m.types,inst,data).rule is .Opaque
-    let array = oath.prover.Bounds { shape: .Array, lo: 4, hi: 4 }
-    let initial = oath.prover.Intervals { values: [array,array,oath.prover.word(0,0),
-        oath.prover.Bounds {},oath.prover.Bounds {},oath.prover.Bounds {}] }
-    let ops: Vec<oath.prover.Action> = [
-        oath.prover.Action { rule: .Length, x: 0, dst: 3 },
-        oath.prover.Action { rule: .Length, x: 1, dst: 4 },
-        oath.prover.Action { rule: .PureOpaque, dst: 5 },
+    let array = oath.ranges.Bounds { shape: .Array, lo: 4, hi: 4 }
+    let initial = oath.ranges.Intervals { values: [array,array,oath.ranges.word(0,0),
+        oath.ranges.Bounds {},oath.ranges.Bounds {},oath.ranges.Bounds {}] }
+    let ops: Vec<oath.ranges.Action> = [
+        oath.ranges.Action { rule: .Length, x: 0, dst: 3 },
+        oath.ranges.Action { rule: .Length, x: 1, dst: 4 },
+        oath.ranges.Action { rule: .PureOpaque, dst: 5 },
         drop
     ]
-    let flow = oath.prover.Flow { initial, blocks: [
-        oath.prover.Region { ops, edges: [oath.prover.Arc { target: 1 }] },
-        oath.prover.Region { ops: [oath.prover.Action { rule: .Load, dst: 5, x: 1, y: 2, width: 8, checked: true }], edges: [] }
+    let flow = oath.ranges.Flow { initial, blocks: [
+        oath.ranges.Region { ops, edges: [oath.ranges.Arc { target: 1 }] },
+        oath.ranges.Region { ops: [oath.ranges.Action { rule: .Load, dst: 5, x: 1, y: 2, width: 8, checked: true }], edges: [] }
     ] }
-    let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+    let .Some(plan) = oath.ranges.propose(flow) else { assert false; return }
     assert plan.sites == [(1u64,0u64)]
     assert plan.heads[1].values[0].shape is .Data && plan.heads[1].values[1] == array
-    assert plan.heads[1].values[3] == oath.prover.word(4,4)
+    assert plan.heads[1].values[3] == oath.ranges.word(4,4)
     assert plan.heads[1].differences.len() == 2 && plan.heads[1].differences.all(|d| d.lower != 0 && d.upper != 0)
     let _ = conditions(flow,plan)?
     plan.heads[1].values[0] = array
-    plan.heads[1].differences.push(oath.prover.Difference { lower: 3, upper: 0, gap: 0 })
+    plan.heads[1].differences.push(oath.ranges.Difference { lower: 3, upper: 0, gap: 0 })
     assert (try conditions(flow,plan)) is .Err
 }
 
@@ -553,7 +553,7 @@ test "checked Vec accesses edit only the bounds byte on a verified loop" provide
         let .Some(p) = propose_safety(src,image,0)? else { assert false; return }
         let dst = batch_bytes(src,p.requests)?
         let v = authorize_safety(src,dst.view_of(),0,p)?
-        assert v.verdict == "PROVED" && v.usage.fuel > 0
+        assert v.verdict == "PROVED" && v.usage.ticks > 0
         let found = false
         for r in p.requests {
             let inst = image.wire.module.functions[0].function.blocks[r.site.block].insts[r.site.instruction]
@@ -659,7 +659,7 @@ test "automatic safety visits the actual linked check kernel" provide {
             for a in b.ops { if a.checked { survived += 1 } }
         }
         // Caller-local facts cannot license changing shared definitions.
-        let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+        let .Some(plan) = oath.ranges.propose(flow) else { assert false; return }
         assert plan.sites.len() == 0
         let proof = try { suggest_versions(src.view_of(),image,i)? } catch {
             Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
@@ -668,7 +668,7 @@ test "automatic safety visits the actual linked check kernel" provide {
         let v = try { check_versions(src.view_of(),i,p)? } catch {
             Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
         }
-        assert v.nodes <= oath.surface.MAX_MODULE_NODES && v.usage.fuel <= oath.surface.MODULE_FUEL
+        assert v.nodes <= MAX_SAFETY_ROWS && v.usage.ticks <= MAX_SAFETY_TICKS
         let candidate = safety_image(batch_bytes(src.view_of(),p.key.requests)?.view_of())?
         for block in v.blocks {
             assert block.slots.len() > 0 && block.cap == std.u32.MAX_U64/2
@@ -690,7 +690,7 @@ test "automatic safety visits the actual linked check kernel" provide {
         let altered = p.clone()
         altered.key.parts[0].window.cap = std.u32.MAX_U64
         assert (try check_versions(src.view_of(),i,altered)) is .Err
-        std.sys.Stdio.write_out("check.blood: ${v.sites.len()} guarded sites in ${v.blocks.len()} blocks, ${v.nodes} nodes, ${v.usage.fuel} fuel\n")?
+        std.sys.Stdio.write_out("check.blood: ${v.sites.len()} guarded sites in ${v.blocks.len()} blocks, ${v.nodes} nodes, ${v.usage.ticks} fuel\n")?
     }
     // The 620-line kernel/core has 9 surviving checked arithmetic ops and no
     // guarded loop-elimination blocks matching the earlier pattern.
@@ -732,12 +732,14 @@ test "automatic mixed code analysis keeps the opaque index checked" provide {
 } {
     let p = mixed_loop()?
     let src = p.module.bytes.view_of()
-    let .Some(h) = suggest_safety(src,0)? else { assert false; return }
+    let .Some(h) = try { suggest_safety(src,0)? } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
+    } else { assert false; return }
     let h_req = h.requests.clone()
     let dst = batch_bytes(src,h_req)?
     let verdict = authorize_safety(src,dst.view_of(),0,h)?
     assert verdict.verdict == "PROVED" && verdict.remaining.len() == 0
-    assert verdict.nodes <= oath.surface.MAX_MODULE_NODES && verdict.usage.fuel <= oath.surface.MODULE_FUEL
+    assert verdict.nodes <= MAX_SAFETY_ROWS && verdict.usage.ticks <= MAX_SAFETY_TICKS
     let kinds: Vec<str> = []
     let f = p.module.functions[0].function
     for r in h.requests {
@@ -753,7 +755,7 @@ test "automatic mixed code analysis keeps the opaque index checked" provide {
         if x == 64 { assert result.0 == "bounds" }
         else { assert result == ("returned",if x == 1 { 9u64 } else { 0u64 }) }
     }
-    std.sys.Stdio.write_out("mixed: ${verdict.sites.len()} sites, ${verdict.nodes} nodes, ${verdict.usage.fuel} fuel\n")?
+    std.sys.Stdio.write_out("mixed: ${verdict.sites.len()} sites, ${verdict.nodes} nodes, ${verdict.usage.ticks} fuel\n")?
 }
 
 test "a slice loop derives the index bound from this length on the strict edge only" provide {
@@ -772,7 +774,7 @@ test "a slice loop derives the index bound from this length on the strict edge o
         let p = compile_view(src.replace("while i < xs.len",header),"sum")?
         let bytes = p.module.bytes.view_of()
         let flow = safety_flow(p.module,0)?
-        let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+        let .Some(plan) = oath.ranges.propose(flow) else { assert false; return }
         let loads = 0u64
         for i in 0..flow.blocks.len() {
             for j in 0..flow.blocks[i].ops.len() {
@@ -787,7 +789,7 @@ test "a slice loop derives the index bound from this length on the strict edge o
         if strict && plan.sites.len() == 0 {
             let image = safety_image(bytes)?
             let .Some(v) = inferred_indices(bytes,image)? else { assert false; return }
-            assert v.sites.len() == 1 && v.usage.fuel > 0
+            assert v.sites.len() == 1 && v.usage.ticks > 0
         } else if strict {
             let .Some(h) = suggest_safety(bytes,0)? else { assert false; return }
             let dst = batch_bytes(bytes,h.requests)?
@@ -824,7 +826,7 @@ test "only exhaustive entry switches justify the first active payload read" prov
     assert propose_safety(bytes.view_of(),image,0)? is .None
     let .Some(row) = compiler.enum_at(m,1) else { assert false; return }
     let hex = enum_fragment(image,row,6)
-    assert std.sys.Fs.read_text("lean/Checks/enum-bir.hex")? == "$hex\n"
+    assert check_fixture("enum-bir.hex")? == "$hex\n"
     let .Switch { discr, discr_ty, cases, default_bb } = f.blocks[0].term else { assert false; return }
     let arm = cases[0].block.to_u64()
     let read = f.blocks[arm].insts[0]
@@ -860,13 +862,13 @@ test "only exhaustive entry switches justify the first active payload read" prov
 test "scalar enum projections must read the tagged register at the matching arm entry" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let (bytes,_) = local_entry(std.sys.Fs.read_text("lean/Checks/safety.blood")?,"demo.active")?
+    let (bytes,_) = local_entry(check_fixture("safety.blood")?,"demo.active")?
     let image = safety_image(bytes.view_of())?
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
     let .Some(d) = enum_dispatch(m,f) else { assert false; return }
     let .Some(v) = inferred_guards(bytes.view_of(),image)? else { assert false; return }
-    assert d.reads.len() == 2 && v.sites.len() == 2 && v.usage.fuel > 0
+    assert d.reads.len() == 2 && v.sites.len() == 2 && v.usage.ticks > 0
     let .Switch { cases, .. } = f.blocks[0].term else { assert false; return }
     let arm = cases[0].block.to_u64()
     let first = f.blocks[arm].insts[0]
@@ -905,7 +907,7 @@ test "two matching copies can dispatch a fieldless enum by value" provide {
     let .ExtractEnumTag { enum_hash, .. } = f.blocks[0].insts[3].op else { assert false; return }
     let .Some(row) = compiler.enum_at(m,enum_hash) else { assert false; return }
     let hex = enum_fragment(image,row,4)
-    assert std.sys.Fs.read_text("lean/Checks/light-bir.hex")? == "$hex\n"
+    assert check_fixture("light-bir.hex")? == "$hex\n"
     let .StorePlace { place, .. } = f.blocks[0].insts[1].op else { assert false; return }
     let changed = m.clone()
     changed.enums[row.to_u64()].copy = false
@@ -978,26 +980,58 @@ test "unmodeled terminators are reported once per kind in encounter order" provi
     }
 }
 
-test "only the live slice length on the selected comparison edge can cover the read" provide {
+priv fn check_length_edge(body: str, proved: bool)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let p = compile_view("fn read(b: [u8], other: [u8]) -> u8 { $body }","read")?
+    let src = p.module.bytes.view_of()
+    let image = safety_image(src)?
+    let review = review_safety(src,image,p.sources[0],propose_safety(src,image,0)?)?
+    assert review.complete() == proved
+    assert review.inferred.len()+review.checked.len()+review.stock_only.len()+review.remaining.len() == 1
+    if proved { assert review.fuel > 0 }
+}
+
+test "an exact length covers the read on the equal edge" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    for (body,proved) in [
-        ("if b.len() == 8 { b[7] } else { 0 }",true),
-        ("if b.len() >= 8 { b[7] } else { 0 }",true),
-        ("if b.len() > 7 { b[7] } else { 0 }",true),
-        ("if b.len() < 8 { return 0 }; b[7]",true),
-        ("if b.len() < 8 { b[7] } else { 0 }",false),
-        ("if other.len() != 8 { return 0 }; b[7]",false),
-        ("if b.len() >= 8 || other.len() == 0 { b[7] } else { 0 }",false)
-    ] {
-        let p = compile_view("fn read(b: [u8], other: [u8]) -> u8 { $body }","read")?
-        let src = p.module.bytes.view_of()
-        let image = safety_image(src)?
-        let review = review_safety(src,image,p.sources[0],propose_safety(src,image,0)?)?
-        assert review.complete() == proved
-        assert review.inferred.len()+review.checked.len()+review.stock_only.len()+review.remaining.len() == 1
-        if proved { assert review.fuel > 0 }
-    }
+    check_length_edge("if b.len() == 8 { b[7] } else { 0 }",true)?
+}
+
+test "an inclusive lower bound on length covers the read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() >= 8 { b[7] } else { 0 }",true)?
+}
+
+test "a strict lower bound on length covers the read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() > 7 { b[7] } else { 0 }",true)?
+}
+
+test "returning on short inputs covers the fallthrough read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() < 8 { return 0 }; b[7]",true)?
+}
+
+test "the short input edge leaves the read uncovered" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() < 8 { b[7] } else { 0 }",false)?
+}
+
+test "the length of another slice leaves the read uncovered" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if other.len() != 8 { return 0 }; b[7]",false)?
+}
+
+test "an alternative to the length check leaves the read uncovered" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() >= 8 || other.len() == 0 { b[7] } else { 0 }",false)?
 }
 
 test "a claimed ninth byte must follow from the incoming edge even with a fresh certificate" provide {
@@ -1022,7 +1056,7 @@ test "a claimed ninth byte must follow from the incoming edge even with a fresh 
     assert plan.sites.len() == 1
     let requests = selected_requests(image,0,plan)?
     let fake = SafetyProof { frame: 0, support: [], plan, requests, certificate: [] }
-    fake.certificate = oath.proof.module_cert(safety_spec(src,image,fake)?,oath.prover.safety_proofs(1)?) ?? []
+    fake.certificate = safety_certificate(safety_spec(src,image,fake)?) ?? []
     assert fake.certificate.len() == 0
 }
 
@@ -1052,7 +1086,7 @@ test "simultaneous authorization rejects one unsafe site, a second byte and a re
     // The total helper now yields a full-width word, so the extra guard
     // has a statement. Reframe the proof and require the core to reject it.
     let wrong = safety_spec(src,image,extra)?
-    assert (try oath.proof.module_cert(wrong,oath.prover.safety_proofs(extra.requests.len())?)) is .Err
+    assert (try safety_certificate(wrong)) is .Err
     extra.certificate = []
     assert (try authorize_safety(src,unsafe_bytes.view_of(),0,extra)) is .Err
     let hidden = safety_image(dst.view_of())?
@@ -1119,7 +1153,7 @@ test "kernel rejects a forged overflow bound even with a newly constructed certi
     let src = p.module.bytes.view_of()
     let image = safety_image(src)?
     let flow = safety_flow(p.module,0)?
-    let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+    let .Some(plan) = oath.ranges.propose(flow) else { assert false; return }
     assert plan.sites.len() == 0
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
@@ -1130,7 +1164,7 @@ test "kernel rejects a forged overflow bound even with a newly constructed certi
     let requests = selected_requests(image,0,plan)?
     let fake = SafetyProof { frame: 0, support: [], plan, requests, certificate: [] }
     let spec = safety_spec(src,image,fake)?
-    assert (try oath.proof.module_cert(spec,oath.prover.safety_proofs(1)?)) is .Err
+    assert (try safety_certificate(spec)) is .Err
 }
 
 test "safety arithmetic covers division remainder shifts products differences and signed minima" provide {
@@ -1195,7 +1229,7 @@ test "strict branch differences survive an affine update and must follow from ev
 } {
     let p = compile("fn f(x: u32, y: u32) -> u32 { if x < y { y - (x + 1) } else { 0 } }","f")?
     let flow = safety_flow(p.module,0)?
-    let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+    let .Some(plan) = oath.ranges.propose(flow) else { assert false; return }
     let used = false
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
@@ -1210,9 +1244,9 @@ test "strict branch differences survive an affine update and must follow from ev
     }
     assert used
     let c = conditions(flow,plan)?
-    let m = oath.surface.Module { entries: [safety_definition("flow",c.flow)?,safety_statement("closed",0)?] }
-    let bodies = oath.prover.safety_proofs(1)?
-    let _ = oath.proof.verify_module(m,[bodies[0].clone()])?
-    plan.heads[0].differences.push(oath.prover.Difference { lower: 0, upper: 1, gap: 1 })
+    let m = safety_module(sha(blood.codec.pack(plan).view_of()),Conditions { flow: c.flow.clone() },[])?
+    let certificate = safety_certificate(m)?
+    let _ = check_safety_module(m,certificate.view_of())?
+    plan.heads[0].differences.push(oath.ranges.Difference { lower: 0, upper: 1, gap: 1 })
     assert (try conditions(flow,plan)) is .Err
 }

@@ -1,0 +1,6 @@
+namespace example
+@oath
+@export("run_start")
+pub fn run_start(r: u32) -> u32 requires r <= 100 {
+    r & 0xffffu32
+}

@@ -1,0 +1,70 @@
+/// Independent consumer checks for each published ecosystem project.
+namespace integration
+
+priv fn inventory(name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, std.NotFound, std.json.Bad, bootstrap.Error, playback.Error }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-inventory")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let exe = installed()?
+    let (src,function,mode) = playback.example(name)
+    let (entry,selected,pin) = bootstrap.pinned(name)?
+    assert function == entry && selected == mode
+    let checked = playback.compare_goals(name,dir)?
+    let saved = std.json.Value.parse(std.sys.Fs.read_text("$dir/$name.txt")?)?
+    assert saved.get("targets")?.at(0)? == checked
+    assert checked.get("oath_hash")?.as_str() == .Some(pin.clone())
+    let diagnosis = target(exe,".",["diagnose",src.clone(),function.clone(),"--mode",mode.clone(),"--expect-oath",pin.clone()])?
+    assert playback.valid_goals(name,diagnosis)? && diagnosis.get("plan")? == checked.get("plan")?
+    assert diagnosis.get("oath_hash")? == checked.get("oath_hash")?
+    let args: Vec<str> = ["--mode",mode.clone(),"--expect-oath",pin.clone(),"--budget","0"]
+    let request: Vec<str> = ["check",src.clone(),function.clone(),"--out","$dir/entry.oks"]
+    request.append_move(args.clone())
+    let plan = target(exe,".",move request)?
+    assert plan.get("plan")? == checked.get("plan")? && plan.get("plan")?.as_str() == .Some(file_sha256("$dir/entry.oks")?)
+    let statement = std.sys.Fs.read("$dir/entry.oks")?
+    let cost = final_job(checked)?.get("total")?
+    let ticks = cost.get("ticks")?.as_u64() ?? fail std.Malformed { at: 1 }
+    let limit = playback.limit(name)?
+    assert ticks > 0 && ticks <= limit.ticks
+    let rows = cost.get("rows")?.as_u64() ?? fail std.Malformed { at: 2 }
+    assert rows > 0 && rows <= limit.rows
+    assert cost.get("oks")?.as_u64() == .Some(statement.len()) && statement.len() <= limit.oks
+    for (ext,format) in [("okp",oath.declarative.Format.OKP1),("okc",.OKC1)] {
+        let path = "$dir/entry.$ext"
+        let prove: Vec<str> = ["prove",src.clone(),function.clone(),"--out",path.clone()]
+        prove.append_move(args.clone())
+        let fresh = target(exe,".",move prove)?
+        assert fresh.get("plan")? == plan.get("plan")? && fresh.get("oath_hash")? == checked.get("oath_hash")?
+        let job = final_job(fresh)?
+        assert job.get("format")?.as_str() == .Some(if ext == "okp" { "OKP1/D" } else { "OKC1/D" })
+        assert job.get("certificate")?.as_str() == .Some(file_sha256(path)?)
+        let bill = job.get("total")?
+        for field in ["rows","ticks","oks"] { assert bill.get(field)? == cost.get(field)? }
+        let proof = std.sys.Fs.read(path)?
+        assert bill.get(ext)?.as_u64() == .Some(proof.len())
+        if ext == "okp" { assert proof.len() <= limit.okp }
+        replay_exact(statement.view_of(),proof.view_of(),format,ticks)?
+    }
+}
+
+test "Check and diagnose the pinned varint byte count" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} { inventory("varint_len")? }
+
+test "Check and diagnose the pinned capacity thresholds" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} { inventory("slots_of")? }
+
+test "Check and diagnose the pinned packet sample count" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} { inventory("frame_samples")? }
+
+test "Check and diagnose the pinned format columns" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} { inventory("value_size")? }
+
+test "Check and diagnose the pinned integer logarithm" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} { inventory("ilog")? }

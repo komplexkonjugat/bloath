@@ -1,7 +1,7 @@
 namespace oath
 
 test "the verifier cannot call diagram search and the kernel exposes only oath_kernel" provide { std.sys.SystemFs } {
-    for package in ["oath","proofcli","proof","kernel"] {
+    for package in ["oath","proofcli","declarative","kernel"] {
         let manifest = blood.drive_core.pkg_decode(std.sys.Fs.read_text("$package/package.blood")?)?
         assert !manifest.deps.any(|d| d.name == "oath_prover")
         assert !manifest.test_deps.any(|d| d.name == "oath_prover")
@@ -24,11 +24,14 @@ test "the CLI package matches VERSION and workspace members have valid versions"
     let workspace = blood.drive_core.pkg_workspace_decode(std.sys.Fs.read_text("workspace.blood")?)?
     assert workspace.toolchain == blood.BLOOD_VERSION
     assert blood.drive_core.lock_version_satisfies_floor(VERSION, VERSION)
-    for package in ["oath", "kernel", "proof", "proofcli", "prover", "examples", "integration"] {
+    for package in ["oath", "kernel", "declarative", "proofcli", "prover", "math", "e2ev", "integration"] {
         let manifest = blood.drive_core.pkg_decode(std.sys.Fs.read_text("$package/package.blood")?)?
         assert blood.drive_core.lock_version_satisfies_floor(manifest.version,manifest.version)
         if package == "oath" { assert manifest.version == VERSION }
-        if package == "examples" { assert manifest.toolchain == workspace.toolchain }
+    }
+    for name in ["frame_samples","ilog","slots_of","value_size","varint_len"] {
+        let text = std.sys.Fs.read_text("release-examples/ecosystem/$name/package.blood")?
+        assert blood.drive_core.pkg_decode(text)?.toolchain == workspace.toolchain
     }
 }
 
@@ -40,167 +43,4 @@ test "version flags belong to the invoked program" {
     assert !version_request(["run", "app.main", "--", "--version"])
     assert !version_request(["tool.blood", "--version"])
     assert !version_request(["prove", "-V"])
-}
-
-test "proof commands distinguish marked targets and named replay" {
-    let .Some(a) = options(["prove", "--json"]) else { assert false; return }
-    assert a.file == "." && a.target == "" && a.json
-    let .Some(b) = options(["prove", "p.blood", "p.f", "--budget", "0", "--cache", "out"]) else { assert false; return }
-    assert b.target == "p.f" && b.budget == 0 && b.cache == .Some("out")
-    let .Some(c) = options(["replay", ".", "p.f", "p.oath", "--json"]) else { assert false; return }
-    assert c.evidence == .Some("p.oath") && c.json
-    assert options(["check", "."]) is .None
-    assert options(["prove", ".", "--out", "ambiguous.oath"]) is .None
-    assert options(["prove", ".", "f", "--out", "--json"]) is .None
-    assert options(["prove", ".", "f", "--budget", "200001"]) is .None
-    assert options(["prove", ".", "f", "--budget", "0", "--budget", "1"]) is .None
-    assert options(["replay", ".", "f", "--json"]) is .None
-    assert options(["replay", ".", "f", "in.oath", "--budget", "10"]) is .None
-    assert options(["prove",".","f","--dump-obligations"]) is .Some(Options { obligations: true })
-    assert options(["prove",".","f","--proof","p.proof","--budget","0","--cache","c"]) is .Some(Options { attachment: .Some("p.proof") })
-    assert options(["prove",".","--proof","p.proof"]) is .Some(Options { target: "", attachment: .Some("p.proof") })
-    assert options(["prove",".","--dump-obligations"]) is .None
-    assert options(["prove",".","f","--proof","p.proof","--dump-obligations"]) is .None
-    assert options(["prove",".","f","--dump-obligations","--proof","p.proof"]) is .None
-    assert options(["replay",".","f","p.okp","--proof","p.proof"]) is .None
-    assert options(["replay",".","f","p.okp","--dump-obligations"]) is .None
-    assert options(["prove",".","f","--proof","p.proof","--proof","q.proof"]) is .None
-    let flags: Vec<str> = ["--oath","s.oath","--expect-oath","abc"]
-    let named: Vec<str> = ["prove",".","f"]
-    named.append_move(flags.clone())
-    named.append_move(["--dump-obligations","--json"])
-    assert options(named) is .Some(Options { frozen: .Some("s.oath"), expected: .Some("abc"), json: true, obligations: true })
-    let explicit: Vec<str> = ["replay",".","f","test.okp"]
-    explicit.append_move(move flags)
-    assert options(explicit) is .Some(Options { evidence: .Some("test.okp"), expected: .Some("abc") })
-    let pairs: Vec<Vec<str>> = [["--oath","q.oath"],["--expect-oath","other"],["--proof","p.proof"],["--cache","cache"]]
-    for pair in pairs {
-        let args = explicit.clone()
-        args.append_move(pair.clone())
-        assert options(args) is .None
-    }
-    assert options(["prove",".","--oath","s.oath"]) is .None
-    assert options(["prove",".","f","--expect-oath","abc"]) is .None
-    assert options(["prove",".","f","--dump-obligations","--budget","0"]) is .None
-    assert options(["prove",".","f","--out","one.okp","--emit-bir"]) is .Some(Options { emit_bir: true })
-    assert options(["prove",".","f","--emit-bir"]) is .None
-    assert options(["prove",".","f","--out","one.bir","--emit-bir"]) is .None
-    assert options(["replay",".","f","one.okp","--emit-bir"]) is .None
-}
-
-test "a cache hit needs valid evidence and a miss never claims an output" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let p = compile("fn id(x: u8) -> u8 ensures { r => r == x } { x }", "id")?
-    let dir = blood.drive_core.scratch_work_dir("oath-cache")?
-    defer { std.os.remove_all(dir) ?? () }
-    let opt = Options { file: "a.blood", target: "id", cache: .Some(dir.clone()), budget: 0 }
-    let miss = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert (try run(p, opt, mut miss)) is .Err(_)
-    assert miss.evidence == "" && !miss.cached
-    let r = Report { file: opt.file.clone(), target: opt.target.clone() }
-    opt.budget = MAX_SEARCH
-    let first_ok = run(p, opt, mut r)?
-    assert first_ok is .Proved { .. }
-    let path = r.evidence.clone()
-    assert path.ends_with(".okp") && std.sys.Fs.exists(path)? && std.sys.Fs.exists(peer(path))? && !r.cached
-    opt.budget = 0
-    opt.output = .Some("$dir/copy.oath")
-    let hit = Report { file: opt.file.clone(), target: opt.target.clone() }
-    let hit_ok = run(p, opt, mut hit)?
-    assert hit_ok is .Proved { .. }
-    assert hit.cached && hit.evidence == "$dir/copy.oath"
-    assert std.sys.Fs.exists(hit.evidence)?
-    let e = generate(p,MAX_SEARCH)?
-    let m = parse_spec(e.spec.view_of())?
-    let raw = oath.proof.open_graph_certificate(e.body.view_of())?
-    let x = oath.proof.expand_streams(raw)?
-    let forged = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs.clone()
-    forged[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
-    assert (try oath.proof.module_cert(m,forged)) is .Err(_)
-    let bad_bytes = e.body.clone()
-    let stop = bad_bytes.len()-32
-    bad_bytes[stop-2] ^= 1
-    let sum = std.crypto.sha256(bad_bytes.view_of()[0..stop])
-    for i in 0..32 { bad_bytes[stop+i] = sum[i] }
-    std.sys.Fs.write_atomic(path,bad_bytes.view_of())?
-    let bad = Report { file: opt.file.clone(), target: opt.target.clone() }
-    let .Err(error) = try run(p,opt,mut bad) else { assert false; return }
-    assert error.why != "" && !bad.cached && bad.evidence == ""
-    std.sys.Fs.write_atomic(path,e.body.view_of())?
-    std.sys.Fs.write_atomic(peer(path),"truncated")?
-    let bad2 = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert (try run(p,opt,mut bad2)) is .Err(_)
-    std.sys.Fs.write_atomic(peer(path),e.spec.view_of())?
-    std.sys.Fs.write_atomic(path, "corrupt")?
-    let broken = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert (try run(p, opt, mut broken)) is .Err(_)
-    assert !broken.cached && broken.evidence == ""
-}
-
-test "the negative cache stores only evaluator-confirmed counterexamples" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let p = compile("fn f(x: u8) -> u8 { x + 1 }","f")?
-    let dir = blood.drive_core.scratch_work_dir("oath-negative")?
-    defer { std.os.remove_all(dir) ?? () }
-    let opt = Options { file: "a.blood", target: "f", cache: .Some(dir.clone()) }
-    let r = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert run(p,opt,mut r)? is .Refuted(Violation { trap: "integer_overflow", .. })
-    assert r.evidence.ends_with(".ocv") && !std.sys.Fs.exists(peer(r.evidence))?
-    opt.budget = 0
-    let cached = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert run(p,opt,mut cached)? is .Refuted && cached.cached
-    let false_input = encode(p.key,move Claim.Violation([0]))
-    std.sys.Fs.write_atomic(r.evidence,false_input.view_of())?
-    let bad = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert (try run(p,opt,mut bad)) is .Err(_) && !bad.cached
-}
-
-test "a marked batch reports every target even on failure" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let dir = blood.drive_core.scratch_work_dir("oath-batch")?
-    defer { std.os.remove_all(dir) ?? () }
-    let src = "@oath fn unsupported(x: i64) -> i64 { x }\n@oath fn bad() -> u8 ensures { r => r == 1 } { 0 }\n@oath fn ok(x: bool) -> bool { x }\n"
-    let input = standalone(src, dir)?
-    let tool = test_compiler(dir)?
-    let opt = Options { file: "a.blood" }
-    let reports = verify_batch(mut tool, input, "$dir/db", opt, input.select(.Verify)?)
-    assert reports.len() == 3
-    assert reports[0].code() == 2 && reports[0].reason != ""
-    assert reports[1].code() == 1 && reports[1].counterexample is .Some
-    assert reports[2].code() == 0 && reports[2].proof is .Some
-}
-
-test "a shared checkout links each marked entry independently" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let dir = blood.drive_core.scratch_work_dir("oath-shared")?
-    defer { std.os.remove_all(dir) ?? () }
-    let src = "namespace p\n@oath fn f(x: u8) -> u8 requires x < 4 { x + 1 }\n@oath fn g(x: u8) -> u8 { f(x) }\n@oath fn h(x: u8) -> u8 { x * x }"
-    let input = standalone(src, dir)?
-    let tool = test_compiler(dir)?
-    let roots = input.select(.Verify)?
-    let batch = tool.prepare(input, "$dir/group", roots)?
-    defer batch.read.cs.close()
-    assert batch.products.len() == 3
-    let entry = tool.link(mut batch, "p.f", LinkOptions { single_file: true })?
-    let single = tool.checkout(input, "$dir/alone", "p.f")?
-    assert entry.key == single.key && entry.sources.len() == 1
-    let client = tool.link(mut batch, "p.g", LinkOptions { single_file: true })?
-    assert client.sources.len() == 2 && refutation(client)?.trap == "requires_violation"
-    let opt = Options { file: "a.blood" }
-    let reports = verify_batch(mut tool, input, "$dir/batch", opt, roots)
-    assert reports.len() == 3
-    assert reports[0].code() == 0 && reports[0].proof is .Some(Statistics { admitted: "4", .. })
-    assert reports[1].code() == 1 && reports[1].counterexample is .Some(Violation { trap: "requires_violation", .. })
-    assert reports[2].code() == 1
-    assert reports[2].counterexample is .Some(Violation { trap: "integer_overflow", at: Location { function: "p.h", expression: "x * x", .. }, .. })
-}
-
-test "a compiler refusal leaves the other marked verdicts visible" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let dir = blood.drive_core.scratch_work_dir("oath-refused")?
-    defer { std.os.remove_all(dir) ?? () }
-    // Blood statically rejects this call. There is no linked BIR to replay.
-    let src = "namespace p\n@oath fn f(x: u8) -> u8 requires x > 0 { x - 1 }\n@oath fn g() -> u8 { f(0) }\n"
-    let input = standalone(src, dir)?
-    let tool = test_compiler(dir)?
-    let opt = Options { file: "a.blood" }
-    let reports = verify_batch(mut tool, input, "$dir/db", opt, input.select(.Verify)?)
-    assert reports.len() == 2
-    assert reports[0].proof is .Some(Statistics { admitted: "255", .. })
-    assert reports[1].code() == 2 && reports[1].reason.contains("contract_violation_static")
 }

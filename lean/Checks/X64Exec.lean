@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.X64Machine
 
 /- Machine-code fixtures run in the compiled suite without access to an

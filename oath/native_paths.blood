@@ -1,0 +1,407 @@
+/// Follow the decoded edges, including return temporaries and the cleanup
+/// blocks through which Blood routes early exits. A repeated block or
+/// recursive call continues in its exact register, slot and caller state.
+namespace oath
+
+@derive(Copy)
+enum NativePath {
+    Pending
+    Cut(u64)
+    Excluded
+    Written(u64,u64)
+    Normal(u64)
+    Fail(u64,u64)
+    Trap(compiler.BirTrapKind,bool)
+    Choice { condition: u32, no: u64, yes: u64 }
+}
+
+priv fn Boundary.path(mut b: Boundary, move exit: NativePath) -> u64 fails { Problem } {
+    let id = b.paths.len()
+    if id >= oath_kernel.CAP { fail Problem { why: "native path limit" } }
+    b.paths.push(move exit)
+    id
+}
+
+priv fn Boundary.returned(mut b: Boundary, f: compiler.BirFunction, id: u64) -> u64 fails { Problem } {
+    let bad = Problem { why: "invalid native return" }
+    if b.values[id].ty != f.return_type { fail bad }
+    if f.fails is .None { return b.path(.Normal(id))? }
+    let .Tagged { arms, .. } = b.values[id].data else { fail bad }
+    if arms.len() != 1 || arms[0].fields.len() != 1 { fail bad }
+    let tag = arms[0].tag
+    let value = arms[0].fields[0]
+    b.path(if tag == 0 { .Normal(value) } else { .Fail(tag,value) })?
+}
+
+priv fn Boundary.switch_path(mut b: Boundary, p: Program, frame: Frame, bits: Vec<u32>,
+                             cases: Vec<compiler.BirSwitchCase>, fallback: u32, depth: u64) -> u64 fails { Problem }
+{
+    let edges: Vec<(u32,u32)> = []
+    let seen = Set.new<u64>()
+    let last = fallback
+    for arm in cases {
+        if arm.case > maximum(bits.len()) || !seen.insert(arm.case) { fail Problem { why: "invalid switch arm" } }
+        let lit = b.d.digits(arm.case,bits.len())
+        let condition = b.same(bits,lit)
+        if condition == b.bit(true) { last = arm.block; break }
+        if condition != b.bit(false) { edges.push((condition,arm.block)) }
+    }
+    let result = b.walk(p,frame.clone(),last,depth+1)?
+    for i in 0..edges.len() {
+        let (condition,target) = edges[edges.len()-1-i]
+        let yes = b.walk(p,frame.clone(),target,depth+1)?
+        result = b.path(.Choice { condition, no: result, yes })?
+    }
+    result
+}
+
+// Reject a later branch into a denial block even if it copied the final
+// clause's origin. The entry prefix is confined to the written requirements.
+priv fn requirement_prefix(f: compiler.BirFunction, source: Source, frame: Frame) -> bool {
+    for i in 0..frame.checked+1 { if source.checks[i].promise { return false } }
+    for id in frame.active {
+        for inst in f.blocks[id.to_u64()].insts {
+            let .Some(origin) = inst.origin else { continue }
+            let span = source.spans.get_cloned(origin.to_u64()) ?? return false
+            let found = for i in 0..frame.checked+1 {
+                let clause = source.checks[i]
+                if span.rel_lo >= clause.offset &&
+                   span.rel_lo.to_u64()+span.len.to_u64() <= clause.offset.to_u64()+clause.len.to_u64() {
+                    break true
+                }
+            } else { false }
+            if !found { return false }
+        }
+    }
+    true
+}
+
+priv fn Boundary.branch(mut b: Boundary, p: Program, move frame: Frame, block: compiler.BirBlock,
+                        reg: u32, yes_bb: u32, no_bb: u32, depth: u64) -> u64 fails { Problem } {
+    let m = p.module
+    let f = m.functions[frame.function.to_u64()].function
+    let bad = Problem { why: "invalid branch or missing outer contract guard" }
+    let bits = b.word(m,read(frame.regs,reg)?)?
+    if bits.len() != 1 || no_bb.to_u64() >= f.blocks.len() { fail bad }
+    let condition = bits[0]
+    let denied = frame.clone()
+    let failure = f.blocks[no_bb.to_u64()]
+    let source = p.sources[frame.function.to_u64()]
+    if failure.term is .Trap { kind, origin } && (kind is .RequiresViolation | .EnsuresViolation) {
+        // A short-circuit clause ends at its join. A stacked clause can
+        // only reject after passing every preceding test on this path.
+        if failure.insts.len() != 0 || !source.matches_clause(frame.checked,kind,origin,block,reg) { fail bad }
+        if kind is .RequiresViolation && frame.incoming is .None {
+            if !entry_requirement(f,source,no_bb,origin,block.id,frame.checked) ||
+               !requirement_prefix(f,source,frame) { fail bad }
+        }
+        denied.rejecting = true
+        frame.checked += 1
+    }
+    if condition == b.bit(true) { return b.walk(p,move frame,yes_bb,depth+1)? }
+    if condition == b.bit(false) { return b.walk(p,move denied,no_bb,depth+1)? }
+    let yes = b.walk(p,move frame,yes_bb,depth+1)?
+    let no = b.walk(p,move denied,no_bb,depth+1)?
+    b.path(.Choice { condition, no, yes })?
+}
+
+fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, depth: u64, start: u64 = 0)
+    -> u64 fails { Problem }
+{
+    let f = p.module.functions[frame.function.to_u64()].function
+    let bad = Problem { why: "invalid or oversized native path" }
+    if target.to_u64() >= f.blocks.len() { fail bad }
+    // A traversal limit is never a successful base case. The obligation
+    // must exclude every input that can reach an unfinished continuation.
+    if depth >= 192 { return b.path(.Pending)? }
+    let cut = start == 0 && b.enter_cut(mut frame,target)
+    let block = f.blocks[target.to_u64()]
+    if block.id != target || start > block.insts.len() { fail bad }
+    b.work += 1
+    if b.work > oath_kernel.CAP { fail bad }
+    let checks: Vec<NativeGuard> = []
+    for i in start..block.insts.len() {
+        b.work += 1
+        if b.work > oath_kernel.CAP { fail bad }
+        let inst = block.insts[i]
+        if inst.op is .Call { callee, dst, args } {
+            if inst.ownership is .Some { fail bad }
+            frame.block = target
+            frame.offset = i+1
+            let result = b.invoke(p,move frame,callee,dst,args,mut checks,depth)?
+            return b.guarded(checks,result,cut)?
+        }
+        b.instruction(p.module,mut frame,inst,mut checks)?
+    }
+    let next = match block.term {
+        .Jump { target: dest } => b.walk(p,move frame,dest,depth+1)?
+        .Branch { cond, then_bb, else_bb, .. } => b.branch(p,move frame,block,cond,then_bb,else_bb,depth)?
+        .Switch { discr, discr_ty, cases, default_bb } => {
+            let id = read(frame.regs,discr)?
+            if p.module.types[b.values[id].ty.to_u64()] != (compiler.BirTypeNode.Scalar { scalar: discr_ty }) ||
+               !compiler.is_int(discr_ty) || compiler.is_signed_int(discr_ty) { fail bad }
+            let bits = b.word(p.module,id)?
+            b.switch_path(p,frame,bits,cases,default_bb,depth)?
+        }
+        .Return { value, .. } => {
+            let id = read(frame.regs,value)?
+            if frame.checked != p.sources[frame.function.to_u64()].checks.len() ||
+               b.values[id].ty != f.return_type { fail bad }
+            b.require_valid(p,id,mut checks)?
+            if frame.incoming is .Some(index) { b.resume(p,index,id,depth)? }
+            else {
+                let exit = b.returned(f,id)?
+                for param in f.params {
+                    if !(param.convention is .Inout) { continue }
+                    let written = read(frame.slots,param.slot)?
+                    b.require_valid(p,written,mut checks)?
+                    exit = b.path(.Written(written,exit))?
+                }
+                exit
+            }
+        }
+        .Trap { kind, .. } => {
+            if (kind is .RequiresViolation | .EnsuresViolation) && !frame.rejecting { fail bad }
+            b.path(.Trap(kind,kind is .RequiresViolation && frame.rejecting && frame.incoming is .None))?
+        }
+        .Interrupt => fail bad
+    }
+    b.guarded(checks,next,cut)?
+}
+
+// Forget the completed part of the current iteration at a repeated
+// header. Only live caller links count for recursion: a suspended caller
+// can be resumed on several independent return paths.
+priv fn Boundary.enter_cut(b: Boundary, mut frame: Frame, target: u32) -> bool {
+    for i in 0..frame.active.len() {
+        if frame.active[i] != target { continue }
+        frame.active.truncate(i+1)
+        return true
+    }
+    frame.active.push(target)
+    if target != 0 { return false }
+    let caller = frame.incoming
+    while caller is .Some(i) {
+        let suspended = b.callers[i].frame
+        if suspended.function == frame.function { return true }
+        caller = suspended.incoming
+    }
+    false
+}
+
+priv fn Boundary.guarded(mut b: Boundary, checks: Vec<NativeGuard>, result: u64, cut: bool) -> u64 fails { Problem } {
+    let next = result
+    // The first failing instruction wins, before the terminator and any
+    // later guards. A failed operation is never a ResultOf error.
+    for i in 0..checks.len() {
+        let guard = checks[checks.len()-1-i]
+        let no = b.path(.Trap(guard.kind,false))?
+        next = b.path(.Choice { condition: guard.pass, no, yes: next })?
+    }
+    if cut { b.path(.Cut(next))? } else { next }
+}
+
+priv fn Boundary.execute(mut b: Boundary, p: Program) -> u64 fails { Problem } {
+    let f = p.module.functions[0].function
+    let frame = native_frame(p.module,0)
+    let o = b.bit(true)
+    let z = b.bit(false)
+    let admitted = o
+    for i in 0..f.params.len() {
+        let param = f.params[i]
+        let raw = b.d.add(.Var(i.to_u16()))
+        let id = b.input(p.module,param.ty,raw)?
+        let valid = b.valid(p,id)?
+        if valid != o { admitted = b.pick(admitted,z,valid) }
+        frame.slots[param.slot.to_u64()] = .Some(id)
+    }
+    let yes = b.walk(p,move frame,0,0)?
+    if admitted == o { return yes }
+    // Both programs have the same nominal signature and predicate. Only
+    // the incoming value restricts the domain, never a constructed value.
+    let no = b.path(.Excluded)?
+    b.path(.Choice { condition: admitted, no, yes })?
+}
+
+@derive(Copy)
+priv struct Observed { safe: u32, exit: u32, trace: Option<u32> = .None }
+
+priv fn Boundary.progress(mut b: Boundary, trace: u32) -> Observed {
+    let fold = b.d.progress(trace)
+    Observed { safe: b.d.add(.Left(fold)), exit: b.d.add(.Right(fold)), trace: .Some(trace) }
+}
+
+// Keep the full safety/exit pair on the stopping arm. If both arms
+// continue, the stopping arm itself contains its independently checked
+// fold. No comparison of source loop shapes or induction hints is used.
+priv fn Boundary.choice(mut b: Boundary, condition: u32, a: Observed, c: Observed) -> Observed {
+    if c.trace is .Some(rest) {
+        let stop = b.d.add(.Fork(a.safe,a.exit))
+        let trace = b.d.transition(condition,stop,rest)
+        return b.progress(trace)
+    }
+    if a.trace is .Some(rest) {
+        let stop = b.d.add(.Fork(c.safe,c.exit))
+        let more = b.flip(condition)
+        let trace = b.d.transition(more,stop,rest)
+        return b.progress(trace)
+    }
+    let safe = if a.safe == c.safe { a.safe } else { b.d.add(.Select(condition,a.safe,c.safe)) }
+    Observed { safe, exit: b.d.add(.Select(condition,a.exit,c.exit)) }
+}
+
+priv fn Boundary.encode_values(mut b: Boundary) -> Vec<u32> {
+    let trees: Vec<u32> = []
+    for v in b.values {
+        let tree = match v.data {
+            .Raw(raw) => if b.expanded.get_view(raw) is .Some(bits) { b.d.pack(bits) } else { raw }
+            .Digits(bits) => b.d.pack(bits)
+            .Window(w) => {
+                let offset = b.d.pack(w.base)
+                let length = b.d.pack(w.length)
+                let address = b.d.add(.Fork(w.storage,offset))
+                b.d.add(.Fork(address,length))
+            }
+            .Product(fields) => b.d.pack([trees[i] for i in fields])
+            .Tagged { bits, arms } => {
+                let tag = b.d.pack(bits)
+                let body = b.d.add(.Nil)
+                for i in 0..arms.len() {
+                    let arm = arms[i]
+                    let payload = b.d.pack([trees[j] for j in arm.fields])
+                    if i == 0 { body = payload; continue }
+                    let lit = b.d.digits(arm.tag,bits.len())
+                    let take = b.same(bits,lit)
+                    body = b.d.add(.Select(take,body,payload))
+                }
+                b.d.add(.Fork(tag,body))
+            }
+        }
+        trees.push(tree)
+    }
+    trees
+}
+
+priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
+    let trees = b.encode_values()
+    let out: Vec<Observed> = []
+    let z = b.bit(false)
+    let o = b.bit(true)
+    // Nil means no exit (exhausted fold). Every exit is Fork(tag,payload).
+    // Normal uses z, Fail uses o = Fork(z,z). The remaining tags differ
+    // from o and each other in at least one child, independent of payload.
+    let trap = b.d.add(.Fork(o,z))
+    let written = b.d.add(.Fork(z,o))
+    let excluded = b.d.add(.Fork(o,o))
+    for path in b.paths {
+        let value = match path {
+            .Pending => b.progress(z)
+            .Cut(next) => {
+                let result = out[next]
+                let rest = result.trace ?? {
+                    let stop = b.d.add(.Fork(result.safe,result.exit))
+                    b.d.transition(z,stop,z)
+                }
+                let missing = b.d.add(.Fork(z,z))
+                let trace = b.d.transition(o,missing,rest)
+                b.progress(trace)
+            }
+            .Excluded => Observed { safe: o, exit: b.d.add(.Fork(excluded,z)) }
+            .Written(id,next) => {
+                let payload = b.d.add(.Fork(trees[id],out[next].exit))
+                Observed { safe: out[next].safe, exit: b.d.add(.Fork(written,payload)) }
+            }
+            .Normal(id) => Observed { safe: o, exit: b.d.add(.Fork(z,trees[id])) }
+            .Fail(index,id) => {
+                let digits = b.d.digits(index,8)
+                let error = b.d.pack(digits)
+                let payload = b.d.add(.Fork(error,trees[id]))
+                Observed { safe: o, exit: b.d.add(.Fork(o,payload)) }
+            }
+            .Trap(kind,allowed) => {
+                let digits = b.d.digits(compiler.trap_code(kind),8)
+                let code = b.d.pack(digits)
+                Observed { safe: if allowed { o } else { z }, exit: b.d.add(.Fork(trap,code)) }
+            }
+            .Choice { condition, no, yes } => b.choice(condition,out[no],out[yes])
+        }
+        out.push(value)
+    }
+    out
+}
+
+priv fn Boundary.exit_classes(b: Boundary) -> Vec<str> {
+    let names: Vec<str> = []
+    if b.paths.any(|p| p is .Normal) { names.push("Normal") }
+    if b.paths.any(|p| p is .Fail) { names.push("Fail") }
+    if b.paths.any(|p| p is .Trap) { names.push("Trap") }
+    names
+}
+
+fn native_typed(p: Program, q: Program, pinned: bool = false) -> oath.declarative.Linked fails { Problem } {
+    let a_types = typed_signatures(p,pinned)?
+    let b_types = typed_signatures(q,pinned)?
+    let bad = Problem { why: "native parameter, result or failure types differ" }
+    if a_types[0] != b_types[0] { fail bad }
+    // Inlining can remove a helper. A retained definition must keep its
+    // nominal signature even if its errors are handled inside the entry.
+    for i in 1..p.sources.len() {
+        for j in 1..q.sources.len() {
+            if p.sources[i].definition == q.sources[j].definition && a_types[i] != b_types[j] { fail bad }
+        }
+    }
+    if pinned && (try signed_interval(p,q,true)) is .Ok(job) { return move job }
+    if pinned && (try native_counts(p,q)) is .Ok(job) { return move job }
+    // A build uses the selected Library links, even for word recurrences.
+    // Keep the same checked shift obligation and bind both links and the
+    // reopened oath hash in NativeGoal.lower.
+    if pinned && (try pinned_shift(p,q)) is .Ok(job) { return move job }
+    let b = Boundary {}
+    let left = b.execute(p)?
+    let right = b.execute(q)?
+    let observations = b.observe()
+    let a = observations[left]
+    let c = observations[right]
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let safe = b.d.add(.Select(a.safe,z,c.safe))
+    let lhs = b.d.add(.Fork(safe,a.exit))
+    let rhs = b.d.add(.Fork(o,c.exit))
+    let root = b.d.add(.Equal(lhs,rhs))
+    let thresholds = b.thresholds(p,a.trace,true)
+    let goal = oath.declarative.Obligation { root, fragment: .Typed, thresholds }
+    let exits = b.exit_classes()
+    let job = native_link(p,q,.Reference,"typed inputs satisfying their declared invariants",
+        "equal exits and owner state, valid outputs; only an outer requires rejection may trap",move b.d,move goal)?
+    job.exits = move exits
+    job
+}
+
+fn native_contract(p: Program, safety: bool = false, pin: Option<str> = .None) -> oath.declarative.Linked fails { Problem } {
+    let _ = typed_signatures(p,safety && pin is .Some)?
+    if !safety && p.leaves.len() == 1 && (try native_range(p)) is .Ok(job) { return move job }
+    if !safety && (try signed_interval(p,p,false)) is .Ok(job) { return move job }
+    let b = Boundary {}
+    let entry = b.execute(p)?
+    let observations = b.observe()
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let safe = b.d.add(.Select(observations[entry].safe,z,o))
+    let root = b.d.add(.Equal(safe,o))
+    let thresholds = b.thresholds(p,observations[entry].trace,false)
+    let goal = oath.declarative.Obligation { root, fragment: .Typed, thresholds }
+    let exits = b.exit_classes()
+    // The safe component includes instruction guards, explicit traps,
+    // nested calls and exit checks. Only the entry's own requires rejection
+    // excludes an otherwise well-typed input.
+    let claim = if safety { "local safety: admitted executions terminate without traps, bounds violations or checked overflow" }
+        else { "admitted executions terminate without traps and satisfy contracts and invariants" }
+    let job = native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",claim,move b.d,move goal)?
+    if safety {
+        job.mode = "safety"
+        job.obligation.bind_subject = true
+        if pin is .Some(hash) { job.subject.linked.push(std.bytes.of_str("pinned:$hash")) }
+    }
+    job.exits = move exits
+    job
+}

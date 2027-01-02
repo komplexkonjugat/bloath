@@ -1,0 +1,210 @@
+namespace oath.declarative
+
+/// Fact references and import slots are zero-based. Tree/formula arguments
+/// are arena indices. The emitter infers binder indices from the sequent.
+@derive(Copy)
+pub enum Rule {
+    Import(u16)
+    Identity
+    Truth
+    Absurd
+    Refl
+    Disjoint
+    Compute
+    Unfold(u32)                     // (input, (left fold, right fold))
+    Project
+    Inject
+    Comprehension
+    Generalize(u16)
+    Instantiate(u16,u32)            // fact, argument
+    Witness(u16,u32)                // fact, witness
+    Eliminate(u16)
+    Discharge(u16)
+    Symmetry(u16)
+    Specialize(u16,u16,u32)         // fact, variable, argument
+    Congruence(u16,u32,u16)         // equation, tree context, variable
+    WitnessRelation(u16)
+    EliminateRelation(u16)
+    Cut(u16,u16)
+    Join(u16,u16)
+    Cases(u16,u16)
+    Apply(u16,u16)
+    Transitive(u16,u16)
+    Transport(u16,u16,u32,u16)      // equation, fact, predicate, variable
+    Induct(u16,u16,u32,u32)         // base, step, nil, fork(x,y)
+    Pair(u16,u16)
+}
+
+@derive(Copy)
+pub struct Inference { pub domain: u32, pub claim: u32, pub rule: Rule }
+
+/// A proposed proof in dependency order. Its last fact must prove the
+/// consumer's exact sequent. Only fresh job replay establishes that.
+pub struct Derivation { pub facts: Vec<Inference> = [] }
+
+pub fn Derivation.add(mut p: Derivation, domain: u32, claim: u32, rule: Rule) -> u16 {
+    let i = p.facts.len()
+    if i >= oath_kernel.CAP { return 65535 }
+    p.facts.push(Inference { domain, claim, rule })
+    i.to_u16()
+}
+
+priv struct Emitter {
+    l: Layout
+    plugs: Plugs = Plugs {}
+    sequents: Vec<(u16,u16)> = []
+}
+
+priv fn Emitter.infer(mut s: Emitter, d: Dag, x: Inference) -> Option<oath_kernel.WireRow> {
+    let a = s.l.local(d,x.domain) ?? return .None
+    let b = s.l.local(d,x.claim) ?? return .None
+    let pre = s.l.rows[a.to_u64()]
+    let goal = s.l.rows[b.to_u64()]
+    let r = oath_kernel.WireRow { op: 0, a, b }
+    match x.rule {
+        .Import(slot) => { r.op = 32; r.e = slot }
+        .Identity => r.op = 33
+        .Truth => r.op = 34
+        .Absurd => r.op = 35
+        .Refl => r.op = 36
+        .Disjoint => r.op = 37
+        .Compute => r.op = 38
+        .Unfold(tuple) => {
+            let arg = s.l.local(d,tuple) ?? return .None
+            let fold = s.l.rows.get_cloned(goal.a.to_u64()) ?? return .None
+            r.op = 38
+            r.e = s.plugs.emit(s.l,d,fold.c,goal.b,fold.d,arg) ?? return .None
+        }
+        .Project => r.op = 39
+        .Inject => r.op = 40
+        .Comprehension => r.op = 41
+        .Generalize(i) => { r.op = 48; r.c = i; r.e = goal.b }
+        .Instantiate(i,t) => {
+            let (_,old) = s.sequents.get_cloned(i.to_u64()) ?? return .None
+            let all = s.l.rows[old.to_u64()]
+            let arg = s.l.local(d,t) ?? return .None
+            r.op = 49
+            r.c = i
+            r.e = s.plugs.emit(s.l,d,all.a,b,all.b,arg) ?? return .None
+        }
+        .Witness(i,t) => {
+            let (_,old) = s.sequents.get_cloned(i.to_u64()) ?? return .None
+            let arg = s.l.local(d,t) ?? return .None
+            r.op = 50
+            r.c = i
+            r.e = s.plugs.emit(s.l,d,goal.a,old,goal.b,arg) ?? return .None
+        }
+        .Eliminate(i) => { r.op = 51; r.c = i; r.e = pre.b }
+        .Discharge(i) => { r.op = 52; r.c = i; r.e = goal.a }
+        .Symmetry(i) => { r.op = 53; r.c = i }
+        .Specialize(i,v,t) => {
+            let (left,right) = s.sequents.get_cloned(i.to_u64()) ?? return .None
+            let arg = s.l.local(d,t) ?? return .None
+            r.op = 54
+            r.c = i
+            r.e = s.plugs.emit(s.l,d,left,a,v,arg) ?? return .None
+            r.f = s.plugs.emit(s.l,d,right,b,v,arg) ?? return .None
+        }
+        .Congruence(i,t,v) => {
+            let (_,old) = s.sequents.get_cloned(i.to_u64()) ?? return .None
+            let eq = s.l.rows[old.to_u64()]
+            let body = s.l.local(d,t) ?? return .None
+            r.op = 55
+            r.c = i
+            r.e = s.plugs.emit(s.l,d,body,goal.a,v,eq.a) ?? return .None
+            r.f = s.plugs.emit(s.l,d,body,goal.b,v,eq.b) ?? return .None
+        }
+        .WitnessRelation(i) => { r.op = 56; r.c = i; r.e = goal.b }
+        .EliminateRelation(i) => { r.op = 57; r.c = i; r.e = pre.b }
+        .Cut(i,j) => { r.op = 64; r.c = i; r.d = j }
+        .Join(i,j) => { r.op = 65; r.c = i; r.d = j }
+        .Cases(i,j) => { r.op = 66; r.c = i; r.d = j }
+        .Apply(i,j) => { r.op = 67; r.c = i; r.d = j }
+        .Transitive(i,j) => { r.op = 68; r.c = i; r.d = j }
+        .Transport(i,j,t,v) => {
+            let (_,equation) = s.sequents.get_cloned(i.to_u64()) ?? return .None
+            let (_,old) = s.sequents.get_cloned(j.to_u64()) ?? return .None
+            let eq = s.l.rows[equation.to_u64()]
+            let body = s.l.local(d,t) ?? return .None
+            r.op = 69
+            r.c = i
+            r.d = j
+            r.e = s.plugs.emit(s.l,d,body,old,v,eq.a) ?? return .None
+            r.f = s.plugs.emit(s.l,d,body,b,v,eq.b) ?? return .None
+        }
+        .Induct(i,j,nil,pair) => {
+            let (context,base) = s.sequents.get_cloned(i.to_u64()) ?? return .None
+            let (hyps,step) = s.sequents.get_cloned(j.to_u64()) ?? return .None
+            let zero = s.l.local(d,nil) ?? return .None
+            let fork = s.l.local(d,pair) ?? return .None
+            let xy = s.l.rows[fork.to_u64()]
+            if context != a || xy.op != 2 { return .None }
+            let v = s.l.rows[xy.a.to_u64()].a
+            let right = s.l.rows[hyps.to_u64()].b
+            // Rule 70 uses a for the right substitution. The actual
+            // antecedent is inherited from the base fact.
+            r.op = 70
+            r.a = s.plugs.emit(s.l,d,b,right,v,xy.b) ?? return .None
+            r.c = i
+            r.d = j
+            r.e = s.plugs.emit(s.l,d,b,base,v,zero) ?? return .None
+            r.f = s.plugs.emit(s.l,d,b,step,v,fork) ?? return .None
+        }
+        .Pair(i,j) => { r.op = 71; r.c = i; r.d = j }
+    }
+    if (r.op >= 48 && r.c.to_u64() >= s.sequents.len()) ||
+       (r.op >= 64 && r.d.to_u64() >= s.sequents.len()) { return .None }
+    s.sequents.push((a,b))
+    .Some(r)
+}
+
+priv fn emit_frame(layout: Layout, d: Dag, p: Derivation, grants: u64)
+    -> Option<Vec<oath_kernel.WireRow>>
+{
+    let s = Emitter { l: layout.clone() }
+    let prefix = s.l.rows.len()
+    if p.facts.len() == 0 || p.facts.len()+prefix+grants+2 > oath_kernel.CAP { return .None }
+    let facts: Vec<oath_kernel.WireRow> = []
+    for x in p.facts {
+        let r = s.infer(d,x) ?? return .None
+        if s.l.rows.len()+s.plugs.rows.len()+p.facts.len()+grants+2 > oath_kernel.CAP {
+            return .None
+        }
+        facts.push(r)
+    }
+    let rows = s.l.rows.view_of()[prefix..].to_vec()
+    rows.append_move(move s.plugs.rows)
+    rows.append_move(move facts)
+    rows.push(oath_kernel.WireRow { op: 31, a: (p.facts.len()-1).to_u16() })
+    .Some(move rows)
+}
+
+/// Only candidates: private expressions, substitutions, facts, conclusion.
+pub fn Plan.emit(plan: Plan, d: Dag, proofs: Vec<Derivation>) -> Option<Vec<Vec<oath_kernel.WireRow>>> {
+    if proofs.len() != plan.layouts.len() { return .None }
+    let out: Vec<Vec<oath_kernel.WireRow>> = []
+    let total = 0u64
+    for m in plan.statement.modules {
+        for f in m.frames {
+            let i = out.len()
+            if i >= proofs.len() { return .None }
+            let rows = emit_frame(plan.layouts[i],d,proofs[i],f.grants.len()) ?? return .None
+            total += f.nodes.len()+f.grants.len()+1+rows.len()
+            if total > oath_kernel.ROW_CAP { return .None }
+            out.push(move rows)
+        }
+    }
+    if out.len() != proofs.len() { return .None }
+    .Some(move out)
+}
+
+fn Plan.prove(plan: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
+              proofs: Vec<Derivation>) -> Vec<u8> fails { CertFailure } {
+    let rows = plan.emit(d,proofs) ?? fail CertFailure.Seal
+    let proof = oath_kernel.encode_payloads(rows) ?? fail CertFailure.Seal
+    let job = plan.statement.job() ?? fail CertFailure.Seal
+    let checked = oath_kernel.check_job(job,actual,budget,job.consumer_pin.view_of(),proof.view_of(),|_leaf| false)
+    if checked is .Refused { fail CertFailure.Kernel }
+    if checked != .Accepted([]) { fail CertFailure.Seal }
+    move proof
+}

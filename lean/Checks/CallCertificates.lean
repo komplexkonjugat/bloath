@@ -1,5 +1,5 @@
 import Checks.Certificates
-import Oath.BIR.Generic.CallRefusal
+import Oath.BIR.Generic.CallRanking
 
 /- The consumer chooses clauses, the mathematical bodies, and a witness.
    The observations below independently follow the original linked code.
@@ -22,9 +22,10 @@ def idBool := nameBytes "oath_input:demo.id_bool2"
 def restricted :=
   {remaining with name := nameBytes "oath_input:restricted.remaining", witness := [5,0]
                   pre := Clause.join false {value := .le (.lit 5) (.input 0)} remaining.pre}
-def bisect := {double with name := nameBytes "oath_input:demo.bisect"}
-def split := {double with name := nameBytes "oath_input:demo.split"}
-def comparison : Recursion.Comparison := ⟨bisect,split.name,split.witness⟩
+def bisect := nameBytes "oath_input:demo.bisect"
+def splitName := nameBytes "oath_input:demo.split"
+def rise := nameBytes "oath_input:demo.rise"
+def field := nameBytes "oath_input:demo.field"
 
 def moveCases (wire : List Nat) := Certificates.moveCases wire 353 365
 
@@ -38,7 +39,7 @@ def callRows (wire : List Nat) (id : Nat) (calls rows : List Nat) :=
 def splitRows (wire ids : List Nat) (expected : Bool) :=
   let head := (wire.take 1154).set 473 (162 + 2 * ids.length)
   let edited := head ++ [ids.length] ++ ids.flatMap (fun i => [i,0]) ++ wire.drop 1159
-  callRows edited 1 [1,2] ids && (Recursion.recover edited split.name 128).isSome == expected
+  callRows edited 1 [1,2] ids && (Recursion.recover edited splitName 128).isSome == expected
 
 -- A mistyped argument leaves a well-framed request at the original call.
 def openAt (wire : List Nat) (site : Site) :=
@@ -114,60 +115,13 @@ def stationary (bytes : List Nat) (budget : Nat) :=
     decide (Recursion.first (values [2]) a.body.entry = some 2 ∧
       Recursion.first (fun _ => 2) a.body.step = some 2)
 
-theorem stationary_refused (ok : stationary bytes budget = true) (h : Checked m D) :
-    Recursion.Contract.validate recede bytes budget m = false ∧
+theorem stationary_refused (ok : stationary bytes budget = true) :
     ∃ a, Recursion.recover bytes recede.name budget = some a ∧
+      (∀ k, a.body.run .contract (values [2]) k = .fault) ∧
       ∀ rank post, ¬ Recursion.Progress .contract a.body (fun n => 0 < n) rank post := by
   obtain ⟨a,link,yes⟩ := (Option.any_eq_true ..).mp ok
   have yes := of_decide_eq_true yes
-  exact ⟨Recursion.Contract.refuse_depth h link (witness_represents (ns := [2]) rfl) rfl
-    (Recursion.unchanged yes.1 yes.2),a,link,
+  exact ⟨a,link,Recursion.unchanged yes.1 yes.2,
     fun _ _ => Recursion.nondecreasing (by decide) yes.2 (Nat.le_refl _)⟩
-
-open Oath Oath.Term in
-def rise : Bounded :=
-  ⟨nameBytes "oath_input:demo.rise",lam BIR.N (glob 194 ⋆ ♯0),
-    lam BIR.N (BIR.plus (BIR.numeral 1) ♯0),5⟩
-
-open Oath Oath.Term in
-def field : Bounded :=
-  ⟨nameBytes "oath_input:demo.field",rise.domain,lam BIR.N (BIR.numeral 1),5⟩
-
-theorem rise_spec : rise.Interprets (fun n => decide (n < 2^63)) (fun n => 1+n) := by
-  intro D l n
-  exact ⟨(Oath.Conv.root .beta).trans ((Oath.BIR.one l.bound _).conv.trans
-    (fits l.base (n := n) (.refl _) (k := 63) (.refl _))),
-    (Oath.Conv.root .beta).trans (l.base.add (.refl _) (.refl _))⟩
-
-theorem field_spec : field.Interprets (fun n => decide (n < 2^63)) (fun _ => 1) := by
-  intro D l n
-  exact ⟨(rise_spec l n).1,.root .beta⟩
-
-theorem refuse {c : Bounded} (spec : c.Interprets d f) (inside : d x = true)
-    (actual : Stopped bytes c.name x .frozen a) (wrong : a.exit ≠ .returned (.word (f x)))
-    (h : Checked m D) :
-    Recursion.Bounded.validate c bytes budget g m = false := by
-  obtain ⟨_,_,dec,sig,_,_,stop⟩ := actual
-  exact Recursion.Bounded.refuse h spec dec sig inside stop wrong
-
--- Match the intended continuation before changing just the guard or
--- projection. Coordinates of both calls are from the actual envelope.
-def inject (b : Recursion.Body) : Option Recursion.Body := do
-  if b.pair then
-    let .enter k e (.returned j (.num (.input 1,.lit 0))) := b.entry | none
-    return {b with entry := .enter k e (.returned j (.num (.input 0,.lit 0)))}
-  else
-    let .branch k c t (.enter j e (.guard _ (.fits .i64 (.add (.input 0) (.input 2))) u)) := b.step
-      | none
-    return {b with step := .branch k c t (.enter j e u)}
-
-def matchesFault (bytes : List Nat) (c : Bounded) (g : Oath.Graph) (m : Oath.Module)
-    (x wrong : Nat) (actual : Answer) :=
-  (Recursion.recover bytes c.name 128).any fun a =>
-    (inject a.body).any fun bad =>
-      Recursion.libraries g && Recursion.extensions m &&
-      Recursion.Bounded.rootsAt c g m (g.length-1) a.plan.signature bad &&
-      a.body.run .frozen (Bounded.inputs x) 2 == actual &&
-      bad.run .frozen (Bounded.inputs x) 2 == .returned wrong
 
 end Checks.CallCertificates

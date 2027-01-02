@@ -3,12 +3,19 @@
 /// every interval endpoint with the corresponding linked branch and denial.
 namespace oath
 
+@derive(Copy, Eq, bind.Pack, std.Json)
+struct Word { width: u64, signed: bool }
+
+fn Word.contains(w: Word, n: u64) -> bool {
+    w.width <= 64 && (!w.signed || w.width > 0) && n <= maximum(if w.signed { w.width-1 } else { w.width })
+}
+
 @derive(Copy, Eq, std.Json)
 struct Interval { lo: u64, hi: u64 }
 
 fn Interval.contains(d: Interval, x: u64) -> bool { d.lo <= x && x <= d.hi }
 
-fn Word.label(w: Word) -> str { if w.signed { "i64" } else if w.width == 1 { "bool" } else { "u${w.width}" } }
+fn Word.label(w: Word) -> str { if w.signed { "i${w.width}" } else if w.width == 1 { "bool" } else { "u${w.width}" } }
 
 @derive(Copy, Eq)
 struct Reference {
@@ -54,7 +61,7 @@ priv fn endpoint(tree: blood.Surface, id: blood.SurfaceExprId, w: Word, param: s
     fail bad
 }
 
-priv fn Trace.entry_denial(t: Trace, other: u64) -> bool {
+fn Trace.entry_denial(t: Trace, other: u64) -> bool {
     let edge = other
     if t.certificate.event(edge) is .Some(.Branch { condition, other: dest }) {
         if !(t.values[condition].expr is .Literal(0)) { return false }
@@ -123,12 +130,18 @@ fn Reference.witness(c: Reference, value: Option<u64>) -> u64 fails { Problem } 
     x
 }
 
-fn Reference.check_candidate(c: Reference, p: Program, t: Trace) fails { Problem } {
-    bind_spec(.Reference(c),p,t)?
-}
-
-fn Reference.candidate(c: Reference, p: Program, t: Trace) fails { Problem } {
-    let (input,result) = reference_abi(p,t)?
-    if input != c.input || result != c.result { fail Problem { why: "Blood reference and implementation ABIs differ" } }
-    if c.domain.lo > c.domain.hi || !input.contains(c.domain.hi) { fail Problem { why: "invalid reference domain" } }
+fn require_total_operations(t: Trace) fails { Problem } {
+    for v in t.values {
+        if v.expr is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } {
+            fail Problem { why: "wrapping operations are unsupported for this Oath" }
+        }
+        if v.expr is .Binary { op: .IntDivChecked | .IntDivNonZero, y, .. } &&
+           !(t.values[y].expr is .Literal(d) && d > 0) {
+            fail Problem { why: "division requires a constant divisor greater than zero" }
+        }
+        if v.expr is .Binary { op: .IntRemChecked | .IntRemNonZero, y, .. } &&
+           t.values[y].expr is .Literal(0) {
+            fail Problem { why: "literal zero divisor in remainder" }
+        }
+    }
 }

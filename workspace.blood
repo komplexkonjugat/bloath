@@ -1,8 +1,8 @@
-/// The compiler, its dependencies and std come from Blood v0.0.30.
+/// These packages work with stock Blood in a fresh checkout. The compiler
+/// workspace is assembled separately by integration/build.blood.
 Workspace {
     toolchain: "0.0.30"
     members: [
-        "std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"
-        "kernel", "proof", "proofcli", "prover", "oath", "integration", "e2ev"
+        "kernel", "declarative", "math", "proofcli", "prover", "integration", "e2ev"
     ]
 }

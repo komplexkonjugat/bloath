@@ -1,7 +1,0 @@
-import views
-import safety
-
-attach entry := fn(f,hf,xs,key,_) =>
-    let n = length(Nat,xs);
-    loop_total(Range,Safe(n),distance,AnyValue,safety.step(f,xs,key),
-        safety.progress(f,hf,xs,key),pair(0,narrow32(n)),initial(n))

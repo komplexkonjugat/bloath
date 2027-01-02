@@ -1,0 +1,95 @@
+namespace oath.declarative
+
+pub struct LocalStep {
+    pub vars: Vec<u16> = []
+    pub hyps: Vec<u32> = []
+    pub claim: u32
+    pub derivation: Option<Derivation> = .None
+}
+
+@derive(Copy, Eq)
+pub enum StepStatus { Proved, Hole, Unproved }
+
+@derive(Eq)
+pub enum StrictVerdict { Proved(Artifact), Unknown }
+
+pub struct StrictResult { pub steps: Vec<StepStatus>, pub verdict: StrictVerdict }
+
+/// The last fact of the local derivation must prove the claim from this
+/// context: (((top and H1) and H2) ... and Hn), in declaration order.
+pub fn Dag.context(mut d: Dag, hyps: Vec<u32>) -> u32 {
+    if hyps.len() >= oath_kernel.CAP { return INVALID }
+    let size = d.nodes.len()
+    let ctx = d.add(.Top)
+    for h in hyps {
+        if h.to_u64() >= size { return INVALID }
+        ctx = d.add(.Both(ctx,h))
+    }
+    ctx
+}
+
+fn Dag.close(mut d: Dag, step: LocalStep) -> Option<(Declaration,Derivation)> {
+    let proposed = step.derivation ?? return .None
+    if step.vars.len() > 64 || step.claim.to_u64() >= d.nodes.len() || proposed.facts.len() == 0 ||
+       proposed.facts.len()+step.vars.len()+step.hyps.len() >= oath_kernel.CAP { return .None }
+    let proof = proposed.clone()
+    let ctx = d.context(step.hyps)
+    if ctx == INVALID { return .None }
+    let claim = step.claim
+    let last = (proof.facts.len()-1).to_u16()
+    // Discharge hypotheses from the right, then quantify from the right.
+    // Each new fact refers to its predecessor. The kernel checks the
+    // starting sequent as well as every implication and binder.
+    for _ in 0..step.hyps.len() {
+        let pair = d.nodes[ctx.to_u64()]
+        ctx = pair.a
+        claim = d.add(.Implies(pair.b,claim))
+        last = proof.add(ctx,claim,.Discharge(last))
+    }
+    let bound = 0u64
+    for i in 0..step.vars.len() {
+        let v = step.vars[step.vars.len()-1-i]
+        if v >= 64 || (bound & (1u64 << v.to_u64())) != 0 { return .None }
+        bound |= 1u64 << v.to_u64()
+        claim = d.add(.All(claim,v))
+        last = proof.add(ctx,claim,.Generalize(last))
+    }
+    if claim == INVALID || d.vars[claim.to_u64()] != 0 || d.rels[claim.to_u64()] != 0 {
+        return .None
+    }
+    let decl = Declaration { identity: d.add(.Nil), domain: ctx, claim }
+    .Some((move decl,move proof))
+}
+
+fn Dag.local_plan(mut d: Dag, expected: oath_kernel.Subject, step: LocalStep) -> Option<(Plan,Derivation)> {
+    let (decl,proof) = d.close(step) ?? return .None
+    let plan = d.plan(expected,[Module { declarations: [move decl] }]) ?? return .None
+    .Some((move plan,move proof))
+}
+
+/// Each check constructs an independent, grant-free job. No enclosing
+/// proof, cached result or other step supplies evidence for the claim.
+pub fn Dag.check_step(mut d: Dag, expected: oath_kernel.Subject, actual: oath_kernel.Subject,
+                      budget: u64, step: LocalStep) -> StepStatus {
+    let size = d.nodes.len()
+    if step.derivation is .None { return .Hole }
+    defer { d.rewind(size) }
+    let (plan,proof) = d.local_plan(expected,step) ?? return .Unproved
+    if (try plan.prove(d,actual,budget,[move proof])) is .Ok { .Proved } else { .Unproved }
+}
+
+/// Check every authored step, including unused steps and those after a
+/// hole. Only the final derivations enter the detached proof.
+pub fn Plan.strict(p: Plan, mut d: Dag, actual: oath_kernel.Subject, budget: u64,
+                   steps: Vec<LocalStep>, proofs: Vec<Derivation>, format: Format = .OKP1)
+    -> StrictResult
+{
+    let out = StrictResult { steps: [], verdict: .Unknown }
+    for step in steps {
+        out.steps.push(d.check_step(p.statement.expected,actual,budget,step))
+    }
+    if out.steps.all(|s| s == .Proved) {
+        if (try p.seal(d,actual,budget,proofs,format)) is .Ok(a) { out.verdict = .Proved(move a) }
+    }
+    move out
+}

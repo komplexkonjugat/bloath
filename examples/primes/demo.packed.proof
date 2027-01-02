@@ -1,8 +1,0 @@
-import loops
-import candidates
-import agreement
-
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,10000000),h);
-    rw(hi,same_refl(625000),
-        agreement(n,hi,trial_run(n),trial_total(n,hi)))

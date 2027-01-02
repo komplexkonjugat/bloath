@@ -1,242 +1,211 @@
-/// Optional untrusted automation for small Boolean circuits. The consumer
-/// needs only Goal.statements and ordinary OKP1 replay. Neither the decision
-/// diagram nor the proposed assignment is an input to statement generation.
+/// The consumer constructs one closed conjunction from the raw circuit.
+/// The private proof suffix can use any ordered diagram and assignment.
 namespace oath.prover
 
 @derive(Copy)
-pub enum CompileError { InvalidGoal, BadDiagram, MissingStep, TooLarge, Library }
+pub enum CompileError { InvalidGoal, BadDiagram, MissingStep, TooLarge, Refused }
 
-// Fixed slots 0 and 1 are transparent. The remaining three lemmas are
-// opaque and need proofs on every replay, just like safe and live.
-priv fn library() -> str {
-    let ite = "def ite(c: Bool, y: Bool, n: Bool) -> Bool { BoolElim(fn(_) => Bool, y, n, c) }"
-    let put = "def put(b: Bool, v: Nat -> Bool, i: Nat) -> Bool { NatElim(fn(_) => Bool, b, fn(j,_) => v(j), i) }"
-    let same = "theorem same(c: Bool, x: Bool) -> ite(c,x,x) == x { BoolElim(fn(b) => ite(b,x,x) == x, refl(x), refl(x), c) }"
-    let bit = "theorem bit(c: Bool) -> ite(c,True,False) == c { BoolElim(fn(b) => ite(b,True,False) == b, refl(True), refl(False), c) }"
-    let args = "c: Bool, y: Bool, n: Bool, d: Bool, a: Bool, b: Bool, r: Bool"
-    let paths = "p: c == d, q: y == a, s: n == b, h: ite(d,a,b) == r"
-    let gate = "theorem gate($args, $paths) -> ite(c,y,n) == r { rw(p,q,s,h) }"
-    "$ite\n$put\n$same\n$bit\n$gate"
+pub const MAX_TABLE: u64 = 8192
+
+fn Ite.at(g: Ite, ids: Vec<u32>) -> Ite {
+    Ite { cond: ids[g.cond.to_u64()], yes: ids[g.yes.to_u64()], no: ids[g.no.to_u64()] }
 }
 
-priv fn room(g: oath.surface.Terms) fails { CompileError } {
-    if g.nodes.len() > oath.surface.MAX_SOURCE { fail CompileError.TooLarge }
+fn Ite.term(g: Ite, mut d: oath.declarative.Dag) -> u32 {
+    d.add(.Select(g.cond,g.no,g.yes))
 }
 
-priv fn valuation(mut g: oath.surface.Terms) -> u32 {
-    let nat = g.add(.Const(.Nat))
-    let boolean = g.add(.Const(.Bool))
-    g.pi([nat],boolean)
+struct Builder {
+    d: oath.declarative.Dag
+    top: u32
+    zero: u32
+    one: u32
+    proof: oath.declarative.Derivation = oath.declarative.Derivation {}
 }
 
-// A valuation is a function Nat -> Bool; the circuit reads only indices
-// 0 .. inputs-1. Every finite assignment has such an extension.
-priv fn variables(mut g: oath.surface.Terms, n: u32, depth: u32) -> Vec<u32> {
-    let zero = g.add(.Const(.False))
-    let one = g.add(.Const(.True))
-    let v = g.add(.Var(depth))
-    let i = g.add(.Const(.Zero))
-    let succ = g.add(.Const(.Succ))
-    let xs = [zero,one]
-    for _j in 0..n.to_u64() {
-        xs.push(g.apply(v,[i]))
-        i = g.apply(succ,[i])
+priv fn builder() -> Builder {
+    let d = oath.declarative.Dag.new()
+    let top = d.add(.Top)
+    let zero = d.add(.Nil)
+    let one = d.add(.Fork(zero,zero))
+    Builder { d: move d, top, zero, one }
+}
+
+// Keep the full ordered circuit in the descriptor and bind its literal
+// wiring in the public identity too. Even an unobserved gate or a change
+// between two equal output wires changes the detached consumer pin.
+priv fn Goal.subject(goal: Goal) -> oath_kernel.Subject {
+    let data: Vec<u8> = []
+    data.push_u32_le(goal.circuit.inputs)
+    data.push_u32_le(goal.circuit.gates.len().to_u32())
+    for g in goal.circuit.gates {
+        data.push_u32_le(g.cond)
+        data.push_u32_le(g.yes)
+        data.push_u32_le(g.no)
     }
-    xs
+    data.push_u32_le(goal.safe)
+    data.push_u32_le(goal.normal)
+    oath_kernel.Subject {
+        target: .SourceFragment, entry: std.bytes.of_str("circuit/ite/1"), linked: [],
+        original: data.clone(), edits: [], candidate: data.clone(), released: move data,
+        domain: [], observation: [], external_policy: []
+    }
 }
 
-priv fn Ite.at(op: Ite, ids: Vec<u32>) -> Ite {
-    Ite { cond: ids[op.cond.to_u64()], yes: ids[op.yes.to_u64()], no: ids[op.no.to_u64()] }
+priv fn Builder.identity(mut b: Builder, goal: Goal) -> u32 {
+    let ids: Vec<u32> = [b.zero,b.one]
+    for i in 0..(goal.circuit.inputs.to_u64()+goal.circuit.gates.len()) {
+        let next = b.d.add(.Fork(b.zero,ids[i+1]))
+        ids.push(next)
+    }
+    let net = ids[goal.circuit.inputs.to_u64()]
+    for gate in goal.circuit.gates {
+        let g = gate.at(ids)
+        let branches = b.d.add(.Fork(g.yes,g.no))
+        let item = b.d.add(.Fork(g.cond,branches))
+        net = b.d.add(.Fork(item,net))
+    }
+    let outputs = b.d.add(.Fork(ids[goal.safe.to_u64()],ids[goal.normal.to_u64()]))
+    b.d.add(.Fork(net,outputs))
 }
 
-priv fn Ite.term(op: Ite, mut g: oath.surface.Terms, ite: u32) -> u32 {
-    g.apply(ite,[op.cond,op.yes,op.no])
+priv fn Builder.assignment(b: Builder, bits: u64, i: u64) -> u32 {
+    if ((bits >> i) & 1) == 0 { b.zero } else { b.one }
 }
 
-priv fn equation(mut g: oath.surface.Terms, x: u32, y: u32) -> u32 {
-    let eq = g.add(.Const(.Id))
-    let boolean = g.add(.Const(.Bool))
-    g.apply(eq,[boolean,x,y])
-}
-
-priv fn refl(mut g: oath.surface.Terms, x: u32) -> u32 {
-    let r = g.add(.Const(.Refl))
-    let boolean = g.add(.Const(.Bool))
-    g.apply(r,[boolean,x])
-}
-
-// Reify the original circuit in wire order, without simplification.
-priv fn claim(mut g: oath.surface.Terms, c: Circuit, output: u32) -> u32 fails { CompileError } {
-    let ite = g.add(.Global(0))
-    let wires = variables(mut g,c.inputs,0)
+// A tree variable denotes a Boolean by its outer constructor. The two
+// constants realize both values, independently at each input. A prefix
+// of concrete arguments is used only while introducing the witnesses.
+priv fn Builder.wires(mut b: Builder, c: Circuit, prefix: u64, bits: u64) -> Vec<u32> {
+    let raw: Vec<u32> = [b.zero,b.one]
+    for i in 0..c.inputs.to_u64() {
+        let x = if i < prefix { b.assignment(bits,i) } else { b.d.add(.Var(i.to_u16())) }
+        raw.push(b.d.add(.Select(x,b.zero,b.one)))
+    }
     for gate in c.gates {
-        let value = gate.at(wires).term(mut g,ite)
-        wires.push(value)
-        room(g)?
+        let value = gate.at(raw).term(mut b.d)
+        raw.push(value)
     }
-    equation(mut g,wires[output.to_u64()],wires[1])
+    move raw
 }
 
-/// (∀ v, safe(v) = true) and (Σ v, normal(v) = true).
-pub fn Goal.statements(goal: Goal) -> oath.surface.Module fails { CompileError } {
-    if !goal.valid() { fail CompileError.InvalidGoal }
-    let base = oath.proof.statements(library()) ?? fail CompileError.Library
-    let m = move base.statements
-    let safe = oath.surface.Terms {}
-    let input = valuation(mut safe)
-    let body = claim(mut safe,goal.circuit,goal.safe)?
-    let _ = safe.pi([input],body)
-    room(safe)?
-    m.entries.push(oath.surface.Declaration { name: "safe", statement: move safe })
-    let live = oath.surface.Terms {}
-    let v = valuation(mut live)
-    let normal = claim(mut live,goal.circuit,goal.normal)?
-    let family = live.lam([v],normal)
-    let sigma = live.add(.Const(.Sigma))
-    let _ = live.apply(sigma,[v,family])
-    room(live)?
-    m.entries.push(oath.surface.Declaration { name: "live", statement: move live })
-    m
-}
-
-priv fn witness(goal: Goal, bits: u64) -> oath.surface.Terms fails { CompileError } {
-    let g = oath.surface.Terms {}
-    let v = valuation(mut g)
-    let normal = claim(mut g,goal.circuit,goal.normal)?
-    let family = g.lam([v],normal)
-    let put = g.add(.Global(1))
-    let nat = g.add(.Const(.Nat))
-    let zero = g.add(.Const(.False))
-    let one = g.add(.Const(.True))
-    let value = g.lam([nat],zero)
+priv fn Builder.live(mut b: Builder, goal: Goal, raw: Vec<u32>, prefix: u64) -> u32 {
+    let claim = b.d.add(.Equal(raw[goal.normal.to_u64()],b.one))
     let n = goal.circuit.inputs.to_u64()
-    for i in 0..n {
-        let bit = if ((bits >> (n-1-i)) & 1) == 1 { one } else { zero }
-        value = g.apply(put,[bit,value])
-    }
-    let pair = g.add(.Const(.Pair))
-    let proof = refl(mut g,one)
-    let root = g.apply(pair,[v,family,value,proof])
-    oath.proof.compact(g,root) ?? fail CompileError.TooLarge
+    for j in 0..(n-prefix) { claim = b.d.add(.Exists(claim,(n-1-j).to_u16())) }
+    claim
 }
 
-@derive(Copy)
-priv struct Fact { result: u32, proof: u32 }
-
-// Interpret the forks twice: under v and under v,b for a BoolElim
-// motive. In a motive abstract the top bit of every participating root.
-priv fn roots(mut g: oath.surface.Terms, n: u32, forks: Vec<Fork>, ite: u32, depth: u32)
-    -> Vec<u32> fails { CompileError }
+priv fn Builder.obligation(mut b: Builder, goal: Goal) -> (oath.declarative.Plan,Vec<u32>)
+    fails { CompileError }
 {
-    let ids = variables(mut g,n,depth)
-    for i in n.to_u64()..forks.len() {
-        let f = forks[i]
-        let op = Ite { cond: f.bit+2, yes: f.one, no: f.zero }
-        let x = op.at(ids).term(mut g,ite)
-        ids.push(x)
-        if g.nodes.len() > oath.surface.MAX_NODES { fail CompileError.TooLarge }
-    }
-    ids
-}
-
-priv fn abstract_root(mut g: oath.surface.Terms, forks: Vec<Fork>, ids: Vec<u32>, ite: u32, bit: u32, id: u32) -> u32 {
-    if id < 2 || forks[id.to_u64()-2].bit != bit { return ids[id.to_u64()] }
-    let b = g.add(.Var(0))
-    if id == bit+2 { return b }
-    let f = forks[id.to_u64()-2]
-    g.apply(ite,[b,ids[f.one.to_u64()],ids[f.zero.to_u64()]])
-}
-
-priv fn derive_step(mut g: oath.surface.Terms, ite: u32, n: u32, forks: Vec<Fork>, ids: Vec<u32>,
-                    lifted: Vec<u32>, facts: Map<Ite,Fact>, s: Step) -> u32 fails { CompileError }
-{
-    let op = s.lhs
-    let args = op.at(ids)
-    if op.cond == 0 { return refl(mut g,args.no) }
-    if op.cond == 1 { return refl(mut g,args.yes) }
-    if op.yes == op.no {
-        let same = g.add(.Global(2))
-        return g.apply(same,[args.cond,args.yes])
-    }
-    if op.yes == 1 && op.no == 0 {
-        let identity = g.add(.Global(3))
-        return g.apply(identity,[args.cond])
-    }
-    let bit = level(forks,op.cond,n)
-    for id in [op.yes,op.no] {
-        let top = level(forks,id,n)
-        if top < bit { bit = top }
-    }
-    let hi = facts.get_cloned(premise(forks,op,bit,true)) ?? fail CompileError.MissingStep
-    let lo = facts.get_cloned(premise(forks,op,bit,false)) ?? fail CompileError.MissingStep
-    let c = abstract_root(mut g,forks,lifted,ite,bit,op.cond)
-    let y = abstract_root(mut g,forks,lifted,ite,bit,op.yes)
-    let z = abstract_root(mut g,forks,lifted,ite,bit,op.no)
-    let r = abstract_root(mut g,forks,lifted,ite,bit,s.result)
-    let lhs = g.apply(ite,[c,y,z])
-    let eq = equation(mut g,lhs,r)
-    let boolean = g.add(.Const(.Bool))
-    let motive = g.lam([boolean],eq)
-    let elim = g.add(.Const(.BoolElim))
-    g.apply(elim,[motive,hi.proof,lo.proof,ids[bit.to_u64()+2]])
-}
-
-priv fn safety(goal: Goal, d: Diagram) -> oath.surface.Terms fails { CompileError } {
-    let n = goal.circuit.inputs
-    let g = oath.surface.Terms {}
-    let ite = g.add(.Global(0))
-    let gate = g.add(.Global(4))
-    let ids = roots(mut g,n,d.forks,ite,0)?
-    let lifted = roots(mut g,n,d.forks,ite,1)?
-    let facts = Map.new<Ite,Fact>()
-    for s in d.steps {
-        if !s.lhs.below(ids.len()) || s.result.to_u64() >= ids.len() || facts.contains(s.lhs) {
-            fail CompileError.BadDiagram
-        }
-        let proof = derive_step(mut g,ite,n,d.forks,ids,lifted,facts,s)?
-        facts.insert(s.lhs,Fact { result: s.result, proof })
-        if g.nodes.len() > oath.surface.MAX_NODES { fail CompileError.TooLarge }
-    }
-    // Transport each Apply equation along the equalities for the three
-    // incoming wires. The resulting equality starts at the *raw* circuit.
-    let raw: Vec<u32> = []
-    let reduced: Vec<u32> = []
-    let proofs: Vec<u32> = []
-    for i in 0..(2+n.to_u64()) {
-        raw.push(ids[i])
-        reduced.push(i.to_u32())
-        proofs.push(refl(mut g,ids[i]))
-    }
-    for op in goal.circuit.gates {
-        let key = op.at(reduced)
-        let f = facts.get_cloned(key) ?? fail CompileError.MissingStep
-        let x = op.at(raw)
-        let y = key.at(ids)
-        let p = op.at(proofs)
-        let term = if x == y { f.proof } else {
-            g.apply(gate,[x.cond,x.yes,x.no,y.cond,y.yes,y.no,ids[f.result.to_u64()],p.cond,p.yes,p.no,f.proof])
-        }
-        raw.push(x.term(mut g,ite))
-        reduced.push(f.result)
-        proofs.push(term)
-        if g.nodes.len() > oath.surface.MAX_NODES { fail CompileError.TooLarge }
-    }
-    let v = valuation(mut g)
-    let root = g.lam([v],proofs[goal.safe.to_u64()])
-    oath.proof.compact(g,root) ?? fail CompileError.TooLarge
-}
-
-/// Produce untrusted terms. Even a structurally valid diagram can yield
-/// the wrong result. The consumer must check these against Goal.statements.
-pub fn Goal.compile(goal: Goal, d: Diagram) -> Vec<oath.surface.Terms> fails { CompileError } {
     if !goal.valid() { fail CompileError.InvalidGoal }
-    if d.steps.len() > oath.surface.MAX_SOURCE || d.forks.len() > oath.surface.MAX_SOURCE { fail CompileError.TooLarge }
-    if !ordered(d.forks,goal.circuit.inputs) || d.witness >= (1u64 << goal.circuit.inputs.to_u64()) {
-        fail CompileError.BadDiagram
+    let raw = b.wires(goal.circuit,0,0)
+    let safe = b.d.add(.Equal(raw[goal.safe.to_u64()],b.one))
+    let n = goal.circuit.inputs.to_u64()
+    for j in 0..n { safe = b.d.add(.All(safe,(n-1-j).to_u16())) }
+    let live = b.live(goal,raw,0)
+    let claim = b.d.add(.Both(safe,live))
+    let id = b.identity(goal)
+    let decl = oath.declarative.Declaration { identity: id, domain: b.top, claim }
+    let plan = b.d.plan(goal.subject(),[oath.declarative.Module { declarations: [move decl] }])
+        ?? fail CompileError.TooLarge
+    (move plan,move raw)
+}
+
+/// Reconstruct both obligations before receiving any proof data.
+pub fn Goal.statements(goal: Goal) -> oath.declarative.Statement fails { CompileError } {
+    let b = builder()
+    let (plan,_) = b.obligation(goal)?
+    move plan.statement
+}
+
+priv fn Builder.safety(mut b: Builder, goal: Goal, raw: Vec<u32>, diagram: Diagram)
+    -> (u32,u16) fails { CompileError }
+{
+    let n = goal.circuit.inputs.to_u64()
+    let ids: Vec<u32> = [b.zero,b.one]
+    for f in diagram.forks {
+        let x = b.d.add(.Var(f.bit.to_u16()))
+        let node = b.d.add(.Select(x,ids[f.zero.to_u64()],ids[f.one.to_u64()]))
+        ids.push(node)
     }
-    let base = oath.proof.elaborate(library()) ?? fail CompileError.Library
-    let proofs = move base.proofs
-    proofs.push(safety(goal,d)?)
-    proofs.push(witness(goal,d.witness)?)
-    proofs
+    let facts = b.apply_steps(diagram,ids,goal.circuit.inputs)?
+    let reduced: Vec<u32> = []
+    let wires: Vec<Equation> = []
+    for i in 0..(2+n) {
+        reduced.push(i.to_u32())
+        wires.push(b.equation(raw[i],ids[i],.Refl))
+    }
+    // Transport each Apply equation along all three incoming wire
+    // equalities. The left side remains the original circuit expression.
+    for g in goal.circuit.gates {
+        let key = g.at(reduced)
+        let f = facts.get_cloned(key) ?? fail CompileError.MissingStep
+        let eq = b.transport(g,wires,f.eq)
+        wires.push(eq)
+        reduced.push(f.result)
+        b.room()?
+    }
+    let conclusion = wires[goal.safe.to_u64()]
+    if conclusion.rhs != b.one { fail CompileError.Refused }
+    let claim = b.d.add(.Equal(conclusion.lhs,b.one))
+    let fact = conclusion.fact
+    for j in 0..n {
+        claim = b.d.add(.All(claim,(n-1-j).to_u16()))
+        fact = b.proof.add(b.top,claim,.Generalize(fact))
+    }
+    (claim,fact)
+}
+
+// Evaluate the raw circuit again under the proposed input. Every input
+// normalization and gate selection is a kernel computation. Introduce
+// the existential binders from the last input back to the first.
+priv fn Builder.witness(mut b: Builder, goal: Goal, bits: u64) -> (u32,u16) fails { CompileError } {
+    let n = goal.circuit.inputs.to_u64()
+    let raw = b.wires(goal.circuit,n,bits)
+    let wires: Vec<Equation> = [b.equation(b.zero,b.zero,.Refl),b.equation(b.one,b.one,.Refl)]
+    for i in 0..n {
+        wires.push(b.equation(raw[2+i],b.assignment(bits,i),.Compute))
+    }
+    for g in goal.circuit.gates {
+        let op = Ite { cond: wires[g.cond.to_u64()].rhs, yes: wires[g.yes.to_u64()].rhs, no: wires[g.no.to_u64()].rhs }
+        let lhs = op.term(mut b.d)
+        let step = b.equation(lhs,if op.cond == b.one { op.yes } else { op.no },.Compute)
+        let eq = b.transport(g,wires,step)
+        wires.push(eq)
+        b.room()?
+    }
+    let output = wires[goal.normal.to_u64()]
+    if output.rhs != b.one { fail CompileError.Refused }
+    let fact = output.fact
+    let claim = b.live(goal,raw,n)
+    for j in 0..n {
+        let i = n-1-j
+        let partial = b.wires(goal.circuit,i,bits)
+        claim = b.live(goal,partial,i)
+        fact = b.proof.add(b.top,claim,.Witness(fact,b.assignment(bits,i)))
+    }
+    (claim,fact)
+}
+
+/// Seal only derivations accepted by the native closed-job checker.
+/// A consumer still replays the bytes against its own Goal.statements().
+pub fn Goal.compile(goal: Goal, diagram: Diagram, format: oath.declarative.Format = .OKP1)
+    -> oath.declarative.Artifact fails { CompileError }
+{
+    if !goal.valid() { fail CompileError.InvalidGoal }
+    if diagram.steps.len() > MAX_TABLE || diagram.forks.len() > MAX_TABLE { fail CompileError.TooLarge }
+    if !ordered(diagram.forks,goal.circuit.inputs) ||
+       diagram.witness >= (1u64 << goal.circuit.inputs.to_u64()) { fail CompileError.BadDiagram }
+    let b = builder()
+    let (plan,raw) = b.obligation(goal)?
+    let (safe,p) = b.safety(goal,raw,diagram)?
+    let (live,q) = b.witness(goal,diagram.witness)?
+    let claim = b.d.add(.Both(safe,live))
+    let _ = b.proof.add(b.top,claim,.Join(p,q))
+    b.room()?
+    let result = plan.strict(mut b.d,goal.subject(),oath_kernel.WORK_CAP,[],[move b.proof],format)
+    let .Proved(a) = result.verdict else { fail CompileError.Refused }
+    move a
 }

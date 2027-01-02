@@ -1,0 +1,60 @@
+namespace oath.declarative
+
+/// One simultaneous traversal of the pattern and its proposed instance.
+/// Plug indices are independent of both expression and fact indices.
+@derive(Copy, Eq, Hash)
+struct Plug { src: u16, dst: u16, variable: u16, arg: u16 }
+
+struct Plugs {
+    rows: Vec<oath_kernel.WireRow> = []
+    ids: Map<Plug,u16> = Map.new()
+}
+
+priv fn Plug.child(p: Plug, src: u16, dst: u16) -> Plug {
+    Plug { src, dst, variable: p.variable, arg: p.arg }
+}
+
+fn Plugs.emit(mut s: Plugs, l: Layout, d: Dag, src: u16, dst: u16, variable: u16, arg: u16)
+    -> Option<u16>
+{
+    if variable >= 64 || arg.to_u64() >= l.rows.len() { return .None }
+    let root = Plug { src, dst, variable, arg }
+    let stack: Vec<(Plug,bool)> = [(root,false)]
+    while stack.len() > 0 {
+        let (p,ready) = stack.pop() ?? return .None
+        if s.ids.contains(p) { continue }
+        let x = l.rows.get_cloned(p.src.to_u64()) ?? return .None
+        let y = l.rows.get_cloned(p.dst.to_u64()) ?? return .None
+        let id = l.order[p.src.to_u64()]
+        let free = d.vars.get_cloned(id.to_u64()) ?? return .None
+        let row = oath_kernel.WireRow { op: 20, a: p.src, b: p.dst, c: variable, d: arg }
+        if (free & (1u64 << variable.to_u64())) == 0 {
+            if p.src != p.dst { return .None }
+        } else if x.op == 1 {
+            if x.a != variable || p.dst != arg { return .None }
+        } else {
+            if x.op != y.op || arity(x.op) == 0 { return .None }
+            // A shadowing fold leaves its step unchanged. The kernel
+            // checks that equality and all binder freshness conditions.
+            let k = if x.op == 6 && x.d == variable { 2u8 } else { arity(x.op) }
+            let a = p.child(x.a,y.a)
+            let b = p.child(x.b,y.b)
+            let c = p.child(x.c,y.c)
+            if !ready {
+                stack.push((p,true))
+                if k >= 3 { stack.push((c,false)) }
+                if k >= 2 { stack.push((b,false)) }
+                stack.push((a,false))
+                continue
+            }
+            row = oath_kernel.WireRow { op: 21, a: p.src, b: p.dst }
+            row.c = s.ids.get_cloned(a) ?? return .None
+            if k >= 2 { row.d = s.ids.get_cloned(b) ?? return .None }
+            if k >= 3 { row.e = s.ids.get_cloned(c) ?? return .None }
+        }
+        if s.rows.len() >= oath_kernel.CAP { return .None }
+        s.ids.insert(p,s.rows.len().to_u16())
+        s.rows.push(row)
+    }
+    s.ids.get_cloned(root)
+}

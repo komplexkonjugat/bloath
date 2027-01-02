@@ -1,45 +1,94 @@
-import unsigned
+import logic
+import order
 
-// Boolean operations used by both the contract and the BIR translation.
-def neg(b: Bool) -> Bool { Choose(Bool,b,False,True) }
-def equal_bool(a: Bool, b: Bool) -> Bool { Choose(Bool,a,b,neg(b)) }
-def bit(b: Bool) -> Nat { Choose(Nat,b,1,0) }
-theorem neg_true(b: Bool, h: Fails(b)) -> Holds(neg(b)) { rw(h,refl) }
-theorem neg_false(b: Bool, h: Holds(b)) -> Fails(neg(b)) { rw(h,refl) }
-theorem both_false_left(a: Bool, b: Bool, h: Fails(a)) -> Fails(both(a,b)) { rw(h,refl) }
-theorem both_false_right(a: Bool, b: Bool, h: Fails(b)) -> Fails(both(a,b)) {
-    cases a { True(t) => rw(t,h) False(f) => rw(f,refl) }
-}
-theorem equal_bool_refl(b: Bool) -> Holds(equal_bool(b,b)) {
-    cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
-}
-theorem same_symm(a: Nat, b: Nat, h: Holds(same(a,b))) -> Holds(same(b,a)) {
-    eq_same(b,a,symm(same_eq(a,b,h)))
+// Canonical Boolean values are nil and fork(nil,nil). A selector also
+// accepts arbitrary constructor tags in its true arm.
+let yes = fork(nil,nil);
+fn neg(b) = select(b,yes,nil);
+fn bit(b) = select(b,nil,yes);
+fn equal_bool(a,b) = select(a,neg(b),bit(b));
+fn both(a,b) = select(a,nil,bit(b));
+
+lemma neg_true(b) requires h: logic.Fails(b);
+ensures logic.Holds(neg(b)); { rewrite h forward at lhs; finish by compute; }
+
+lemma neg_false(b) requires h: logic.Holds(b);
+ensures logic.Fails(neg(b)); { rewrite h forward at lhs; finish by compute; }
+
+lemma both_false_left(a,b) requires h: logic.Fails(a);
+ensures logic.Fails(both(a,b)); { rewrite h forward at lhs; finish by compute; }
+
+lemma both_false_right(a,b) requires h: logic.Fails(b);
+ensures logic.Fails(both(a,b)); {
+    rewrite h forward at lhs;
+    have zero: bit(nil) == nil by compute;
+    rewrite zero forward at lhs;
+    finish by order.constant_select {slot:nil,x:a,y:nil};
 }
 
-// A run records normal return, entry exclusion and the returned value
-// (zero for unit; a Boolean is represented by its bit). Fault includes
-// failed assertions, failed promises and false arithmetic assumptions.
-def Run -> Type { And(Bool,And(Bool,Nat)) }
-def normal(t: Run) -> Bool { fst(t) }
-def excluded(t: Run) -> Bool { fst(snd(t)) }
-def value(t: Run) -> Nat { snd(snd(t)) }
-def returned(n: Nat) -> Run { pair(True,pair(False,n)) }
-def denied -> Run { pair(False,pair(True,0)) }
-def fault -> Run { pair(False,pair(False,0)) }
-def branch(c: Bool, yes: Run, no: Run) -> Run { Choose(Run,c,yes,no) }
-def guard(c: Bool, t: Run) -> Run { branch(c,t,fault) }
+lemma equal_bool_refl(b) ensures logic.Holds(equal_bool(b,b)); {
+    induction b {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
 
-// Both directions matter. Neither excluding a permitted input nor
-// returning on a forbidden one establishes this specification.
-def Total(d: Bool, t: Run) -> Type { And(normal(t) == d,excluded(t) == neg(d)) }
-def Admitted(d: Bool, t: Run) -> Type { And(Holds(d),Holds(normal(t))) }
-theorem live(d: Bool, t: Run, valid: Total(d,t), h: Holds(d)) -> Admitted(d,t) {
-    pair(h,trans(fst(valid),h))
+lemma same_symm(slot,a,b) requires h: order.same(a,b);
+ensures order.same(b,a); { finish by logic; }
+
+// A run stores both flags independently. In particular a fault has
+// neither flag, so no choice of domain makes it a total run.
+fn Run(ok,out,n) = fork(ok,fork(out,n));
+fn normal(t) = left(t);
+fn excluded(t) = left(right(t));
+fn value(t) = right(right(t));
+fn returned(n) = Run(yes,nil,n);
+let denied = Run(nil,yes,nil);
+let fault = Run(nil,nil,nil);
+fn branch(c,x,y) = select(c,y,x);
+fn guard(c,t) = branch(c,t,fault);
+fn flags(t) = fork(normal(t),excluded(t));
+fn required(d) = fork(bit(d),neg(d));
+pred Total(d,t) = flags(t) == required(d);
+pred Admitted(d,t) = logic.Holds(d) && logic.Holds(normal(t));
+
+lemma live(d,t) requires valid: Total(d,t); requires h: logic.Holds(d);
+ensures Admitted(d,t); {
+    have ok: normal(t) == bit(d) by congr using [valid];
+    rewrite ok forward at goal;
+    rewrite h forward at goal;
+    finish by compute;
 }
-theorem complete(d: Bool, n: Nat, h: Holds(d)) -> Total(d,returned(n)) {
-    pair(symm(h),symm(neg_false(d,h)))
+
+lemma complete(d,n) requires h: logic.Holds(d);
+ensures Total(d,returned(n)); { rewrite h forward at rhs; finish by compute; }
+
+lemma exclude(d) requires h: logic.Fails(d);
+ensures Total(d,denied); { rewrite h forward at rhs; finish by compute; }
+
+// A conditional equation is inactive on one branch and must establish
+// the target on the other. The two premises need never hold unguarded.
+lemma choose_twice(c,a,b,z)
+ensures select(c,select(c,b,z),select(c,z,a)) == select(c,b,a); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-theorem exclude(d: Bool, h: Fails(d)) -> Total(d,denied) {
-    pair(symm(h),symm(neg_true(d,h)))
+
+lemma decide(slot,c,a,b,z)
+requires positive: select(c,z,a) == z;
+requires negative: select(c,b,z) == z;
+ensures select(c,b,a) == z; {
+    have join: select(c,select(c,b,z),select(c,z,a)) == select(c,b,a) by choose_twice;
+    rewrite join backward at lhs;
+    rewrite positive forward at lhs;
+    rewrite negative forward at lhs;
+    finish by order.constant_select {x:c,y:z};
 }
+
+// Predicates on naturals are tables indexed by right-spine length.
+// Only the bit of a selected entry is observed. Any finite set of
+// indices can be assigned independently, including the empty table.
+fn lookup(table,n) = left(fold(n,table,t,right(right(right(t)))));
+fn post(table,n) = bit(lookup(table,n));

@@ -1,118 +1,158 @@
-/// Whole-process replay measurements after `blood run integration/build.blood -- --dist`.
-/// Use the pairs read back from the archive and the same release executable.
+/// Whole-process Replay from a distribution's native certificates.
 namespace playback
 
-const PROOFS: str = "build/bin/proofs"
 struct Error { reason: str }
+const EXE: str = "build/bin/bloath"
+const PROOFS: str = "build/bin/proofs"
+
+const EXPORTS: [str; 5] = ["frame_samples","ilog","slots_of","value_size","varint_len"]
+
+fn example(name: str) -> (str,str,str) {
+    let target = if name == "varint_len" { "example.pb_varint_len" } else { "example.$name" }
+    let mode = if name is "varint_len" | "ilog" { "u64" } else { "typed" }
+    ("release-examples/ecosystem/$name",target,mode)
+}
+
+// Pin the mathematical claims and dependency order independently of
+// source locations. Each loop has four premises and one summary.
+fn valid_goals(name: str, target: std.json.Value) -> bool fails { std.NotFound } {
+    let (_,function,mode) = example(name)
+    if target.get("name")?.as_str() != .Some(function.clone()) ||
+       target.get("mode")?.as_str() != .Some("reference") || target.get("pinned")?.as_bool() != .Some(true) ||
+       target.get("oath_hash")?.len() != 64 || target.get("plan")?.len() != 64 ||
+       target.get("verdict")?.as_str() != .Some("PROVED") || target.get("residual")?.len() != 0 ||
+       !target.get("counterexample")?.is_null() { return false }
+    let (param,ty,rule) = match name {
+        "varint_len" => ("v","u64","lanes")
+        "ilog" => ("value","u64","lanes")
+        "frame_samples" => ("toc","u8","exits")
+        "slots_of" => ("n","u64","thresholds")
+        "value_size" => ("format","u64","columns")
+        _ => return false
+    }
+    let expected: Vec<(str,str,str)> = []
+    if mode == "u64" {
+        let varint = name == "varint_len"
+        let label = if varint { "length" } else { "count" }
+        expected.push(("$label/covered","64 <= math.pow2(6)","word"))
+        expected.push(("$label/shift",if varint { "7 < 64" } else { "1 < 64" },"word"))
+        expected.push(("$label/end",if varint { "64 <= (9 + 1) * 7" } else { "64 <= 64 * 1" },"word"))
+        expected.push(("$label/safe",if varint { "1 + 9 <= 64" } else { "0 + 64 <= 64" },"word"))
+        let site = if varint { "while x >= 128u64" } else { "while v > 0" }
+        expected.push((label.clone(),"base and step of $site","shift_count"))
+        expected.push(("finish","normal return with the same shift count",rule.clone()))
+    } else {
+        expected.push(("finish","equal exits and owner state, valid outputs; only an outer requires rejection may trap",rule.clone()))
+    }
+    let goals = target.get("goals")?
+    if goals.len() != expected.len() || target.get("goals_total")?.as_u64() != .Some(expected.len()) ||
+       target.get("goals_proved")?.as_u64() != .Some(expected.len()) { return false }
+    let ids: Vec<str> = []
+    for i in 0..goals.len() {
+        let row = goals.at(i)?
+        let id = row.get("id")?.as_str() ?? return false
+        let (suffix,need,via) = expected[i]
+        let result = row.get("result")?
+        if id == "" || ids.contains(id) || row.get("path")?.as_str() != .Some("$function/entry/$suffix") ||
+           row.get("need")?.as_str() != .Some(need.clone()) || result.get("via")?.as_str() != .Some(via.clone()) ||
+           std.json.encode(row.get("vars")?) != "[[\"$param\",\"$ty\"]]" || !row.get("witness")?.is_null() ||
+           std.json.encode(row.get("given")?) != "[]" || std.json.encode(row.get("blocked")?) != "[]" ||
+           result.len() != 4 || result.get("status")?.as_str() != .Some("proved") || result.get("certificate")?.len() != 64 ||
+           (result.get("bill")?.get("ticks")?.as_u64() ?? 0) == 0 { return false }
+        let deps = row.get("deps")?
+        let n = if i == 4 { 4u64 } else if i == 5 { 1u64 } else { 0u64 }
+        if !deps.is_array() || deps.len() != n { return false }
+        for j in 0..n {
+            if deps.at(j)?.as_str() != .Some(ids[if i == 5 { 4u64 } else { j }].clone()) { return false }
+        }
+        ids.push(id.clone())
+    }
+    let roots = target.get("roots")?
+    roots.len() == 1 && roots.at(0)?.as_str() == .Some(ids[ids.len()-1].clone())
+}
+
+fn compare_goals(name: str, dir: str) -> std.json.Value needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
+{
+    let (src,function,mode) = example(name)
+    let cmd = std.sys.command(EXE)
+    cmd.args = ["check",src,function,"--mode",mode,"--budget","0","--json"]
+    let out = std.sys.Process.run_status(cmd)?
+    let actual = std.json.Value.parse(out.stdout)?
+    if !(out.status is .Code { code: 0 }) || actual.get("v")?.as_u64() != .Some(2) ||
+       actual.get("op")?.as_str() != .Some("check") || actual.get("scope")?.as_str() != .Some("full") ||
+       actual.get("exit")?.as_u64() != .Some(0) ||
+       actual.get("targets")?.len() != 1 || !valid_goals(name,actual.get("targets")?.at(0)?)? {
+        fail Error { reason: "$name: changed goal report" }
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_atomic("$dir/$name.txt",out.stdout)?
+    actual.get("targets")?.at(0)?
+}
+
 @derive(Copy, std.Json)
-struct Work { nodes: u64, fuel: u64, peak_nodes: u64, oks: u64, okp: u64 }
+struct Work { rows: u64, ticks: u64, oks: u64, okp: u64 }
 @derive(std.Json)
 struct Sample { name: str, mode: str, oks_sha256: str, work: Work, wall_ns: u64, peak_rss_bytes: u64 }
 
-fn gate(name: str, w: Work) fails { Error } {
-    let b = match name {
-        "midpoint" | "midpoint_u32" => Work { nodes: 8800, fuel: 60000, peak_nodes: 30000, oks: 9300, okp: 117000 }
-        "first" => Work { nodes: 19500, fuel: 120000, peak_nodes: 60000, oks: 20000, okp: 240000 }
-        "index" => Work { nodes: 31500, fuel: 1290000, peak_nodes: 105000, oks: 350000, okp: 445000 }
+fn limit(name: str) -> Work fails { Error } {
+    match name {
+        "frame_samples" => Work { rows: 18500, ticks: 19500, oks: 16000, okp: 142000 }
+        "ilog" => Work { rows: 142000, ticks: 151000, oks: 149000, okp: 1054000 }
+        "slots_of" => Work { rows: 158000, ticks: 183000, oks: 398000, okp: 1226000 }
+        "value_size" => Work { rows: 29500, ticks: 30000, oks: 11000, okp: 217000 }
+        "varint_len" => Work { rows: 37000, ticks: 40000, oks: 49000, okp: 270000 }
+        "index" => Work { rows: 190000, ticks: 950000, oks: 990000, okp: 1300000 }
         _ => fail Error { reason: "unexpected benchmark $name" }
     }
-    if w.nodes == 0 || w.nodes > b.nodes || w.fuel == 0 || w.fuel > b.fuel || w.peak_nodes == 0 ||
-       w.peak_nodes > b.peak_nodes || w.oks == 0 || w.oks > b.oks || w.okp == 0 || w.okp > b.okp {
+}
+
+fn gate(name: str, w: Work) fails { Error } {
+    let b = limit(name)?
+    if w.rows == 0 || w.rows > b.rows || w.ticks == 0 || w.ticks > b.ticks ||
+       w.oks == 0 || w.oks > b.oks || w.okp == 0 || w.okp > b.okp {
         fail Error { reason: "$name: replay work outside budget: ${std.json.encode(w)}" }
     }
 }
 
-priv fn command(move args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command("build/bin/bloath")
-    args.push("--json")
-    cmd.args = move args
-    cmd.env = .Some(["PATH=/nonexistent"])
-    cmd
+priv fn hash(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(file)?.view_of()))
 }
 
-priv fn checked(cmd: std.sys.Command, verdict: str) -> str needs { std.sys.Process }
-    fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
-{
-    let out = std.sys.Process.run_status(cmd)?
-    if !(out.status is .Code { code: 0 }) { fail Error { reason: "${out.stderr}${out.stdout}" } }
-    let report = std.json.Value.parse(out.stdout)?
-    let axioms = report.get("axioms")?
-    if report.get("verdict")?.as_str() != .Some(verdict.clone()) || report.get("checker")?.as_str() != .Some("oath_kernel") ||
-       !axioms.is_array() || axioms.len() != 0 || report.get("evidence_format")?.as_str() != .Some("OKC1/D") {
-        fail Error { reason: "unexpected result: ${out.stdout}" }
-    }
-    move out.stdout
-}
-
-priv fn number(v: std.json.Value, key: str) -> u64 fails { Error, std.NotFound } {
-    v.get(key)?.as_u64() ?? fail Error { reason: "expected a count at $key" }
-}
-
-/// The two labels identify this particular compiler image and linked program.
-/// Check those against the current subject, every other line against the
-/// reference dump. The verifier itself has already compared the complete OKS1.
-fn same_goals(reference: str, actual: str, subject: str) -> bool {
-    if subject.len != 64 { return false }
-    let expected = std.text.lines(reference)
-    let lines = std.text.lines(actual)
-    if expected.len() != lines.len() { return false }
-    let entry = false
-    let live = false
-    for i in 0..lines.len() {
-        let line = expected[i]
-        if line.starts_with("entry_") && line.len == 39 && line.ends_with(":") {
-            if entry || lines[i] != "entry_${subject[0..32]}:" { return false }
-            entry = true
-        } else if line.starts_with("live_") && line.len == 38 && line.ends_with(":") {
-            if !entry || live || lines[i] != "live_${subject[32..64]}:" { return false }
-            live = true
-        } else if lines[i] != line { return false }
-    }
-    entry && live
-}
-
-priv fn regenerate(name: str, dir: str, digest: str) -> Work needs { std.sys.Fs, std.sys.Process }
-    fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
-{
-    let path = "$dir/$name"
+priv fn verify(name: str, output: str) -> Work needs { std.sys.Fs } fails { Error, std.sys.IoError, std.json.Bad, std.NotFound } {
+    let r = std.json.Value.parse(output)?
+    let bad = Error { reason: "$name: unexpected target receipt" }
+    if r.get("v")?.as_u64() != .Some(2) || r.get("op")?.as_str() != .Some("replay") ||
+       r.get("scope")?.as_str() != .Some("full") || r.get("exit")?.as_u64() != .Some(0) ||
+       r.get("targets")?.len() != 1 { fail bad }
+    let target = r.get("targets")?.at(0)?
+    let jobs = target.get("jobs")?
+    let goals = target.get("goals_total")?.as_u64() ?? 0
+    if jobs.len() == 0 || target.get("verdict")?.as_str() != .Some("PROVED") || target.get("residual")?.len() != 0 ||
+       goals == 0 || target.get("goals_proved")?.as_u64() != .Some(goals) ||
+       target.get("plan")?.as_str() != .Some(hash("$PROOFS/$name.oks")?) { fail bad }
     if name == "index" {
-        let cmd = command(["proof","bench","math/index.proof","--codec","d"])
-        let r = std.json.Value.parse(checked(cmd,"CHECKED")?)?
-        let b = r.get("benchmark")?
-        return Work { nodes: number(b,"module_nodes")?, fuel: number(b,"replay_fuel")?,
-            peak_nodes: number(b,"replay_peak_nodes")?, oks: number(r,"wire_pin_bytes")?, okp: number(r,"certificate_bytes")? }
+        if target.get("name")?.as_str() != .Some("index") || target.get("mode")?.as_str() != .Some("law") { fail bad }
+    } else {
+        let (_,function,_) = example(name)
+        if target.get("name")?.as_str() != .Some(function) || target.get("mode")?.as_str() != .Some("reference") ||
+           target.get("pinned")?.as_bool() != .Some(true) || target.get("oath_hash")?.len() != 64 { fail bad }
     }
-    let cmd = command(["prove","examples","example.$name","--cache","$dir/cache","--out","$path.okp","--dump"])
-    let report = std.json.Value.parse(checked(cmd,"PROVED")?)?
-    let hit = command(["prove","examples","example.$name","--cache","$dir/cache","--budget","0","--dump"])
-    let cached = std.json.Value.parse(checked(hit,"PROVED")?)?
-    if report.get("cached")?.as_bool() != .Some(false) || cached.get("cached")?.as_bool() != .Some(true) ||
-       report.get("proof")? != cached.get("proof")? || report.get("goals")? != cached.get("goals")? ||
-       report.get("subject")? != cached.get("subject")? {
-        fail Error { reason: "$name: fresh and cached checks disagree" }
+    let job = jobs.at(jobs.len()-1)?
+    if job.get("role")?.as_str() != .Some("target") || job.get("format")?.as_str() != .Some("OKP1/D") ||
+       job.get("certificate")?.as_str() != .Some(hash("$PROOFS/$name.okp")?) { fail bad }
+    let b = job.get("total")?
+    let w = Work { rows: b.get("rows")?.as_u64() ?? 0, ticks: b.get("ticks")?.as_u64() ?? 0,
+                   oks: b.get("oks")?.as_u64() ?? 0, okp: b.get("okp")?.as_u64() ?? 0 }
+    gate(name,w)?
+    if w.oks != std.sys.Fs.read("$PROOFS/$name.oks")?.len() || w.okp != std.sys.Fs.read("$PROOFS/$name.okp")?.len() {
+        fail bad
     }
-    for ext in ["oks","okp"] {
-        if std.sys.Fs.read("$path.$ext")? != std.sys.Fs.read("$PROOFS/$name.$ext")? {
-            fail Error { reason: "fresh $name.$ext differs from archive" }
-        }
-    }
-    let goals = report.get("goals")?.as_str() ?? ""
-    let file = if name == "first" { "integration/first-goals.txt" } else { "docs/goals/$name.txt" }
-    let reference = std.sys.Fs.read_text(file) ?? fail Error { reason: "missing $name dump" }
-    let live = if name == "first" { "Live(" } else { "Admitted(" }
-    if !goals.contains(live) || goals.contains("…") || !same_goals(reference,goals,report.get("subject")?.as_str() ?? "") {
-        fail Error { reason: "missing, changed or abbreviated $name goal" }
-    }
-    std.sys.Fs.write_atomic("build/goals/$name.txt",goals)?
-    let p = report.get("proof")?
-    Work { nodes: number(p,"nodes")?, fuel: number(p,"fuel")?, peak_nodes: number(p,"peak_nodes")?,
-        oks: number(p,"oks")?, okp: number(p,"okp")? }
+    w
 }
 
-/// Reap the specific child with wait4 so its high-water mark is independent
-/// of the other runs. Keep the parent small and validation outside the timer.
-priv fn measure(cmd: std.sys.Command, path: str, expected: str) -> (u64,u64)
-    needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError }
+priv fn measure(cmd: std.sys.Command, path: str) -> (u64,u64)
+    needs { std.sys.Process } fails { Error, std.sys.IoError }
 {
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: path.clone() },
         stderr: .Inherit, own_group: false, reset_sigpipe: true }
@@ -124,12 +164,8 @@ priv fn measure(cmd: std.sys.Command, path: str, expected: str) -> (u64,u64)
     }
     if pid <= 0 { fail Error { reason: "missing replay process" } }
     let (status,usage) = std.perf.wait4_rusage(pid) ?? fail Error { reason: "wait4 failed" }
-    let elapsed = std.perf.now_ns() - start
-    let bytes = std.sys.Fs.read_regular_bounded(path,65536)?
-    if !(status is .Code { code: 0 }) || !std.bytes.eq(bytes.view_of(),expected) {
-        fail Error { reason: "replay failed or differed from the warm-up" }
-    }
-    (elapsed,usage.peak_rss_bytes ?? fail Error { reason: "missing peak RSS" })
+    if !(status is .Code { code: 0 }) { fail Error { reason: "source Replay failed" } }
+    (std.perf.now_ns()-start,usage.peak_rss_bytes ?? fail Error { reason: "missing peak RSS" })
 }
 
 priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
@@ -138,49 +174,43 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     let dir = "build/.replay-${std.sys.Process.pid()}"
     std.sys.Fs.create_dir_mode(dir,448)?
     defer { std.sys.Fs.remove_tree(dir) ?? () }
-    std.sys.Fs.make_dir_all("build/goals")?
     let raw = ""
-    let table = "| Module | Replay | Wall ns | Peak RSS B | Nodes | Fuel | Peak nodes | OKS1 B | OKP1 B |\n"
-    table = "$table|---|---|---:|---:|---:|---:|---:|---:|---:|\n"
-    for name in ["midpoint","midpoint_u32","first","index"] {
-        let (s,label) = if name == "index" { ("$PROOFS/$name.pin","pin") } else { ("$PROOFS/$name.oks","OKS1") }
-        let p = "$PROOFS/$name.okp"
-        let spec = std.sys.Fs.read_regular_bounded(s,4194304)?
-        let digest = std.enc.hex_str(std.crypto.sha256(spec.view_of()))
-        let w = regenerate(name,dir,digest)?
-        gate(name,w)?
-        if w.oks != spec.len() || w.okp != std.sys.Fs.read_regular_bounded(p,4194304)?.len() {
-            fail Error { reason: "$name: file sizes differ" }
-        }
-        for mode in [label.clone(),"source"] {
-            let linked = name != "index" && mode == "source"
-            let cmd = if linked { command(["replay","examples","example.$name",p.clone()]) }
-                else { command(["proof","replay",if mode != "source" { s.clone() } else { "math/index.proof" },p.clone()]) }
-            let expected = checked(cmd,if linked { "PROVED" } else { "REPLAYED" })?
-            let r = std.json.Value.parse(expected)?
-            if linked {
-                let costs = r.get("proof")?
-                if r.get("cached")?.as_bool() != .Some(false) || number(costs,"nodes")? != w.nodes ||
-                   number(costs,"fuel")? != w.fuel || number(costs,"peak_nodes")? != w.peak_nodes {
-                    fail Error { reason: "$name: cold and fresh checks disagree" }
-                }
-            } else if (r.get("subject")?.as_str() ?? "").len != 64 {
-                fail Error { reason: "$name: missing replay subject digest" }
+    let table = "| Module | Replay | Wall ns | Peak RSS B | Rows | Ticks | OKS1 B | OKP1 B |\n|---|---|---:|---:|---:|---:|---:|---:|\n"
+    let names = [name.clone() for name in EXPORTS]
+    names.push("index")
+    for name in names {
+        let cmd = std.sys.command(EXE)
+        cmd.env = .Some(["PATH=/nonexistent","TMPDIR=${std.sys.Fs.resolve(dir)?}"])
+        if name == "index" { cmd.args = ["replay","math/index.proof","$PROOFS/index.okp"] }
+        else {
+            let checked = compare_goals(name,"build/goals")?
+            let (src,function,mode) = example(name)
+            let pin = checked.get("oath_hash")?.as_str() ?? fail Error { reason: "$name: missing oath hash" }
+            cmd.args = ["replay",src,function,"$PROOFS/$name.okp","--mode",mode,"--expect-oath",pin.clone()]
+            if checked.get("plan")?.as_str() != .Some(hash("$PROOFS/$name.oks")?) {
+                fail Error { reason: "$name: fresh Check differs from archive" }
             }
-            let times: Vec<u64> = []
-            let peaks: Vec<u64> = []
-            for _i in 0..7 {
-                let (wall_ns,peak_rss_bytes) = measure(cmd,"$dir/out",expected)?
-                let row = Sample { name: name.clone(), mode: mode.clone(), oks_sha256: digest.clone(),
-                    work: w, wall_ns, peak_rss_bytes }
-                raw = "$raw${std.json.encode(row)}\n"
-                times.push(wall_ns)
-                peaks.push(peak_rss_bytes)
-            }
-            times.sort()
-            peaks.sort()
-            table = "$table| $name | $mode | ${times[3]} | ${peaks[3]} | ${w.nodes} | ${w.fuel} | ${w.peak_nodes} | ${w.oks} | ${w.okp} |\n"
         }
+        cmd.args.append_move(["--budget","0","--json"])
+        let warm = std.sys.Process.run_status(cmd)?
+        if !(warm.status is .Code { code: 0 }) { fail Error { reason: "$name: warm-up failed" } }
+        let w = verify(name,warm.stdout)?
+        let digest = hash("$PROOFS/$name.oks")?
+        let times: Vec<u64> = []
+        let peaks: Vec<u64> = []
+        for _i in 0..7 {
+            let (wall_ns,peak_rss_bytes) = measure(cmd,"$dir/out")?
+            if !std.bytes.eq(std.sys.Fs.read("$dir/out")?.view_of(),warm.stdout) {
+                fail Error { reason: "$name: Replay differed from warm-up" }
+            }
+            let row = Sample { name: name.clone(), mode: "source", oks_sha256: digest.clone(), work: w, wall_ns, peak_rss_bytes }
+            raw.push("${std.json.encode(row)}\n")
+            times.push(wall_ns)
+            peaks.push(peak_rss_bytes)
+        }
+        times.sort()
+        peaks.sort()
+        table.push("| $name | source | ${times[3]} | ${peaks[3]} | ${w.rows} | ${w.ticks} | ${w.oks} | ${w.okp} |\n")
     }
     std.sys.Fs.write_atomic("build/replay.jsonl",raw)?
     std.sys.Fs.write_atomic("build/replay.md",table)?

@@ -1,0 +1,423 @@
+namespace oath.declarative
+
+fn Task.reject(mut t: Task, code: str, message: str) -> Option<u16> {
+    t.error = .Some(problem(t.at,code,message))
+    .None
+}
+
+fn Checker.subgoal(mut c: Checker, scope: Scope, mut t: Task, reason: u64) -> Reference {
+    // A previous sibling may have normalized a subterm in another order.
+    // Only named proof dependencies may affect this goal's row sequence.
+    c.s.normal = Map.new()
+    let start = c.s.proof.facts.len()
+    let nested = c.lib.units[scope.unit].file.reasons[reason] is .Block
+    let (at,end) = c.lib.units[scope.unit].file.reason_spans[reason]
+    t.at = at
+    t.end = end
+    let fact: Option<u16> = if t.error is .None || nested { c.reason(scope,mut t,reason) } else { .None }
+    let r = c.record(scope,t,fact)
+    if r.fact is .None {
+        c.s.proof.facts.truncate(start)
+        c.s.normal = Map.new()
+    }
+    move r
+}
+
+fn Checker.reason(mut c: Checker, scope: Scope, mut t: Task, id: u64) -> Option<u16> {
+    let r = c.lib.units[scope.unit].file.reasons[id].clone()
+    match r {
+        .Hole(name) => { t.via = "?"; t.at = name.at; t.hole = .Some(move name); .None }
+        .Apply(m) => c.apply(scope,mut t,m)
+        .Enumerate(name,lo,hi,inner) => c.enumerate(scope,mut t,name,lo,hi,inner)
+        .Block(body) => {
+            t.via = "block"
+            let child = scope.clone()
+            child.path = "${scope.path}/${t.name}"
+            let target = Task { name: "finish", at: t.at, claim: t.claim, guard: t.guard, need: t.need.clone(),
+                                error: t.error.clone() }
+            let q = c.block(move child,body,move target)
+            t.dep(q)
+            q.fact
+        }
+        .Witness(term,inner) => {
+            t.via = "witness"
+            let root = c.d.nodes.get_cloned(t.claim.to_u64()) ?? return .None
+            let exists = if root.op == 10 { root.b } else { t.claim }
+            let goal = c.d.nodes[exists.to_u64()]
+            if goal.op != 14 { return t.reject("E_TYPE","expected an existential claim") }
+            let arg = match try c.lib.typed(scope.unit,mut c.d,scope.env,term,.Some(.Tree)) {
+                .Ok(a) => move a
+                .Err(e) => { t.error = .Some(move e); return .None }
+            }
+            let top = c.d.add(.Top)
+            if arg.defined != top { return t.reject("E_TYPE","expected a total tree witness") }
+            let x = c.d.add(.Var(goal.index))
+            let claim = c.d.replace(goal.a,x,arg.value) ?? return .None
+            let sub = Task { name: "${t.name}/witness", claim, need: t.need.clone(), at: t.at, start: c.s.ticks }
+            let q = c.subgoal(scope,mut sub,inner)
+            t.dep(q)
+            let i = q.fact ?? return .None
+            let witness = c.s.fact(scope.ctx,exists,.Witness(i,arg.value))
+            if root.op != 10 { return .Some(witness) }
+            let safe = c.s.solve(mut c.d,scope.ctx,root.a) ?? return .None
+            .Some(c.s.fact(scope.ctx,t.claim,.Join(safe,witness)))
+        }
+    }
+}
+
+priv fn Checker.method_name(c: Checker, scope: Scope, m: Method) -> Option<str> {
+    if c.lib.units[scope.unit].file.prelude is .Some(profile) {
+        for rule in profile.rules {
+            if rule.alias != m.name.text { continue }
+            for f in m.fields { if !rule.fields.contains(f.name.text) { return .None } }
+            for o in m.overrides { if !rule.premises.contains(o.name.text) { return .None } }
+            return .Some(rule.target.clone())
+        }
+    }
+    .Some(m.name.text.clone())
+}
+
+priv fn Checker.pick(mut c: Checker, scope: Scope, mut t: Task, facts: Vec<Reference>) -> Option<u16> {
+    let open: Option<Reference> = .None
+    for r in facts {
+        if r.claim != t.claim { continue }
+        if r.fact is .None {
+            if open is .None { open = .Some(r.clone()) }
+            continue
+        }
+        t.dep(r)
+        return r.fact
+    }
+    for r in facts {
+        let eq = c.d.nodes.get_cloned(r.claim.to_u64()) ?? continue
+        let g = c.d.nodes.get_cloned(t.claim.to_u64()) ?? continue
+        if eq.op == 9 && g.op == 9 && eq.a == g.b && eq.b == g.a {
+            if r.fact is .None {
+                if open is .None { open = .Some(r.clone()) }
+                continue
+            }
+            t.dep(r)
+            let i = r.fact ?? return .None
+            return .Some(c.s.fact(scope.ctx,t.claim,.Symmetry(i)))
+        }
+    }
+    if open is .Some(r) { t.dep(r) }
+    .None
+}
+
+// An open statement may suggest a proof dependency, but if search
+// closes the sequent independently it is not part of the proof.
+priv fn Checker.resolve_fact(mut c: Checker, scope: Scope, mut t: Task, facts: Vec<Reference>,
+                             exact: bool) -> Option<u16> {
+    let n = t.deps.len()
+    if c.pick(scope,mut t,facts) is .Some(i) { return .Some(i) }
+    if exact { return .None }
+    let solved = c.s.solve(mut c.d,scope.ctx,t.claim) ?? return .None
+    t.deps.truncate(n)
+    .Some(solved)
+}
+
+fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option<u16> {
+    t.via = m.name.text.clone()
+    for f in m.fields {
+        t.fields.push((f.name.text.clone(),c.lib.units[scope.unit].file.describe(f.value)))
+    }
+    let name = c.method_name(scope,m) ?? return t.reject("match.rigid","unknown prelude field or premise")
+    if name == "auto" && c.request.deterministic && !c.lib.units[scope.unit].installed {
+        return t.reject("method.limit","automatic discovery is disabled at budget zero")
+    }
+    let selected: Vec<Reference> = []
+    if m.using is .Some(names) {
+        for label in names {
+            let r = scope.lookup(label.text) ?? return t.reject("name","unknown fact `${label.text}`")
+            t.inputs.push(label.text.clone())
+            selected.push(move r)
+        }
+    }
+    // On a linked recurrence the prelude spelling denotes the checked
+    // BIR rule, with the same fields as the unqualified method.
+    if m.name.text == "shift_count" && c.linked is .Some(ob) && ob.fragment is .Shift && ob.summary == .Some(t.claim) {
+        return c.link_method(scope,mut t,m,selected,ob)
+    }
+    if c.lib.resolve(scope.unit,name) is .Some((owner,label)) {
+        for i in 0..c.laws.len() {
+            let law = c.laws[i].clone()
+            if law.unit == owner && c.lib.units[owner].file.lemmas[law.index].name.text == label {
+                return c.use_law(scope,mut t,m,law,selected)
+            }
+        }
+    }
+    if c.linked is .Some(ob) &&
+       (name is "recurrence" | "scan" | "shift_count" | "lanes" | "midpoint" | "exits" | "columns" | "thresholds") {
+        return c.link_method(scope,mut t,m,selected,ob)
+    }
+    if m.fields.len() != 0 || m.overrides.len() != 0 { return t.reject("match.rigid","method has no such inputs") }
+    if scope.lookup(name) is .Some(r) {
+        t.inputs.push(name.clone())
+        t.dep(r)
+        if t.claim == INVALID { t.claim = r.claim }
+        if t.claim != r.claim {
+            let actual = if r.origin is .Some(i) { c.out.goals[i].need.clone() } else {
+                for j in 0..scope.given.len() {
+                    let (label,text) = scope.given[scope.given.len()-1-j]
+                    if label == name { break text.clone() }
+                } else { name.clone() }
+            }
+            t.diff = .Some("expected: ${t.need}\nactual: $actual")
+            return t.reject("match.rigid","fact has a different conclusion")
+        }
+        return r.fact
+    }
+    if t.claim == INVALID { return t.reject("match.rigid","expected an equality rule") }
+    if name == "refl" {
+        let g = c.d.nodes[t.claim.to_u64()]
+        if g.op == 9 && g.a == g.b { return .Some(c.s.fact(scope.ctx,t.claim,.Refl)) }
+        if g.op != 10 { return .None }
+        let eq = c.d.nodes[g.b.to_u64()]
+        if eq.a != eq.b || (eq.op != 9 && !(g.a == g.b && eq.op == 12)) { return .None }
+        return c.s.solve(mut c.d,scope.ctx,t.claim)
+    }
+    if name == "trans" && selected.len() == 2 {
+        t.dep(selected[0])
+        t.dep(selected[1])
+        let a = selected[0].fact ?? return .None
+        let b = selected[1].fact ?? return .None
+        return .Some(c.s.fact(scope.ctx,t.claim,.Transitive(a,b)))
+    }
+    if name is "congr" | "auto" {
+        let facts = if m.using is .Some { move selected } else { scope.facts.clone() }
+        if name == "auto" {
+            let before = t.deps.len()
+            if c.resolve_fact(scope,mut t,facts,false) is .Some(i) { return .Some(i) }
+            t.deps.truncate(before)
+        }
+        return c.congr(scope,mut t,facts)
+    }
+    if !(name is "exact" | "assumption" | "compute" | "reduce" | "word" | "bv" |
+         "decide" | "logic" | "simp" | "normalize" | "obvious" | "symm") {
+        return t.reject("method.unknown","unknown method `$name`")
+    }
+    let exact = name is "assumption" | "exact" | "symm"
+    if m.using is .Some { return c.resolve_fact(scope,mut t,selected,exact) }
+    if exact { return c.resolve_fact(scope,mut t,scope.facts,exact) }
+    c.s.solve(mut c.d,scope.ctx,t.claim)
+}
+
+priv fn Checker.argument(mut c: Checker, scope: Scope, m: Method, p: Parameter) -> Binding fails { Diagnostic } {
+    let sort = sort_of(p.sort) ?? fail type_error(p.name.at,"unknown parameter sort")
+    for f in m.fields {
+        if f.name.text != p.name.text { continue }
+        let arg = c.lib.typed(scope.unit,mut c.d,scope.env,f.value,.Some(sort))?
+        let expr = c.lib.units[scope.unit].file.terms[f.value]
+        let variable: Option<u16> = .None
+        if !expr.call && expr.args.len() == 0 && binding(scope.env,expr.head.text) is .Some(b) {
+            variable = b.variable
+        }
+        return Binding { name: p.name.text.clone(), data: arg, variable }
+    }
+    let b = binding(scope.env,p.name.text) ?? fail problem(m.name.at,"match.rigid","missing field `${p.name.text}`")
+    if b.data.sort != sort { fail type_error(p.name.at,"field has a different sort") }
+    b
+}
+
+priv fn Dag.raw(mut d: Dag, b: Binding) -> Option<u32> {
+    if b.variable is .Some(v) { return .Some(d.add(.Var(v))) }
+    let a = b.data
+    if a.sort == .Bool {
+        if a.value == d.add(.Top) { return .Some(d.bit(true)) }
+        if a.value == d.add(.Bottom) { return .Some(d.bit(false)) }
+        return .None
+    }
+    if a.sort == .Nat { return .Some(d.spine(a)) }
+    if a.sort == .Int { return .Some(d.difference(a)) }
+    .Some(a.value)
+}
+
+// Derive the sequent from |- to. Instantiating a word leaves projections
+// of the packed field in both the value and its definedness conditions.
+// Check each pair of endpoints and rebuild the surrounding connectives.
+priv fn Checker.convert(mut c: Checker, from: u32, to: u32) -> Option<u16> {
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    if from == to { return .Some(c.s.fact(from,to,.Identity)) }
+    let x = c.d.nodes[from.to_u64()]
+    let y = c.d.nodes[to.to_u64()]
+    if x.op != y.op {
+        // A literal shift may remove the guard that was present for
+        // its symbolic count. Project only the value of the checked pair.
+        if x.op == 10 && y.op == 9 {
+            let value = c.s.fact(from,x.b,.Project)
+            let next = c.convert(x.b,to) ?? return .None
+            return .Some(c.s.fact(from,to,.Cut(value,next)))
+        }
+        // In the opposite direction the guard needs its own derivation.
+        if x.op == 9 && y.op == 10 {
+            let guard = c.s.solve(mut c.d,from,y.a) ?? return .None
+            let value = c.convert(from,y.b) ?? return .None
+            return .Some(c.s.fact(from,to,.Join(guard,value)))
+        }
+        // Concrete Boolean arguments re-elaborate as propositions,
+        // while their instantiated representation tests a packed bit.
+        if x.op == 7 || y.op == 7 { return c.s.solve(mut c.d,from,to) }
+        if x.op == 8 { return .Some(c.s.fact(from,to,.Absurd)) }
+        if x.op == 9 && y.op == 8 {
+            let id = c.s.fact(from,from,.Identity)
+            return c.s.clash(mut c.d,from,from,id)
+        }
+        return .None
+    }
+    if x.op == 9 {
+        let left = c.d.add(.Equal(y.a,x.a))
+        let right = c.d.add(.Equal(x.b,y.b))
+        let p = c.s.solve(mut c.d,from,left) ?? return .None
+        let q = c.s.solve(mut c.d,from,right) ?? return .None
+        let eq = c.s.fact(from,from,.Identity)
+        let mid = c.s.eq(mut c.d,from,y.a,x.b,.Transitive(p,eq))
+        return .Some(c.s.fact(from,to,.Transitive(mid,q)))
+    }
+    if !(x.op is 10 | 11 | 12) { return .None }
+    let right = c.convert(x.b,y.b) ?? return .None
+    if x.op == 12 {
+        // Assume the new antecedent, convert it backwards, apply the
+        // old implication and convert the consequent forwards.
+        let back = c.convert(y.a,x.a) ?? return .None
+        let inner = c.d.add(.Both(from,y.a))
+        let imp = c.s.fact(inner,from,.Project)
+        let hyp = c.s.fact(inner,y.a,.Project)
+        let arg = c.s.fact(inner,x.a,.Cut(hyp,back))
+        let old = c.s.fact(inner,x.b,.Apply(imp,arg))
+        let next = c.s.fact(inner,y.b,.Cut(old,right))
+        return .Some(c.s.fact(from,to,.Discharge(next)))
+    }
+    let left = c.convert(x.a,y.a) ?? return .None
+    if x.op == 10 {
+        let a = c.s.fact(from,x.a,.Project)
+        let b = c.s.fact(from,x.b,.Project)
+        let p = c.s.fact(from,y.a,.Cut(a,left))
+        let q = c.s.fact(from,y.b,.Cut(b,right))
+        return .Some(c.s.fact(from,to,.Join(p,q)))
+    }
+    let a = c.s.fact(y.a,to,.Inject)
+    let b = c.s.fact(y.b,to,.Inject)
+    let p = c.s.fact(x.a,to,.Cut(left,a))
+    let q = c.s.fact(x.b,to,.Cut(right,b))
+    .Some(c.s.fact(from,to,.Cases(p,q)))
+}
+
+// Import the closed theorem once per use. Instantiations and every
+// premise are still in the caller's own derivation.
+priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, law: Law,
+                       selected: Vec<Reference>) -> Option<u16> {
+    let def = c.lib.units[law.unit].file.lemmas[law.index].clone()
+    t.dep(law.closed)
+    for f in m.fields {
+        if !def.params.any(|p| p.name.text == f.name.text) { return t.reject("match.rigid","unknown field") }
+    }
+    for o in m.overrides {
+        if !def.premises.any(|p| p.name.text == o.name.text) { return t.reject("match.rigid","unknown premise") }
+    }
+    let top = c.d.add(.Top)
+    let current = law.closed.claim
+    let last: Option<u16> = .None
+    if law.frame is .Some(index) { last = c.grant(index) }
+    let env: Vec<Binding> = []
+    let delayed: Vec<(u16,u32)> = []
+    let guards: Vec<Reference> = []
+    let used = c.d.used_slots(scope,current) ?? return .None
+    for param in def.params {
+        let b = match try c.argument(scope,m,param) {
+            .Ok(a) => move a
+            .Err(e) => { t.error = .Some(move e); return .None }
+        }
+        let arg = c.d.raw(b) ?? return t.reject("method.limit","field has no tree representation")
+        if b.data.defined != top {
+            let v = Value { sort: .Bool, value: top, defined: b.data.defined }
+            let sub = c.task("${t.name}/@defined/${b.name}",m.name.at,"Def(${b.name})",v)
+            sub.via = "definedness"
+            let fact = c.s.solve(mut c.d,scope.ctx,sub.claim)
+            let checked = c.record(scope,sub,fact)
+            t.dep(checked)
+            guards.push(move checked)
+        }
+        env.push(move b)
+        let all = c.d.nodes.get_cloned(current.to_u64()) ?? return .None
+        if all.op != 13 { return .None }
+        // Defer an argument mentioning a later parameter until all
+        // binders have been removed. Both operations emit checked plugs.
+        let after = (1u64 << def.params.len())-(1u64 << (all.index.to_u64()+1))
+        if (c.d.vars[arg.to_u64()] & after) != 0 {
+            let fresh = free_slot(used) ?? return .None
+            used |= 1u64 << fresh.to_u64()
+            delayed.push((fresh,arg))
+            arg = c.d.add(.Var(fresh))
+        }
+        let x = c.d.add(.Var(all.index))
+        current = c.d.replace(all.a,x,arg) ?? return .None
+        if last is .Some(i) { last = .Some(c.s.fact(top,current,.Instantiate(i,arg))) }
+    }
+    for (slot,arg) in delayed {
+        let x = c.d.add(.Var(slot))
+        current = c.d.replace(current,x,arg) ?? return .None
+        if last is .Some(i) { last = .Some(c.s.fact(top,current,.Specialize(i,slot,arg))) }
+    }
+    if last is .Some(i) && scope.ctx != top {
+        let open = c.s.fact(scope.ctx,top,.Truth)
+        last = .Some(c.s.fact(scope.ctx,current,.Cut(open,i)))
+    }
+    for premise in def.premises {
+        let imp = c.d.nodes.get_cloned(current.to_u64()) ?? return .None
+        if imp.op != 12 { return .None }
+        let label = premise.name.text
+        let name = "${t.name}/$label"
+        let need = c.lib.units[law.unit].file.describe(premise.value)
+        let v = Value { sort: .Bool, value: imp.a, defined: top }
+        let sub = c.task(name,m.name.at,need,v)
+        // Re-elaboration supplies the source operands for a diagnostic.
+        // The premise sent to the kernel stays exactly the checked plug.
+        if (try c.lib.typed(law.unit,mut c.d,env,premise.value,.Some(.Bool))) is .Ok(value) {
+            let lowered = c.d.holds(value)
+            if !c.request.deterministic && c.d.vars[lowered.to_u64()] == 0 { sub.observed = c.d.observe(value) }
+        }
+        let override: Option<u64> = .None
+        for o in m.overrides { if o.name.text == label { override = .Some(o.reason); sub.at = o.name.at } }
+        let evidence = if override is .Some(reason) { c.subgoal(scope,mut sub,reason) }
+        else {
+            sub.via = "premise"
+            let chosen = if m.using is .Some { c.resolve_fact(scope,mut sub,selected,false) }
+                else { c.resolve_fact(scope,mut sub,scope.facts,false) }
+            c.record(scope,sub,chosen)
+        }
+        t.dep(evidence)
+        current = imp.b
+        if last is .Some(i) && evidence.fact is .Some(j) {
+            last = .Some(c.s.fact(scope.ctx,current,.Apply(i,j)))
+        } else { last = .None }
+    }
+    if t.claim == INVALID { t.claim = current }
+    if current != t.claim {
+        let target = c.lib.typed(law.unit,mut c.d,env,def.claim,.Some(.Bool)) ?? return .None
+        if c.d.holds(target) != t.claim {
+            let values = Map.new<str,str>()
+            for field in m.fields {
+                values.insert(field.name.text.clone(),c.lib.units[scope.unit].file.describe(field.value))
+            }
+            let unit = c.lib.units[law.unit]
+            let owner = if law.unit == scope.unit { "" } else { unit.name.clone() }
+            let actual = premise(unit.file,owner,values,def.claim) ?? unit.file.describe(def.claim)
+            t.diff = .Some("expected: ${t.need}\nactual: $actual")
+            return t.reject("match.rigid","instantiated conclusion differs from the goal")
+        }
+        let i = last ?? return .None
+        let conversion = c.convert(current,t.claim) ?? return .None
+        last = .Some(c.s.fact(scope.ctx,t.claim,.Cut(i,conversion)))
+    }
+    for guard in guards {
+        let i = guard.fact ?? return .None
+        let j = last ?? return .None
+        let both = c.d.add(.Both(guard.claim,t.claim))
+        let joined = c.s.fact(scope.ctx,both,.Join(i,j))
+        let project = c.s.fact(both,t.claim,.Project)
+        last = .Some(c.s.fact(scope.ctx,t.claim,.Cut(joined,project)))
+    }
+    last
+}

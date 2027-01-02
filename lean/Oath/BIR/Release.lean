@@ -1,5 +1,4 @@
 import Oath.BIR.Generic.ReleaseLink
-import Oath.BIR.Generic.ImmutableEdits
 
 /- Release correspondence for a complete linked batch. A platform selects
    the entry domain and restricts floating writes. The consumer must still

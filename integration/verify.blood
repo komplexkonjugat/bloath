@@ -7,6 +7,9 @@ namespace verify
 @derive(Copy)
 enum Phase { Full, Fast, Unit, Integration, Bench }
 
+const UNIT_MIN: u64 = 626
+const INTEGRATION_MIN: u64 = 85
+
 fn parse_phase(options: Vec<str>) -> Option<Phase> {
     if options.len() == 0 { return .Some(.Full) }
     if options.len() != 1 { return .None }
@@ -34,15 +37,20 @@ fn summary(action: str, json: str, phase: Phase = .Full, pure: bool = false) -> 
     }
     let requested = r.get("requested_engine") ?? return .None
     let engine = requested.as_str() ?? return .None
-    if engine != action || (engine != "vm" && engine != "native") { return .None }
-    let minimum = if pure { 9u64 } else if engine == "vm" { 111u64 } else {
-        match phase {
-            .Full => 483u64
-            .Fast => 25u64
-            .Unit => 595u64
-            .Integration => 140u64
-            .Bench => return .None
-        }
+    if engine != action { return .None }
+    let minimum = if pure {
+        if !(phase is .Full | .Unit) || !(engine is "vm" | "native") { return .None }
+        9u64
+    } else if engine == "vm" && phase is .Full | .Unit { 111u64 }
+    else if engine == "release" && phase is .Full | .Unit {
+        // Blood reports optimized native tests as the release engine.
+        let release = r.get("release") ?? return .None
+        if release.as_bool() != .Some(true) { return .None }
+        if phase is .Full { UNIT_MIN + INTEGRATION_MIN } else { UNIT_MIN }
+    } else if engine == "native" && phase is .Integration { INTEGRATION_MIN }
+    else if engine == "native" && phase is .Fast { 25u64 }
+    else {
+        return .None
     }
     let field = r.get("executed") ?? return .None
     let n = field.as_u64() ?? return .None
@@ -59,18 +67,19 @@ fn commands(phase: Phase) -> Vec<Vec<str>> {
     let steps: Vec<Vec<str>> = [["--version"]]
     if phase is .Full { steps.push(["run","integration/build.blood","--","--dist"]) }
     if phase is .Full || phase is .Fast || phase is .Unit {
-        steps.push(["lint","kernel","proof","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
+        steps.push(["lint","kernel","declarative","math","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
     }
     if phase is .Fast {
-        steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","proof/parser_tests.blood",
+        steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","declarative/parser_tests.blood",
                     "oath/build_tests.blood","integration/verify_tests.blood","--engine","native","--timeout","60","--all-errors","--json"])
     }
     if phase is .Full || phase is .Unit {
-        steps.push(["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"])
+        steps.push(["test","kernel","prover","--engine","vm","--timeout","120","--all-errors","--json"])
         steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
-        let native: Vec<str> = ["test","kernel","proof","proofcli","prover","oath"]
+        let native: Vec<str> = ["test","kernel","declarative","math","proofcli","prover","oath"]
         if phase is .Full { native.push("integration") }
-        native.append_move(["--engine","native","--timeout","240","--all-errors","--json"])
+        // Optimize the single-module math closures using the shipped profile.
+        native.append_move(["--engine","native","--release","--timeout","240","--all-errors","--json"])
         steps.push(move native)
         steps.push(["test","e2ev","--tag","pure","--engine","native","--timeout","120","--all-errors","--json"])
     }
@@ -95,7 +104,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     for args in commands(phase) {
         let cmd = std.sys.command("blood")
         cmd.env = .Some(env.clone())
-        cmd.args = args.clone()
+        if args.contains("oath") || args.contains("oath/build_tests.blood") {
+            cmd.args = ["run","integration/build.blood","--","--workspace"]
+            cmd.args.append_move(args.clone())
+        } else { cmd.args = args.clone() }
         if !args.contains("--json") { cmd.stdout = .Inherit }
         cmd.stderr = .Inherit
         let action = std.text.join(args," ")
@@ -109,7 +121,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
             return 1
         }
         if args.contains("--json") {
-            let check = if args[0] == "lint" { "lint" } else if args.contains("vm") { "vm" } else { "native" }
+            let check = if args[0] == "lint" { "lint" } else if args.contains("vm") { "vm" }
+                        else if args.contains("--release") { "release" } else { "native" }
             let line = summary(check,out.stdout,phase,args.contains("--tag")) ?? {
                 std.sys.Stdio.write_err_bytes("incomplete or unclean result: ${out.stdout}\n") ?? ()
                 return 1

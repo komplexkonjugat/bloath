@@ -1,0 +1,126 @@
+/// Share a case split across the gates in an output word. Each entry
+/// proves an equation between the original selector and a reduced tree
+/// testing input bits in descending order. Only proofs cross gate edges.
+namespace oath.declarative
+
+struct BitOrder {
+    inputs: Set<u32> = Set.new()
+    covers: Map<u32,u16> = Map.new()
+    reduced: Map<u32,u16> = Map.new()
+    splits: Map<u32,u16> = Map.new()
+    branches: Map<(u32,u32),u16> = Map.new()
+}
+
+// Lift the equations for a selector's three arguments, skipping every
+// unchanged argument. The context variable is fresh in the typed inputs.
+fn Checker.select_lift(mut c: Checker, ctx: u32, x: u32, changes: Vec<u16>) -> u16 {
+    let node = c.node(x)
+    let at = x
+    let v = c.d.add(.Var(63))
+    let proof = 65535u16
+    for i in 0..3 {
+        let p = changes[i]
+        if p == 65535 { continue }
+        let eq = c.conclusion(p)
+        if eq.a == eq.b { continue }
+        let body = node
+        if i == 0 { body.a = v; node.a = eq.b }
+        if i == 1 { body.b = v; node.b = eq.b }
+        if i == 2 { body.c = v; node.c = eq.b }
+        let pattern = c.d.intern(body)
+        let next = c.d.intern(node)
+        let q = c.eq(ctx,at,next,.Congruence(p,pattern,63))
+        proof = if at == x { q } else { c.trans(proof,q) }
+        at = next
+    }
+    if at == x { c.eq(ctx,x,x,.Refl) } else { proof }
+}
+
+priv fn BitOrder.level(b: BitOrder, c: Checker, id: u32) -> u32 {
+    if b.inputs.contains(id) { return id }
+    let n = c.node(id)
+    if n.op == 5 { n.a } else { 0 }
+}
+
+priv fn BitOrder.branch(mut b: BitOrder, mut c: Checker, ctx: u32, bit: u32, id: u32) -> u16 {
+    if b.level(c,id) != bit { return 65535 }
+    if b.branches.get_cloned((ctx,id)) is .Some(done) { return done }
+    let h = c.s.fact(ctx,ctx,.Identity)
+    let n = c.node(id)
+    let p = if id == bit { h } else { c.select_eq(h,n.b,n.c) }
+    b.branches.insert((ctx,id),p)
+    p
+}
+
+priv fn BitOrder.split(mut b: BitOrder, mut c: Checker, x: u32) -> Option<u16> {
+    if b.splits.get_cloned(x) is .Some(done) { return .Some(done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    let top = c.d.add(.Top)
+    let n = c.node(x)
+    if c.node(n.a).op is 0 | 2 { return .Some(c.reduce(top,x)) }
+    if n.b == n.c {
+        let law = c.constant_choice() ?? return .None
+        let at = c.specialize(law,10,n.a)
+        return .Some(c.specialize(at,11,n.b))
+    }
+    let bit = std.num.max(b.level(c,n.a),std.num.max(b.level(c,n.b),b.level(c,n.c)))
+    if !b.inputs.contains(bit) { return .None }
+    let cover = b.covers.get_cloned(bit) ?? {
+        let p = c.bit_cases(bit) ?? return .None
+        b.covers.insert(bit,p)
+        p
+    }
+    let choices = c.conclusion(cover)
+    let halves: Vec<u16> = []
+    for ctx in [choices.a,choices.b] {
+        let changes = [b.branch(mut c,ctx,bit,id) for id in [n.a,n.b,n.c]]
+        let step = c.select_lift(ctx,x,changes)
+        if step == 65535 { return .None }
+        let below = b.split(mut c,c.conclusion(step).b) ?? return .None
+        let rest = c.weaken(ctx,below)
+        halves.push(c.trans(step,rest))
+    }
+    let no = c.conclusion(halves[0]).b
+    let yes = c.conclusion(halves[1]).b
+    if no != yes {
+        let id = if no == c.d.bit(false) && yes == c.d.bit(true) { bit }
+                 else { c.d.add(.Select(bit,no,yes)) }
+        for i in 0..2 {
+            let ctx = c.line(halves[i]).domain
+            let p = b.branch(mut c,ctx,bit,id)
+            let back = c.reverse_eq(p)
+            halves[i] = c.trans(halves[i],back)
+        }
+    }
+    let merge = c.s.fact(c.line(cover).claim,c.line(halves[0]).claim,.Cases(halves[0],halves[1]))
+    let result = c.through(cover,merge)
+    if result == 65535 { return .None }
+    b.splits.insert(x,result)
+    .Some(result)
+}
+
+fn BitOrder.column(mut b: BitOrder, mut c: Checker, id: u32) -> Option<u16> {
+    if b.reduced.get_cloned(id) is .Some(done) { return .Some(done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    let top = c.d.add(.Top)
+    let z = c.d.bit(false)
+    let o = c.d.bit(true)
+    let n = c.node(id)
+    let p = if id == z || id == o { c.eq(top,id,id,.Refl) }
+    else if n.op == 5 && n.b == z && n.c == o && c.node(n.a).op == 3 {
+        let _ = b.inputs.insert(id)
+        c.eq(top,id,id,.Refl)
+    } else {
+        if n.op != 5 { return .None }
+        let changes: Vec<u16> = []
+        for child in [n.a,n.b,n.c] { changes.push(b.column(mut c,child) ?? return .None) }
+        let step = c.select_lift(top,id,changes)
+        let end = b.split(mut c,c.conclusion(step).b) ?? return .None
+        c.trans(step,end)
+    }
+    if p == 65535 { return .None }
+    b.reduced.insert(id,p)
+    .Some(p)
+}

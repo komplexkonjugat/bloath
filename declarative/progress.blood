@@ -1,0 +1,21 @@
+/// A finite execution is a sequence of exact continuation choices.
+/// A cell holds (continue, outcome if stopping). The rank is the length
+/// of the remaining right spine. Each successful step strictly decreases
+/// it; the empty spine has no exit and its safety bit is false.
+namespace oath.declarative
+
+pub fn Dag.transition(mut d: Dag, more: u32, stop: u32, tail: u32) -> u32 {
+    let cell = d.add(.Fork(more,stop))
+    d.add(.Fork(cell,tail))
+}
+
+pub fn Dag.progress(mut d: Dag, trace: u32) -> u32 {
+    let z = d.add(.Nil)
+    let missing = d.add(.Fork(z,z))
+    let cell = d.current_head(60)
+    let more = d.add(.Left(cell))
+    let stop = d.add(.Right(cell))
+    let rest = d.previous_right(60)
+    let step = d.add(.Select(more,stop,rest))
+    d.add(.Fold(trace,missing,step,60))
+}

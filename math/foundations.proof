@@ -1,56 +1,63 @@
 import addition
 
-def append(T: Type, n: Nat, m: Nat, xs: Vector<T, n>, ys: Vector<T, m>)
-    -> Vector<T, n + m> {
+// A vector stores one whole tree at each right-spine position. Its
+// index is recovered from the positions, independent of the elements.
+fn append(xs,ys) = fold(xs,ys,t,fork(left(left(t)),right(right(t))));
+fn pack(xs) = fork(addition.add(xs,nil),xs);
+pred Packed(p) = p == pack(right(p));
+fn prepend(x,p) = fork(fork(nil,left(p)),fork(x,right(p)));
+
+// The free right fold retains the entire ordered application tree in
+// the second field. Its first field counts applications above the seed.
+// Interpreting each constructor as a step needs no law on that step.
+fn fold_right(xs,z) = fold(xs,z,t,prepend(left(left(t)),right(right(t))));
+
+lemma nil_append(slot,xs) ensures append(nil,xs) == xs; { finish by compute; }
+
+lemma append_nil(slot,xs)
+ensures fork(addition.add(addition.add(xs,nil),nil),append(xs,nil)) == pack(xs); {
+    rewrite addition.add_zero {n:xs,b:nil} forward at lhs;
+    have same: append(xs,nil) == xs by {
+        induction xs {
+            nil => { finish by compute; }
+            fork(x,tail) => {
+                rewrite tail_ih backward at rhs;
+                finish by compute;
+            }
+        }
+    };
+    rewrite same forward at lhs;
+    finish by refl;
+}
+
+lemma append_order(slot,xs,ys,z)
+ensures fold_right(append(xs,ys),z) == fold_right(xs,fold_right(ys,z)); {
     induction xs {
-        Nil => ys
-        Cons(k, x, tail, ih) => Cons(T, k + m, x, ih)
+        nil => { finish by compute; }
+        fork(x,tail) => {
+            calc order {
+                from fold_right(append(xs,ys),z);
+                == prepend(x,fold_right(append(tail,ys),z)) by compute;
+                == prepend(x,fold_right(tail,fold_right(ys,z))) by congr using [tail_ih];
+                == fold_right(xs,fold_right(ys,z)) by compute;
+            }
+            finish by order;
+        }
     }
 }
 
-theorem nil_append(T: Type, n: Nat, xs: Vector<T, n>)
-    -> append(T, 0, n, Nil(T), xs) == xs { refl }
-
-// Keep both the length and the vector. Equality in this dependent sum
-// compares vectors even when the indices are only propositionally equal.
-def Packed(T: Type) -> Type { Sigma(Nat, fn(k) => Vector<T, k>) }
-def pack(T: Type, n: Nat, xs: Vector<T, n>) -> Packed(T) { pair(n, xs) }
-def prepend(T: Type, x: T, p: Packed(T)) -> Packed(T) {
-    pack(T, Succ(fst(p)), Cons(T, fst(p), x, snd(p)))
-}
-
-theorem append_nil(T: Type, n: Nat, xs: Vector<T, n>)
-    -> pack(T, n + 0, append(T, n, 0, xs, Nil(T))) == pack(T, n, xs) {
+lemma fold_rebuild(slot,xs)
+ensures fold_right(xs,pack(nil)) == pack(xs); {
     induction xs {
-        Nil => refl
-        Cons(k, x, tail, ih) => cong(prepend(T, x), ih)
-    }
-}
-
-def fold(T: Type, R: Type, step: T -> R -> R, seed: R, n: Nat, xs: Vector<T, n>) -> R {
-    induction xs {
-        Nil => seed
-        Cons(k, x, tail, ih) => step(x, ih)
-    }
-}
-
-// Universal ordered traversal: every choice of accumulator, step and
-// seed observes xs followed by ys. No commutativity law on step is assumed.
-theorem append_order(T: Type, R: Type, step: T -> R -> R, z: R, n: Nat, m: Nat,
-                     xs: Vector<T, n>, ys: Vector<T, m>)
-    -> fold(T, R, step, z, n + m, append(T, n, m, xs, ys))
-        == fold(T, R, step, fold(T, R, step, z, m, ys), n, xs) {
-    induction xs {
-        Nil => refl
-        Cons(k, x, tail, ih) => cong(step(x), ih)
-    }
-}
-
-// The ordered observation can reconstruct every element, including duplicates.
-theorem fold_rebuild(T: Type, n: Nat, xs: Vector<T, n>)
-    -> fold(T, Packed(T), prepend(T), pack(T, 0, Nil(T)), n, xs) == pack(T, n, xs) {
-    induction xs {
-        Nil => refl
-        Cons(k, x, tail, ih) => cong(prepend(T, x), ih)
+        nil => { finish by compute; }
+        fork(x,tail) => {
+            calc rebuild {
+                from fold_right(xs,pack(nil));
+                == prepend(x,fold_right(tail,pack(nil))) by compute;
+                == prepend(x,pack(tail)) by congr using [tail_ih];
+                == pack(xs) by compute;
+            }
+            finish by rebuild;
+        }
     }
 }

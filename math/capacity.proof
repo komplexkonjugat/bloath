@@ -1,33 +1,127 @@
+import addition
 import order
 
-// Capacity counts records, not gaps. A comparison can distinguish one
-// pivot and two remaining intervals of the preceding capacity. It is also
-// the largest unsigned value with h bits.
-def capacity(h: Nat) -> Nat {
-    induction h { Zero => 0 Succ(_, c) => Succ(c + c) }
+// Keep the outer recursion distinct from the inner addition binder.
+// The slot parameter fixes the outer binder on specialization. It
+// contributes no data to either recursion.
+fn capacity(slot,h) = fold(h,nil,t,
+    fork(nil,addition.add(right(right(t)),right(right(t)))));
+fn pow2(slot,h) = fold(h,fork(nil,nil),t,
+    addition.add(right(right(t)),right(right(t))));
+
+lemma capacity_step(slot,inner,x,h)
+ensures capacity(slot,fork(x,h)) ==
+        fork(nil,addition.add(capacity(slot,h),capacity(slot,h))); {
+    have seed: right(right(fork(fork(x,h),fork(capacity(slot,x),capacity(slot,h))))) ==
+        capacity(slot,h) by compute;
+    rewrite seed backward at rhs;
+    finish by compute;
 }
-def pow2(h: Nat) -> Nat {
-    induction h { Zero => 1 Succ(_, p) => p + p }
-}
-theorem capacity_power(h: Nat) -> pow2(h) == Succ(capacity(h)) {
+
+lemma capacity_power(slot,inner,h)
+ensures pow2(slot,h) == fork(nil,capacity(slot,h)); {
     induction h {
-        Zero => refl
-        Succ(k, ih) => trans(cong(fn(n: Nat) => n + n,ih),cong(Succ,add_succ(capacity(k),capacity(k))))
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have double: pow2(slot,h) == addition.add(pow2(slot,k),pow2(slot,k)) by {
+                have seed: right(right(fork(h,fork(pow2(slot,x),pow2(slot,k))))) == pow2(slot,k)
+                    by compute;
+                rewrite seed backward at rhs;
+                finish by compute;
+            };
+            rewrite double forward at lhs;
+            rewrite capacity_step {h:k} forward at rhs;
+            rewrite k_ih forward at lhs;
+            have inc: addition.add(fork(nil,capacity(slot,k)),fork(nil,capacity(slot,k))) ==
+                fork(nil,addition.add(capacity(slot,k),fork(nil,capacity(slot,k)))) by compute;
+            rewrite inc forward at lhs;
+            rewrite addition.add_succ {a:capacity(slot,k),b:capacity(slot,k)} forward at lhs;
+            finish by refl;
+        }
     }
 }
 
-theorem plus_mono(a: Nat, b: Nat, c: Nat, d: Nat, ac: Le(a,c), bd: Le(b,d))
-    -> Le(a + b,c + d) {
-    let mid: Le(a + d,c + d) = rw(add_comm(a,d),add_comm(c,d),add_mono(d,a,c,ac));
-    le_trans(a + b,a + d,c + d,add_mono(a,b,d,bd),mid)
+// Normalizing either comparison argument preserves its right-spine length.
+lemma normalize_le(slot,a,b) requires h: order.Le(a,b);
+ensures order.Le(addition.add(a,nil),addition.add(b,nil)); {
+    have small: order.Le(addition.add(a,nil),a) by order.drop_add {b:nil};
+    have bound: order.Le(a,addition.add(b,nil)) by order.le_trans {c:addition.add(b,nil)}
+        where { bc by order.le_add {a:b,b:nil}; };
+    finish by order.le_trans {a:addition.add(a,nil),b:a,c:addition.add(b,nil)};
 }
-theorem capacity_mono(i: Nat) -> forall(j: Nat) -> Le(i,j) -> Le(capacity(i),capacity(j)) {
-    induction i {
-        Zero => fn(_,_) => refl
-        Succ(a, ih) => fn(j) => induction j {
-            Zero => fn(bad) => void(Le(capacity(Succ(a)),0),bad)
-            Succ(b, _) => fn(h) =>
-                plus_mono(capacity(a),capacity(a),capacity(b),capacity(b),ih(b,h),ih(b,h))
+
+lemma plus_mono(slot,a,b,c,d) requires ac: order.Le(a,c); requires bd: order.Le(b,d);
+ensures order.Le(addition.add(a,b),addition.add(c,d)); {
+    have first: order.Le(addition.add(a,b),addition.add(a,d)) by order.add_mono {c:d};
+    have second: order.Le(addition.add(addition.add(a,d),nil),
+            addition.add(addition.add(c,d),nil)) by {
+        rewrite addition.add_assoc {b:d,c:nil} forward at lhs;
+        rewrite addition.add_assoc {a:c,b:d,c:nil} forward at lhs;
+        rewrite addition.add_comm {b:d,c:nil} forward at lhs;
+        rewrite addition.add_comm {a:c,b:d,c:nil} forward at lhs;
+        finish by order.add_mono {a:d,b:addition.add(a,nil),c:addition.add(c,nil)}
+            where { h by normalize_le {b:c}; };
+    };
+    have start: order.Le(addition.add(a,b),addition.add(addition.add(a,d),nil))
+        by order.le_trans {a:addition.add(a,b),b:addition.add(a,d),c:addition.add(addition.add(a,d),nil)}
+            where { bc by order.le_add {a:addition.add(a,d),b:nil}; };
+    have end: order.Le(addition.add(addition.add(a,d),nil),addition.add(c,d))
+        by order.le_trans {a:addition.add(addition.add(a,d),nil),b:addition.add(addition.add(c,d),nil),
+            c:addition.add(c,d)} where { bc by order.drop_add {a:addition.add(c,d),b:nil}; };
+    finish by order.le_trans {a:addition.add(a,b),b:addition.add(addition.add(a,d),nil),
+        c:addition.add(c,d)};
+}
+
+lemma capacity_spine(slot,inner,h)
+ensures capacity(slot,addition.add(h,nil)) == capacity(slot,h); {
+    induction h {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have inc: addition.add(h,nil) == fork(nil,addition.add(k,nil)) by compute;
+            rewrite inc forward at lhs;
+            rewrite capacity_step {x:nil,h:addition.add(k,nil)} forward at lhs;
+            rewrite capacity_step {h:k} forward at rhs;
+            rewrite k_ih forward at lhs;
+            finish by refl;
         }
     }
+}
+
+lemma capacity_extend(slot,inner,i,d)
+ensures order.Le(capacity(slot,i),capacity(slot,addition.add(d,i))); {
+    induction d {
+        nil => {
+            rewrite addition.zero_add {n:i} forward at lhs;
+            finish by order.le_refl {a:capacity(slot,i)};
+        }
+        fork(x,k) => {
+            have inc: addition.add(d,i) == fork(nil,addition.add(k,i)) by compute;
+            rewrite inc forward at lhs;
+            rewrite capacity_step {x:nil,h:addition.add(k,i)} forward at lhs;
+            finish by order.le_trans {a:capacity(slot,i),b:capacity(slot,addition.add(k,i)),
+                c:fork(nil,addition.add(capacity(slot,addition.add(k,i)),capacity(slot,addition.add(k,i))))}
+                where {
+                    bc by order.raise {a:capacity(slot,addition.add(k,i)),
+                        b:addition.add(capacity(slot,addition.add(k,i)),capacity(slot,addition.add(k,i)))}
+                        where { h by order.le_add {a:capacity(slot,addition.add(k,i)),b:capacity(slot,addition.add(k,i))}; };
+                };
+        }
+    }
+}
+
+lemma capacity_mono(slot,inner,i,j) requires ij: order.Le(i,j);
+ensures order.Le(capacity(slot,i),capacity(slot,j)); {
+    have eq: capacity(slot,j) == capacity(slot,addition.add(order.le(j,i),addition.add(i,nil))) by {
+        rewrite capacity_spine {h:j} backward at lhs;
+        rewrite order.prefix_gap {a:i,b:j} backward at lhs;
+        rewrite addition.add_comm {a:i,b:order.le(j,i),c:nil} forward at lhs;
+        finish by refl;
+    };
+    rewrite eq forward at lhs;
+    have start: capacity(slot,i) == capacity(slot,addition.add(i,nil)) by {
+        rewrite capacity_spine {h:i} forward at rhs;
+        finish by refl;
+    };
+    rewrite start forward at lhs;
+    finish by capacity_extend {i:addition.add(i,nil),d:order.le(j,i)};
 }

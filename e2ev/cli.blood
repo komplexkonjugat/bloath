@@ -259,10 +259,79 @@ priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<s
     }
 }
 
+// --oks1 selects a distinct, closed inventory. The consumer supplies
+// selection ("native-ground-oks1\nx64\nSYMBOL\n" or the Wasm equivalent;
+// "bir33" is valid on either route), optimized.bir, raw entry.sha256
+// and statements.oks. Only the image and detached evidence are delivered.
+priv fn read_native_pin(pin: str, profile: str, web: bool) -> GroundPin needs { std.sys.Fs } fails { Refusal } {
+    let bad = ground_error("native pin inventory")
+    if directory(pin)?.len() != 4 { fail bad }
+    let h = (std.bytes.to_str(read_ground("$pin/selection",256)?) ?? fail bad).split("\n")
+    if h.len() != 4 || h[0] != "$profile-oks1" || h[3] != "" ||
+        (h[1] != "bir33" && h[1] != (if web { "wasm" } else { "x64" })) || !ground_export(h[2]) { fail bad }
+    GroundPin { web, bir33: h[1] == "bir33", symbol: h[2].clone(),
+        bir: read_ground("$pin/optimized.bir",4194304)?, digest: read_ground("$pin/entry.sha256",32)?,
+        statements: read_ground("$pin/statements.oks",oath_kernel.BYTE_CAP)? }
+}
+
+priv fn native_delivery(dir: str, web: bool) -> (Vec<u8>,Vec<u8>) needs { std.sys.Fs } fails { Refusal } {
+    let files = directory(dir)?
+    if files.len() != 2 { fail ground_error("native bundle inventory") }
+    let name = if web { "entry.wasm" } else { "entry.so" }
+    let image = read_ground("$dir/$name",ground_limit(name))?
+    let proof = if files.contains("proof.okp") { "proof.okp" } else { "proof.okc" }
+    let bytes = read_ground("$dir/$proof",oath_kernel.CERT_CAP)?
+    let magic = if proof == "proof.okp" { "OKP1" } else { "OKC1" }
+    if bytes.len() < 4 || bytes.view_of()[..4] != std.bytes.of_str(magic).view_of() {
+        fail ground_error("native proof format")
+    }
+    (move image,move bytes)
+}
+
+// Packing accepts ordinary native bundles. Replay takes only the pool
+// and the ordered (consumer pin directory, physical image file) pairs.
+priv fn ground_pool(args: [str], profile: str, web: bool) -> str needs { std.sys.Fs } fails { Refusal } {
+    if args.len < 5 || args.len % 2 == 0 { fail ground_error("expected FILE (PIN_DIR DELIVERY)+") }
+    let n = (args.len-3)/2
+    let pack = args[1] == "--pack-pool"
+    let bytes = if pack { pool_header(web,n)? } else { read_ground(args[2],oath_kernel.BYTE_CAP)? }
+    let r = if pack { Reader { stage: .Compare, end: 0 } } else { open_pool(bytes,web,n)? }
+    let pool = Pool {}
+    let size = 0u64
+    for i in 0..n {
+        let p = read_native_pin(args[3+2*i],profile,web)?
+        let delivery = args[4+2*i]
+        if pack {
+            let (image,evidence) = native_delivery(delivery,web)?
+            size += evidence.len()
+            pool.pack(mut bytes,p,image,evidence)?
+        } else {
+            let image = read_ground(delivery,ground_limit(if web { "entry.wasm" } else { "entry.so" }))?
+            let _ = pool.replay(mut r,bytes,p,image,oath_kernel.WORK_CAP)?
+        }
+    }
+    if pack {
+        let sum = std.crypto.sha256(bytes.view_of())
+        bytes.push_bytes(sum)
+        std.sys.Fs.write_atomic(args[2],bytes) ?? fail ground_error("cannot write pool")
+        return "CHECKED $profile packed entries=$n evidence=$size pooled=${bytes.len()}\n"
+    }
+    finish(r,bytes)?
+    "CHECKED $profile pooled entries=$n frames=${pool.frames.len()}\n"
+}
+
 priv fn ground_check(args: [str], profile: str, web: bool) -> str needs { std.sys.Fs } fails { Refusal } {
     if args.len < 3 { fail ground_error("expected PIN_DIR BUNDLE_DIR") }
+    if args[1] is "--pack-pool" | "--pool" { return ground_pool(args,profile,web)? }
     let cached = args.len > 3 && args[3] == "--cached"
     let at = if cached { 4u64 } else { 3u64 }
+    let mode = if cached { "cached" } else { "fresh" }
+    if args.len == at+1 && args[at] == "--oks1" {
+        let pin = read_native_pin(args[1],profile,web)?
+        let (image,proof) = native_delivery(args[2],web)?
+        let _ = pin.verify(image,proof,oath_kernel.WORK_CAP)?
+        return "CHECKED $profile ${pin.symbol} llvm $mode\n"
+    }
     let hint: Option<str> = .None
     if args.len != at {
         if args.len != at+2 || args[at] != "--sidecar" { fail ground_error("expected [--cached] [--sidecar FILE]") }
@@ -272,7 +341,6 @@ priv fn ground_check(args: [str], profile: str, web: bool) -> str needs { std.sy
     let d = delivery(args[1],args[2],profile,web)?
     let bound = ground_authority(d,web)?
     ground_artifact(d,web,bound,hint)?
-    let mode = if cached { "cached" } else { "fresh" }
     "CHECKED $profile ${d.header[3]} ${d.header[5]} $mode\n"
 }
 

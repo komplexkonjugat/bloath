@@ -1,0 +1,25 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "bloath_proof",
+      "camelcase": "BloathProof",
+      "title": "Bloath Proof",
+      "scope": "source.bloath-proof",
+      "file-types": ["proof"],
+      "highlights": "queries/highlights.scm",
+      "indents": "queries/indents.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Tree-sitter grammar for declarative Bloath proofs",
+    "authors": [{ "name": "komplexkonjugat" }],
+    "links": { "repository": "https://github.com/komplexkonjugat/bloath" }
+  },
+  "bindings": {
+    "c": false, "go": false, "node": false, "python": false,
+    "rust": false, "swift": false, "zig": false
+  }
+}

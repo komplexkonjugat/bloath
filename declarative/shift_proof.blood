@@ -1,0 +1,163 @@
+namespace oath.declarative
+
+// Project one coordinate of an equation whose right side is a pair.
+fn Checker.component_eq(mut c: Checker, i: u16, left: bool) -> u16 {
+    let v = c.d.add(.Var(63))
+    let body = c.d.add(if left { .Left(v) } else { .Right(v) })
+    let lift = c.lift_eq(i,body)
+    let step = c.reduce(c.line(i).domain,c.conclusion(lift).b)
+    c.trans(lift,step)
+}
+
+// When both endpoints are pairs, reduce the projection on both sides.
+fn Checker.field_eq(mut c: Checker, i: u16, left: bool) -> u16 {
+    let p = c.component_eq(i,left)
+    let step = c.reduce(c.line(i).domain,c.conclusion(p).a)
+    let back = c.reverse_eq(step)
+    c.trans(back,p)
+}
+
+// Use the checked recurrence on successive suffixes. The only place
+// the induction instances are expanded is in the proposed derivation.
+fn Checker.count_cut(mut c: Checker, s: Shift, summary: u16) -> Option<u16> {
+    let guards = c.project_fact(summary,true)
+    let rec = c.project_fact(summary,false)
+    let empty = c.project_fact(rec,true)
+    let visit = c.project_fact(rec,false)
+    let seen = c.component_eq(empty,true)
+    let done = c.component_eq(empty,false)
+    let n = s.groups.len()
+    let z = c.d.add(.Nil)
+    let o = c.d.bit(true)
+    let var = c.d.add(.Var(63))
+    let b = c.d.bounds(s.height)
+    let next = Vec.filled(n,65535u16)
+    let tail = z
+    let start = c.d.unary(s.initial)
+    let top = c.d.add(.Top)
+    for j in 0..n {
+        let i = n-1-j
+        let head = s.groups[i]
+        let at = c.instance(visit,head)
+        let here = c.instance(at,tail)
+        let current = c.component_eq(here,true)
+        let count = c.component_eq(here,false)
+        let ctx = c.d.add(.Select(var,head,o))
+        let high = c.lift_eq(seen,ctx)
+        seen = c.trans(current,high)
+        let succ = c.node(c.conclusion(count).b).c
+        let choose = c.d.add(.Select(var,start,succ))
+        let guard = c.lift_eq(high,choose)
+        next[i] = c.trans(count,guard)
+        tail = c.d.add(.Fork(head,tail))
+    }
+
+    // At height >= i, the first i contributions are successors.
+    // At exact height i, the following suffix contributes the base.
+    let prefix = c.eq(top,s.counter,s.counter,.Refl)
+    let pattern = var
+    let cases: Vec<u16> = []
+    for i in 0..n+1 {
+        let ctx = c.d.band(b,Band { lo: i, hi: i })
+        let low = c.s.fact(ctx,b.lower[i],.Project)
+        let earlier = c.through(low,prefix)
+        let stop = if i == n { c.weaken(ctx,done) } else {
+            let zero = c.s.fact(ctx,b.upper[i],.Project)
+            let choice = c.node(c.conclusion(next[i]).b)
+            let choose = c.select_eq(zero,choice.b,choice.c)
+            let eq = c.weaken(ctx,next[i])
+            c.trans(eq,choose)
+        }
+        let rest = c.lift_eq(stop,pattern)
+        let end = c.trans(earlier,rest)
+        if end == 65535 { return .None }
+        cases.push(c.under(end))
+        if i == n { break }
+        let live = b.lower[i+1]
+        let positive = c.s.fact(live,live,.Identity)
+        let choice = c.node(c.conclusion(next[i]).b)
+        let select = c.select_eq(positive,choice.b,choice.c)
+        let eq = c.weaken(live,next[i])
+        let add = c.trans(eq,select)
+        let lift = c.lift_eq(add,pattern)
+        let incl = b.lower_bound(mut c,i+1,i)
+        let old = c.through(incl,prefix)
+        prefix = c.trans(old,lift)
+        pattern = c.d.add(.Fork(z,pattern))
+    }
+    let counts = c.bundle(cases)
+    .Some(c.join_facts(guards,counts))
+}
+
+// OR(a,b) = Select(a,b,one). Derive associativity by constructor
+// induction before using it on any of the six linked shift stages.
+priv fn Checker.associative_or(mut c: Checker) -> Option<u16> {
+    let x = c.d.add(.Var(10))
+    let y = c.d.add(.Var(11))
+    let z = c.d.add(.Var(12))
+    let one = c.d.bit(true)
+    let xy = c.d.add(.Select(x,y,one))
+    let yz = c.d.add(.Select(y,z,one))
+    let a = c.d.add(.Select(x,yz,one))
+    let b = c.d.add(.Select(xy,z,one))
+    let law = c.d.add(.Equal(a,b))
+    c.constructors(law,10)
+}
+
+// Invariant for a block: OR(suffix after the block, block) = suffix
+// at its beginning. Joining adjacent blocks consumes both proofs.
+priv fn Checker.combine_or(mut c: Checker, assoc: u16, high: u16, low: u16) -> u16 {
+    let a = c.node(c.conclusion(high).a)
+    let b = c.node(c.conclusion(low).a)
+    let p = c.specialize(assoc,10,a.a)
+    p = c.specialize(p,11,a.b)
+    p = c.specialize(p,12,b.b)
+    let var = c.d.add(.Var(63))
+    let body = c.d.add(.Select(var,b.b,b.c))
+    let q = c.lift_eq(high,body)
+    let r = c.trans(p,q)
+    c.trans(r,low)
+}
+
+fn Checker.spread_cut(mut c: Checker, input: Vec<u32>, spread: Vec<u32>, digits: Vec<u32>,
+                      steps: u64, skip: u64, stride: u64) -> Option<u16> {
+    let top = c.d.add(.Top)
+    let z = c.d.add(.Nil)
+    let one = c.d.bit(true)
+    let arg = c.d.add(.Var(63))
+    let law = c.associative_or() ?? return .None
+    let atoms = Vec.filled(64,65535u16)
+    let suffix = z
+    for j in 0..64 {
+        let i = 63-j
+        suffix = c.d.add(.Select(suffix,input[i],one))
+        atoms[i] = c.eq(top,suffix,suffix,.Refl)
+    }
+    let current = atoms.clone()
+    let width = 1u64
+    for _ in 0..steps {
+        for i in 0..64-width {
+            current[i] = c.combine_or(law,current[i+width],current[i])
+        }
+        width *= 2
+    }
+    let groups = digits.len()
+    let matches = Vec.filled(groups,65535u16)
+    let prev = c.eq(top,z,z,.Refl)
+    for j in 0..groups {
+        let k = groups-1-j
+        let i = skip+k*stride
+        let block = atoms[i]
+        for h in i+1..std.num.min(i+stride,64) { block = c.combine_or(law,atoms[h],block) }
+        let body = c.d.add(.Select(arg,digits[k],one))
+        let tail = c.lift_eq(prev,body)
+        prev = c.trans(tail,block)
+        let start = c.reduce(top,c.conclusion(current[i]).a)
+        let back = c.reverse_eq(start)
+        let expanded = c.trans(back,current[i])
+        let grouped = c.reverse_eq(prev)
+        matches[k] = c.trans(expanded,grouped)
+        if matches[k] == 65535 || c.conclusion(matches[k]).a != spread[i] { return .None }
+    }
+    .Some(c.bundle(matches))
+}

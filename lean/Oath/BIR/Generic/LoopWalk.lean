@@ -39,6 +39,16 @@ def observe (mode : Mode) (x : Inputs) (fuel : Nat) (s : BIR.Values) (env : Env 
 def run (mode : Mode) (x : Inputs) (t : Path) (fuel : Nat) :=
   observe mode x fuel emptyValues (fun _ _ => .fault) t
 
+def guarded (k : Site) (d : Scalar.Pred) (t : Path) : Path :=
+  match d with
+  | .lit true => t
+  | _ => .guard k (.clause d) t
+
+theorem guarded_eval (k : Site) (d : Scalar.Pred) (t : Path) :
+    run mode x (guarded k d t) fuel = if d.eval x then run mode x t fuel else .fault := by
+  unfold guarded
+  split <;> rfl
+
 def check (k : Site) : Option Cond → Path → Path
   | none,t => t
   | some c,t => .guard k c t
@@ -230,5 +240,52 @@ theorem reconstruct_sound (ok : reconstruct m plan budget = some t)
     exact walk_sound (w := {memory := .empty,mode}) steps (initial_agrees small)
       (env := fun _ _ => .fault) (fun _ _ _ _ _ bad => False.elim bad) answer
   · contradiction
+
+-- Refuse an incomplete backedge or an inconsistent snapshot even when
+-- the proposed execution would not inspect the missing cell.
+theorem complete_of_reconstruct (ok : reconstruct p plan budget = some t) :
+    complete plan.cuts t = true := by
+  obtain ⟨⟨path,_⟩,_,eq⟩ := Option.bind_eq_some_iff.mp ok
+  change (if complete plan.cuts path then some path else none) = some t at eq
+  split at eq
+  · cases eq; assumption
+  · contradiction
+
+theorem missing_backedge (mem : cut ∈ plan.cuts) (absent : backs cut t = false) :
+    reconstruct p plan budget ≠ some t := by
+  intro ok
+  have hit := List.all_eq_true.mp (Bool.and_eq_true_iff.mp (complete_of_reconstruct ok)).2 cut mem
+  rw [absent] at hit; contradiction
+
+theorem stale_slot {cut : Cut} (h : Agrees l x s f u) (ok : cut.snapshot f = some xs)
+    (get : cut.cells.lookup i = some k) (wrong : u.frame.get (.slot i) ≠ some old) :
+    (k.variable i).datum x (transfer x s xs) ≠ old := by
+  have read : cut.frame.get (.slot i) = some (k.variable i) := by simp [Cut.frame,get]
+  have live := ((h.snapshot ok).live _ _ read).2
+  intro eq
+  rw [eq] at live
+  exact wrong live
+
+theorem missing_live {cut : Cut} {f : Store} (get : cut.cells.lookup i = some k)
+    (missing : f.get (.slot i) = none) : cut.snapshot f = none := by
+  unfold Cut.snapshot
+  split
+  · cases ok : gather f cut.cells with
+    | none => rfl
+    | some xs =>
+      obtain ⟨_,read,_⟩ := gather_read (x := fun _ => 0) (s := emptyValues) ok get
+      rw [missing] at read; contradiction
+  · rfl
+
+theorem wrong_extent {f : Store} (read : f.get (.slot slot) = some (.bytes n a)) (bad : n ≠ size) :
+    bytes f slot size = none := by
+  rw [bytes,read]
+  change (if n = size then some a else none) = none
+  exact ite_eq_right bad
+
+theorem outside (bad : n ≤ i.eval x s) (b : Bounds) :
+    (indexGuard i n b).eval x s = false := by
+  apply Bool.eq_false_iff.mpr
+  exact fun pass => Nat.not_lt_of_ge bad ((indexGuard_iff i n b).mp pass).2
 
 end Oath.BIR.Generic.Loops

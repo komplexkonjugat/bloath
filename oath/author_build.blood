@@ -1,0 +1,64 @@
+namespace oath
+
+struct NativeAttachment {
+    path: str
+    text: str
+    sources: oath.declarative.Sources
+}
+
+// Capture the same in-memory proof closure used for checking. Test both
+// sibling priority and bytes again under the existing publication lock.
+fn BuildInputs.native_attachment(mut inputs: BuildInputs, selected: Option<str>)
+    -> Option<NativeAttachment> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let path = selected ?? return .None
+    let bad = Problem { why: "cannot read native attachment $path" }
+    let text = native_text(path) ?? fail bad
+    inputs.pin(path,sha(text))?
+    let loaded = try { oath.math.native_sources(path,text,false)? } catch {
+        oath.declarative.Diagnostic { at, code, message } =>
+            fail Problem { why: "$path:${at.line}:${at.column}: $code: $message" }
+    }
+    for (name,src) in loaded.files { inputs.pin(name,sha(src))? }
+    for name in loaded.absent { inputs.siblings.push(([name.clone()],.None)) }
+    if loaded.sources.installed.len() != 0 { inputs.native_catalog = true }
+    .Some(NativeAttachment { path: path.clone(), text, sources: move loaded.sources })
+}
+
+// The build and release paths keep the reconstructed goal with its
+// certificate so a final Replay can bind the exact pre-edit image.
+struct NativeProof {
+    goal: NativeGoal
+    artifact: oath.declarative.Artifact
+    format: oath.declarative.Format
+}
+
+fn NativeProof.recheck(proof: NativeProof, p: Program) fails { Problem } {
+    let selected = proof.goal.program()
+    p.check_identity()?
+    if p.key != selected.key || p.module.bytes != selected.module.bytes ||
+       !(proof.goal.replay(proof.artifact,proof.format) is .Proved) {
+        fail Problem { why: "native Replay failed for the selected original" }
+    }
+}
+
+fn NativeGoal.authorize_native(g: NativeGoal, attachment: Option<NativeAttachment>,
+                               format: oath.declarative.Format = .OKC1) -> NativeProof fails { Problem } {
+    let src = attachment ?? NativeAttachment { path: g.program().target, text: "attach entry { finish by exits; }",
+        sources: oath.declarative.Sources {} }
+    let checked = try {
+        g.check(src.text,format,oath_kernel.WORK_CAP,.Some(src.path.clone()),src.sources)?
+    } catch {
+        oath.declarative.Diagnostic { at, code, message } =>
+            fail Problem { why: "${src.path}:${at.line}:${at.column}: $code: $message" }
+    }
+    let .Proved(artifact) = checked.verdict else {
+        for step in checked.goals {
+            if step.status == .Proved { continue }
+            fail Problem { why: "open native step ${step.id}: ${step.need} ${step.code}" }
+        }
+        fail Problem { why: "the native attachment did not close the program obligation" }
+    }
+    let proof = NativeProof { goal: g.clone(), artifact: artifact.clone(), format }
+    proof.recheck(g.program())?
+    proof
+}

@@ -75,12 +75,14 @@ priv fn binary_rule(op: compiler.BirBinOp) -> Option<(str,str,str)> {
     })
 }
 
-fn opt_operation(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, views: bool) -> Option<OptOp> {
+fn opt_operation(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, views: bool,
+                 abi: compiler.EntryAbi = .Report) -> Option<OptOp> {
     let origin = inst.origin
     if inst.op is .Binary { dst, operand_ty, op, lhs, rhs } {
         let (before,after,rule) = binary_rule(op) ?? return .None
         let .Some(.Scalar { scalar }) = types.get_cloned(operand_ty.to_u64()) else { return .None }
-        let supported = if views { scalar is .U32 && op is .IntAddChecked } else { scalar is .I64 }
+        let supported = if views { scalar is .U32 && op is .IntAddChecked }
+            else { scalar is .I64 || abi is .Library && scalar is .U64 && op is .IntSubChecked }
         let reason = if after == "" { rule.clone() } else if !supported { "unsupported profile or width" }
             else if inst.ownership is .Some { "unsupported arithmetic ownership" } else { "" }
         return .Some(OptOp { before, after, operand_type: compiler.scalar_spelling(scalar),
@@ -271,9 +273,9 @@ fn WireImage.edit(w: WireImage, src: [u8], views: bool, s: OptSite) -> OptEdit f
     let frame = w.frames[s.frame]
     if frame.stop > src.len || !std.bytes.eq(frame.raw.view_of(),src[frame.start..frame.stop]) { fail bad }
     let inst = m.functions[s.frame].function.blocks[s.block].insts[s.instruction]
-    let op = opt_operation(inst,m.types,views) ?? fail bad
+    let op = opt_operation(inst,m.types,views,w.wire.entry_abi) ?? fail bad
     if op.reason != "" || op.after == "" || inst.body_start != 0 || inst.body_len != 0 { fail bad }
-    OptEdit { target: w.wire.target.clone(), profile: if views { "Library" } else { "Report" },
+    OptEdit { target: w.wire.target.clone(), profile: if w.wire.entry_abi is .Library { "Library" } else { "Report" },
               site: s, operation: move op, frame_start: frame.start, frame_end: frame.stop, spans }
 }
 

@@ -1,0 +1,53 @@
+namespace oath.declarative
+
+// llegomark/archpilot@29e4683 system.blood:51-57, utilization.
+test "headerless utilization site syntax retains methods, overrides and selector spans" {
+    let f = parse("prelude words_v1
+import elapsed
+attach entry {
+    summarize ref.expr `last.total - first.total` within `utilization` as diff
+        by shift_count { steps: 1 + 2 } using [] where { fit by ?bound; };
+    at impl.expr `busy * 100` { finish by word using [diff]; }
+    rewrite elapsed.scale { k: 100 } backward at ref.expr `busy * 100` using [diff];
+    split busy > elapsed { true => { finish by ?; } false => { finish by bv; } }
+}")?
+    assert f.prelude_imports() == ["loops","normalize","invariants","mersenne"]
+    let block = f.blocks[f.attachments[0].body]
+    let .Summary(site,_,i) = block.lines[0] else { fail std.Malformed { at: 0 } }
+    assert site.quoted.at.line == 4 && site.within == .Some("utilization")
+    let .Apply(m) = f.reasons[i] else { fail std.Malformed { at: 1 } }
+    assert f.terms[m.fields[0].value].head.text == "+" && m.using is .Some
+    assert f.reasons[m.overrides[0].reason] is .Hole(Token { text: "bound" })
+    assert block.lines[2] is .Rewrite(_,false,_) && block.lines[3] is .Split
+    for bad in ["proof 1; attach entry { finish by ?; }","attach entry := ?",
+                "lemma bad(A: Type) ensures true; { finish by ?; }",
+                "attach entry { have split: true by ?; finish by ?; }",
+                "attach entry { calc diff { from busy; } finish by diff; }"] {
+        assert (try parse(bad)) is .Err
+    }
+}
+
+test "installed utilization helper dependencies cannot be shadowed by a sibling" {
+    let root = Source { name: "utilization", text: "prelude words_v1\nattach entry { finish by ?; }" }
+    let src = Sources {
+        installed: [Source { name: "loops", text: "import normalize\nlet busy = normalize.zero;" },
+                    Source { name: "normalize", text: "let zero = nil;" }],
+        project: [Source { name: "normalize", text: "invalid" }]
+    }
+    let lib = src.load(root)?
+    assert lib.units.len() == 3 && lib.units[0].installed && lib.units[0].name == "normalize"
+    src.installed.truncate(1)
+    assert (try src.load(root)) is .Err
+}
+
+test "utilization proof names cannot shadow constructors or resemble unchecked assumptions" {
+    for text in ["lemma nil_lies(nil: Tree) ensures left(nil) == nil; { finish by compute; }",
+                 "let nil = fork(nil,nil);", "let fork = nil;"] {
+        assert (try parse(text)) is .Err(Diagnostic { code: "syntax" })
+    }
+    for name in ["nil","fork","true","false","qed","sorry","admit","axiom","assume","trust","unsafe"] {
+        assert (try parse("lemma $name() ensures true; { finish by logic; }")) is .Err
+        assert (try parse("lemma idle($name: Tree) ensures true; { finish by logic; }")) is .Err
+        assert (try parse("attach entry { have $name: true by logic; finish by logic; }")) is .Err
+    }
+}

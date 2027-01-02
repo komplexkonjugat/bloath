@@ -1,0 +1,105 @@
+namespace oath
+
+// Isolate the checked signed arithmetic and the unsigned subtraction in
+// the interval translator, including the cast back to the result type.
+priv const INTERVAL_SOURCE: str = "namespace layout
+    @oath
+    fn payload(n: i64) -> i64 requires 0 <= n && n <= 1024
+        ensures { result => result == n * 7 }
+    { ((n * 8).to_u64() - n.to_u64()).to_i64() }"
+priv const INTERVAL_REFERENCE: str = "namespace layout
+    @oath
+    fn payload(n: i64) -> i64 requires 0 <= n && n <= 1024 { n * 7 }"
+
+priv fn interval_change(comparison: bool, old: str, new: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError, std.Malformed }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-interval")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    let tool = test_compiler(root)?
+    let target = "layout.payload"
+    let candidate = tool.native_selected(INTERVAL_SOURCE,"$root/body",target,.Typed)?
+    let reference = if comparison {
+        tool.native_selected(INTERVAL_REFERENCE,"$root/ref",target,.Typed)?
+    } else { candidate.clone() }
+    let original = signed_interval(reference,candidate,comparison)?
+    assert original.checks.len() == (if comparison { 1u64 } else { 0u64 })
+    let statement = original.statement() ?? fail std.Malformed { at: 1 }
+    let pin = statement.encode() ?? fail std.Malformed { at: 2 }
+    assert statement.linked(pin.view_of())
+    let text = INTERVAL_SOURCE.replace(old,new)
+    assert text != INTERVAL_SOURCE
+    let other = tool.native_selected(text,"$root/change",target,.Typed)?
+    if comparison && old == "1024" {
+        assert (try signed_interval(reference,other,true)) is .Err
+        return
+    }
+    let changed = if comparison { signed_interval(reference,other,true)? } else { signed_interval(other,other,false)? }
+    // Test the generated equation itself, independently of source identity.
+    changed.subject = original.subject.clone()
+    let revised = changed.statement() ?? fail std.Malformed { at: 3 }
+    assert !revised.linked(pin.view_of())
+}
+
+test "linked interval arithmetic validates the subtraction edit" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let candidate = boundary_program(INTERVAL_SOURCE,"layout.payload")?
+    let sites: Vec<OptSite> = []
+    for b in candidate.module.functions[0].function.blocks {
+        for i in 0..b.insts.len() {
+            if b.insts[i].op is .Binary { op: .IntSubChecked, .. } {
+                sites.push(OptSite { definition: 0, frame: 0, block: b.id.to_u64(), instruction: i })
+            }
+        }
+    }
+    assert sites.len() == 1
+    let tx = opt_transaction(candidate,OptOptions { sites })?
+    assert tx.edits.len() == 1 && tx.edits[0].operation.before == "IntSubChecked" &&
+        tx.edits[0].operation.after == "IntSubNoWrap" &&
+        !std.bytes.eq(tx.candidate.view_of(),candidate.module.bytes.view_of())
+    let changed = tx.candidate.clone()
+    changed[tx.edits[0].spans[0].start] = 27
+    assert (try validate_batch(candidate.module.bytes.view_of(),changed.view_of(),tx.requests)) is .Err
+}
+
+test "linked interval arithmetic requires an inclusive nonnegative domain" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let p = boundary_program(INTERVAL_REFERENCE.replace("0 <= n","1 <= n"),"layout.payload")?
+    assert (try signed_interval(p,p,false)) is .Err
+}
+
+test "interval contract binds the multiplier" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(false,"n * 8","n * 9")? }
+
+test "interval contract binds the subtrahend" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(false,"n.to_u64()","(n + 1).to_u64()")? }
+
+test "interval contract binds the upper limit" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(false,"1024","1023")? }
+
+test "interval contract binds the postcondition" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(false,"n * 7","n * 6")? }
+
+test "interval comparison binds the multiplier" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(true,"n * 8","n * 9")? }
+
+test "interval comparison binds the subtrahend" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(true,"n.to_u64()","(n + 1).to_u64()")? }
+
+test "interval comparison rejects a narrower domain" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(true,"1024","1023")? }
+
+test "interval comparison binds the candidate postcondition" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { interval_change(true,"n * 7","n * 6")? }

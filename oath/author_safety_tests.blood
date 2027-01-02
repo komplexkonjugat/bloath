@@ -1,0 +1,119 @@
+namespace oath
+
+test "safety goals keep each marked table reader and the worst exit code" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-safety-batch")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let src = "namespace aac
+        @oath fn table_entry(t: [u8], i: u64) -> u8 { if i <= t.len() { return t[i] }; 0 }
+        fn unused(t: [u8]) -> u8 { t[t.len()] }
+        @oath fn mod_u32_at(t: [u32], i: u64) -> u32 { if i < t.len() { return t[i] }; 0 }"
+    std.sys.Fs.write_atomic("$dir/aac.blood",src)?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["goals","aac.blood","--safety"]
+    let text = std.sys.Process.run_status(cmd)?
+    assert text.status is .Code { code: 2 } && text.stdout.starts_with("UNKNOWN  aac.table_entry\n")
+    assert text.stdout.contains("PROVED  aac.mod_u32_at\n") && !text.stdout.contains("unused")
+    cmd.args.push("--json")
+    let out = std.sys.Process.run_status(cmd)?
+    let rows = std.json.Value.parse(out.stdout)?
+    assert out.status is .Code { code: 2 } && rows.is_array() && rows.len() == 2
+    assert rows.at(0)?.get("safety")?.get("remaining")?.len() == 1
+    assert rows.at(1)?.get("verdict")?.as_str() == .Some("PROVED")
+    std.sys.Fs.write_atomic("$dir/aac.blood",src.replace("i <=","i <"))?
+    assert std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
+}
+
+@timeout(secs: 120)
+test "native safety resolves a relative directory, its parent and a bare function for prove and Replay" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-safety-path")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/myproj"
+    std.sys.Fs.make_dir_all("$root/nested")?
+    std.sys.Fs.write_atomic("$root/package.blood","Package { name: \"myproj\" }\n")?
+    std.sys.Fs.write_atomic("$root/main.blood","$MODS { mods & settings.CTRL }\n")?
+    let exe = test_bloath()?
+    for (cwd,operand,leaf) in [(dir.clone(),"myproj","relative"),("$root/nested","..","parent"),
+                               (root.clone(),"carbon_mods","function")] {
+        let out = "$dir/$leaf.okp"
+        let cmd = std.sys.command(exe)
+        std.sys.in_dir(mut cmd,cwd)
+        cmd.args = ["prove",operand.clone(),"--safety","--out",out.clone()]
+        let proved = std.sys.Process.run_status(cmd)?
+        assert proved.status is .Code { code: 0 } && proved.stdout.contains("PROVED") && std.sys.Fs.exists(out)?
+        cmd.args = ["replay",operand.clone(),out,"--safety","--budget","0","--json"]
+        let replay = std.sys.Process.run_status(cmd)?
+        assert replay.status is .Code { code: 0 }
+        let row = std.json.Value.parse(replay.stdout)?.get("targets")?.at(0)?
+        assert row.get("name")?.as_str() == .Some("macos.carbon_mods") && row.get("mode")?.as_str() == .Some("safety")
+        assert row.get("verdict")?.as_str() == .Some("PROVED") && row.get("search")?.get("ticks")?.as_u64() == .Some(0)
+    }
+}
+
+// Coobyk/bzapfast blood/src/aac_decode.blood:1608, table_entry.
+@timeout(secs: 150)
+test "native safety binds both formats to table_entry, its linked guards and the safety mode" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-table-safety")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let tool = test_compiler(dir)?
+    let path = "$dir/aac.blood"
+    let name = "aac.table_entry"
+    let text = "namespace aac
+        @oath fn table_entry(table: [u8], index: u64) -> u8 {
+            if index < table.len() { return table[index] }; 0
+        }"
+    std.sys.Fs.write_atomic(path,text)?
+    let req = author_request(["prove",path.clone(),name.clone(),"--safety","--out","$dir/table.okp"])
+        ?? fail std.Malformed { at: 1 }
+    let a = req.link(mut tool,"$dir/good",path)?
+    let sources = oath.declarative.Sources {}
+    let contract = AuthorRequest { op: "prove", path: path.clone(), function: name.clone() }
+    let plain = contract.link(mut tool,"$dir/contract",path)?
+    let other = req.clone()
+    other.function = "aac.mod_u32_at"
+    std.sys.Fs.write_atomic(path,text.replace("table_entry","mod_u32_at"))?
+    let wrong = other.link(mut tool,"$dir/other",path)?
+    std.sys.Fs.write_atomic(path,text.replace("; 0","; 1"))?
+    let changed = req.link(mut tool,"$dir/changed",path)?
+    std.sys.Fs.write_atomic(path,text.replace("index <","index <="))?
+    let trap = req.link(mut tool,"$dir/trap",path)?
+    assert trap.check(sources,.None,.OKC1)?.verdict == .Unknown
+    std.sys.Fs.write_atomic(path,text)?
+    for (ext,format) in [("okp",oath.declarative.Format.OKP1),("okc",oath.declarative.Format.OKC1)] {
+        let out = "$dir/table.$ext"
+        req.output = .Some(out.clone())
+        let s = req.verify(a,sources)?
+        let .Proved(art) = s.verdict else { fail std.Malformed { at: 2 } }
+        assert s.mode == "safety" && art.evidence == std.sys.Fs.read(out)?
+        if format is .OKC1 {
+            let cert = oath_kernel.decode_cert(art.evidence.view_of()) ?? fail std.Malformed { at: 3 }
+            assert cert.mask == 0
+        }
+        let replay = author_request(["replay",path.clone(),name.clone(),out.clone(),"--safety","--budget","0"])
+            ?? fail std.Malformed { at: 4 }
+        let checked = replay.verify(a,sources)?
+        assert checked.verdict == s.verdict && checked.search == 0 && checked.mode == "safety"
+        for invalid in [plain.clone(),wrong.clone(),changed.clone(),trap.clone()] {
+            let result: Option<oath.declarative.Snapshot> = try replay.verify(invalid,sources)
+            assert result is .None
+        }
+        let .Proved(normal) = plain.check(sources,.None,format)?.verdict else { fail std.Malformed { at: 5 } }
+        let mixed: Option<oath.declarative.Snapshot> = try a.replay(sources,normal.evidence.clone(),format)
+        assert mixed is .None
+        let damaged = art.evidence.clone()
+        damaged[damaged.len()-33] ^= 1
+        std.sys.Fs.write_atomic(out,damaged.view_of())?
+        let rejected: Option<oath.declarative.Snapshot> = try replay.verify(a,sources)
+        assert rejected is .None
+        assert author_request(["prove",path.clone(),name.clone(),"--safety","--assume","1:0:2","--out",out.clone()]) is .None
+    }
+}

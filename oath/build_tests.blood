@@ -1,5 +1,100 @@
 namespace oath
 
+@timeout(secs: 120)
+test "translation captures implicit byte weight safety and names a replayed overflow" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-byte-weight")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", ffi: Ffi { symbols: [\"agent_byte_weight\"] } }")?
+    let src = "namespace lab
+        @oath @export(\"agent_byte_weight\")
+        pub fn agent_byte_weight(b: u8) -> u64 { if b < 128u8 { 1u64 } else { 2u64 } }"
+    std.sys.Fs.write_atomic("$dir/lab.blood",src)?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["build",".","--release","--translation","--lto","off","--compare","capture","--json"]
+    let capture = std.sys.Process.run_status(cmd)?
+    assert capture.status is .Code { code: 0 }
+    let key = std.json.Value.parse(std.sys.Fs.read_text("$dir/capture/translation-key.json")?)?
+    let leaf = key.get("leaves")?.at(0)?
+    assert leaf.get("function")?.as_str() == .Some("lab.agent_byte_weight")
+    assert leaf.get("authorization")?.as_str() == .Some("safety")
+    std.sys.Fs.write_atomic("$dir/lab.blood",src.replace("b <","b + 1 <"))?
+    cmd.args = ["build",".","-o","out","--require-translation","x86_64","pin","bundle","--json"]
+    let bad = std.sys.Process.run_status(cmd)?
+    let row = std.json.Value.parse(bad.stdout)?
+    assert bad.status is .Code { code: 2 } && row.get("verdict")?.as_str() == .Some("REFUTED")
+    let target = row.get("translation")?.get("targets")?.at(0)?
+    assert target.get("reason")?.as_str() is .Some(why) && why.starts_with("source: REFUTED  lab.agent_byte_weight: ")
+    assert !std.sys.Fs.exists("$dir/out")?
+}
+
+@timeout(secs: 120)
+test "native builds remove the checked varint increment without translation capture" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-build-varint")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Keep the count of extra bytes behind a call so the stock compiler
+    // leaves a checked signed increment in the exported function.
+    let src = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
+        .replace("-> u64 {","-> i64 { 1 + extra(v) }\n@inline(never) fn extra(v: u64) -> i64 {")
+        .replace("1 + (((x","(((x").replace("% 127)","% 127).to_i64()")
+    std.sys.Fs.write_atomic("$dir/varint.blood",src)?
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", ffi: Ffi { symbols: [\"pb_varint_len\"] } }")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    // At higher levels LLVM can independently fold the baseline guard.
+    for (flag,out) in [("-o","varint.so"),("--compare","pair")] {
+        cmd.args = ["build","--release","--explain","--lto","off","--opt","0",flag.clone(),out.clone()]
+        let built = std.sys.Process.run_status(cmd)?
+        assert built.status is .Code { code: 0 } && built.stdout.contains("PROVED  example.pb_varint_len")
+        assert built.stdout.contains("removed IntAddChecked from BIR") && built.stdout.contains("1 optimized in LLVM IR")
+    }
+    let optimized = std.sys.Fs.read("$dir/pair/optimized.so")?
+    assert std.bytes.eq(optimized.view_of(),std.sys.Fs.read("$dir/varint.so")?.view_of())
+    assert !std.bytes.eq(optimized.view_of(),std.sys.Fs.read("$dir/pair/baseline.so")?.view_of())
+}
+
+@timeout(secs: 120)
+test "native builds require complete safety for a view loop and a guard-free float root" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-build-safety")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", entry: \"demo.main\" }")?
+    std.sys.Fs.write_atomic("$dir/main.blood","namespace demo
+        @oath pub fn xor_view(xs: view [u8]) -> u8 {
+            let i = 0u64
+            let total = 0u8
+            while i < xs.len { total = total ^ xs[i]; i += 1 }
+            total
+        }
+        @oath pub fn root_sqrt(x: f32) -> f32 { x.sqrt() }
+        pub fn main() -> u8 {
+            let v = Vec.filled(3u64,5u8)
+            if root_sqrt(4.0f32) == 2.0f32 { xor_view(v.view_of()) } else { 0 }
+        }")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["build","--explain","-o","run"]
+    let built = std.sys.Process.run_status(cmd)?
+    assert built.status is .Code { code: 0 } && built.stdout.contains("PROVED  demo.root_sqrt (guard-free)")
+    assert built.stdout.contains("PROVED  demo.xor_view (1 safety obligations)")
+    assert built.stdout.contains("removed bounds check from BIR") && built.stdout.contains("2 verified, 1 optimized in LLVM IR")
+    assert std.sys.Process.run_status(std.sys.command("$dir/run"))?.status is .Code { code: 5 }
+    // The same local safety proof cannot replace an explicit attachment.
+    std.sys.Fs.write_atomic("$dir/demo.root_sqrt.proof","attach entry { finish by ?entry; }")?
+    cmd.args = ["build","-o","refused"]
+    let refused = std.sys.Process.run_status(cmd)?
+    assert refused.status is .Code { code: 2 } && refused.stderr.contains("demo.root_sqrt")
+    assert !std.sys.Fs.exists("$dir/refused")?
+}
+
 test "a compiler refusal always names a problem even when the renderer has no text" {
     let e = blood.diag.Rendered { text: "", code: 1 }
     assert compiler_problem(e,"bits.low").why.contains("bits.low")

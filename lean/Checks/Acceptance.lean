@@ -56,7 +56,7 @@ private def composedReplay (k : Key) (name : String) (elf : Bytes)
   let route : Route := if declined.isSome then .structural else .llvm
   let p : Pin := ⟨src,(k.sources.lookup "package.blood").getD [],name,[32,32],compiler,none,
     ⟨pair,pair⟩,contract,route,elf,declined⟩
-  let reader : Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
+  let reader : Reader := Oath.BIR.Pin.referenceHash
   let replay := fun a b v h => check composed reader digest a b v h
   let w := Witness.safety ⟨plan,none⟩
   let some idx := p.index | throw (IO.userError "missing instruction boundaries")

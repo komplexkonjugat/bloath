@@ -1,37 +1,56 @@
 namespace playback
 
-test "published goals permit just the two current subject labels to change" {
-    let old = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    let x = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    let y = "cccccccccccccccccccccccccccccccc"
-    let reference = "entry_$old:\n  guard(True,returned(1))\nlive_$old:\n  Admitted(True,returned(1))\n"
-    let actual = "entry_$x:\n  guard(True,returned(1))\nlive_$y:\n  Admitted(True,returned(1))\n"
-    assert same_goals(reference,actual,"$x$y")
-    assert !same_goals(reference,actual,"$x$x")
-    assert !same_goals(reference,actual,"$y$y")
-    assert !same_goals(reference,actual.replace("True","False"),"$x$y")
-    assert !same_goals(reference,"$actual\n  extra","$x$y")
-    assert !same_goals("","","$x$y")
-}
-
 test "replay budgets constrain every deterministic cost" {
-    let mid = Work { nodes: 8800, fuel: 60000, peak_nodes: 30000, oks: 9300, okp: 117000 }
-    let first = Work { nodes: 19500, fuel: 120000, peak_nodes: 60000, oks: 20000, okp: 240000 }
-    let index = Work { nodes: 31500, fuel: 1290000, peak_nodes: 105000, oks: 350000, okp: 445000 }
-    for (name,w) in [("midpoint",mid),("midpoint_u32",mid),("first",first),("index",index)] {
+    let names = [name.clone() for name in EXPORTS]
+    names.push("index")
+    for name in names {
+        let w = limit(name)?
         gate(name,w)?
-        for i in 0..5 {
+        for n in 0..4 {
             let bad = w
-            match i {
-                0 => bad.nodes += 1
-                1 => bad.fuel += 1
-                2 => bad.peak_nodes += 1
-                3 => bad.oks += 1
+            match n {
+                0 => bad.ticks += 1
+                1 => bad.rows += 1
+                2 => bad.oks += 1
                 _ => bad.okp += 1
             }
-            assert (try gate(name,bad)) is .Err(_)
+            assert (try gate(name,bad)) is .Err
         }
     }
-    assert (try gate("first",index)) is .Err(_)
-    assert (try gate("unlisted",mid)) is .Err(_)
+    assert (try limit("unlisted")) is .Err
+}
+
+test "varint goals reject changed claims and missing summary dependencies" provide {
+    std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-goals")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let report = compare_goals("varint_len",tmp.path())?
+    let text = std.json.encode(report)
+    let edge = std.json.encode(report.get("goals")?.at(4)?.get("deps")?)
+    for (from,to) in [(edge,"[]"),("64 <= math.pow2(6)","64 <= math.pow2(5)"),("shift_count","word"),
+                       ("example.pb_varint_len/entry/finish","wrong/entry/finish")] {
+        let changed = text.replace(from,to)
+        assert changed != text && !valid_goals("varint_len",std.json.Value.parse(changed)?)?
+    }
+}
+
+test "a rejected source check leaves the last checked report intact" provide {
+    std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-replay-goals")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let root = tmp.path()
+    std.sys.Fs.make_dir_all("$root/integration")?
+    std.sys.Fs.make_dir_all("$root/build/bin")?
+    std.sys.Fs.make_dir_all("$root/build/goals")?
+    std.sys.Fs.write_atomic("$root/integration/replay.blood",std.sys.Fs.read("integration/replay.blood")?)?
+    std.sys.Fs.symlink(std.sys.Fs.resolve(EXE)?,"$root/$EXE")?
+    bootstrap.copy_ecosystem(root,"frame_samples")?
+    let saved = "$root/build/goals/frame_samples.txt"
+    let file = "$root/release-examples/ecosystem/frame_samples/frame_samples.proof"
+    std.sys.Fs.write_atomic(file,"attach entry { finish by ?; }")?
+    std.sys.Fs.write_atomic(saved,"previous report")?
+    let out = integration.invoke("blood",root,["run","integration/replay.blood"],1)?
+    assert out.stderr.contains("frame_samples: changed goal report") && std.sys.Fs.read_text(saved)? == "previous report"
 }

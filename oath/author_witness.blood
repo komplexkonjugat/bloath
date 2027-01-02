@@ -1,0 +1,239 @@
+/// Only consumer Replay can confirm a counterexample. Local observations
+/// used to explain a failed step never enter the proof context.
+namespace oath
+
+// The cache and explicit files supply bytes only. Select the comparison
+// before reading them, then replay against the current executable links.
+fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorReport
+    needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
+    // The compiler link can be identified even when the evaluator
+    // declines its contract. Only a confirmed observation emits files.
+    let bir: Option<str> = .None
+    if r.json && r.emit_bir && a.goal is .Some(g) {
+        let p = g.program()
+        p.check_identity()?
+        bir = .Some(p.bir.hex())
+    }
+    let (snapshot,display) = try { r.counter_snapshot(a)? } catch {
+        Problem { why } if bir is .Some => return r.failure(author_error("reconstruct",why),bir)
+        oath.declarative.Diagnostic { at, code, message } if bir is .Some =>
+            return r.failure(oath.declarative.Diagnostic { at, code, message },bir)
+        _ => ?
+    }
+    display.bir = move bir
+    r.report(snapshot,display)
+}
+
+fn AuthorRequest.counter_snapshot(r: AuthorRequest, a: AuthorInput)
+    -> (oath.declarative.Snapshot,oath.declarative.Display)
+    needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
+    let bad = author_error("replay.refused","expected a confirmed counterexample for the selected function")
+    let goal = a.goal ?? fail bad
+    if !r.counter && !(goal is .Pinned) || r.focus is .Some { fail bad }
+    let p = goal.program()
+    let key = match goal {
+        .Contract(_) if a.display.pin is .None => p.key
+        .Pinned(pair) if a.display.pin == .Some(pair.oath_hash.clone()) && a.lock != "" => pair.counter_key(a.lock)
+        _ => fail bad
+    }
+    let cache: Option<str> = .None
+    let source = r.evidence.clone()
+    if r.cache is .Some(dir) {
+        let path = std.path.join(dir,"${key.hex()}.ocv")
+        if r.point is .None && (std.sys.Fs.exists(path) ?? fail bad) { source = .Some(path.clone()) }
+        cache = .Some(move path)
+    }
+    let record: Option<Vec<u8>> = if source is .Some(path) {
+        let raw = std.sys.Fs.read_regular_bounded(path,if goal is .Pinned { PINNED_LIMIT } else { POINT_LIMIT }) ?? fail bad
+        .Some(raw.view_of().to_vec())
+    } else { .None }
+    let (e,v) = if goal is .Pinned(pair) {
+        r.compare_counter(pair,a.lock,a.baseline,record)?
+    } else {
+        let raw = if record is .Some(bytes) { bytes.clone() }
+            else if r.point is .Some(.Words(xs)) { encode(key,.Violation(xs.clone())) }
+            else if r.point is .Some(.Structured(text)) { encode(key,.Structured(text.clone())) }
+            else if r.deterministic { fail bad }
+            else { contract_counter(p,std.num.min(MAX_SEARCH,r.search_limit))? }
+        let confirmed = replay_counter(p,raw.view_of())?
+        (move raw,move confirmed)
+    }
+    r.emit_link(a)?
+    let saved = source.clone()
+    if source is .None && cache is .Some(path) && r.cache is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir) ?? fail bad
+        store_counter(r.path,path,e)?
+        saved = .Some(path.clone())
+    }
+    if r.output is .Some(path) {
+        store_counter(r.path,path,e)?
+        saved = .Some(path.clone())
+    } else if saved is .None && r.counter && r.op is "refute" | "prove" {
+        let path = "${p.target}.ocv"
+        store_counter(r.path,path,e)?
+        saved = .Some(move path)
+    }
+    let at = oath.declarative.Position { line: std.num.max(1u64,v.at.line.to_u64()),
+        column: std.num.max(1u64,v.at.column.to_u64()) }
+    let file = if v.at.file == "" { r.path.clone() } else { v.at.file.clone() }
+    let id = "$file:${at.line}:${at.column}"
+    let digest = sha(e.view_of())
+    let words = ["${b.name}=${b.value}" for b in v.input]
+    let point = if v.arguments is .Some(args) { "${p.target}$args" } else { "${p.target}(${std.text.join(words,", ")})" }
+    let observation = if v.expected is .Some(x) && v.observed is .Some(y) { "expected $x, observed $y" } else { v.trap.clone() }
+    let trace: Vec<str> = [point.clone(),observation.clone(),id.clone()]
+    let pinned = a.display.pin is .Some
+    let row = oath.declarative.Goal { file, id: id.clone(), at, path: "${p.target}/entry",
+        obligation_key: key.hex(), attempt: digest.clone(),
+        need: if pinned { "agree with the pinned reference on admitted inputs" } else { "no trap on admitted inputs" },
+        status: .Falsified, via: "replay", phase: "replay",
+        witness: .Some(.ConsumerReplay { format: VIOLATION, digest: digest.clone(), replay: trace }) }
+    let rule = oath.declarative.AppliedRule { owner: id.clone(), name: "replay", fields: [], premises: [],
+        conclusion: row.need.clone(), cases: 1, reason: observation.clone() }
+    let snapshot = oath.declarative.Snapshot { name: p.target.clone(), mode: if pinned { "reference" } else { "contract" }, attachment: true,
+        format: .OKC1, focus: .None, revision: sha("${key.hex()}:$digest"), goals: [move row],
+        rules: [move rule], roots: [id.clone()] }
+    let display = a.display.clone()
+    display.skeleton = .None
+    display.counterexample = .Some(digest)
+    display.observation = .Some(oath.declarative.Refutation { subject: key.hex(), format: VIOLATION,
+        evidence: saved.clone(), cached: cache is .Some && source is .Some,
+        arguments: if v.arguments is .Some(args) { .Some(std.json.Value.parse(args) ?? fail bad) } else { .None },
+        counterexample: std.json.Value.parse(std.json.encode(v)) ?? fail bad })
+    if saved is .Some(path) {
+        display.replay.push(["bloath","replay",r.path.clone(),p.target.clone(),path.clone(),"--json"])
+    }
+    (move snapshot,move display)
+}
+
+priv fn observed_value(heap: blood.eval.Heap, value: blood.eval.Val, depth: u64,
+                       mut left: u64) -> Option<str> {
+    if depth > 16 || left == 0 { return .None }
+    left -= 1
+    match value {
+        .Unit => .Some("()")
+        .Bool { b } => .Some(if b { "true" } else { "false" })
+        .Bits { bits } => .Some("$bits")
+        .Cell { id } => {
+            let (tag,children) = match blood.eval.heap_try_get(heap,id) ?? return .None {
+                .Record { fields } => ("record",fields)
+                .Enum { variant, fields } => ("case $variant",fields)
+                _ => return .None
+            }
+            let fields: Vec<str> = []
+            for child in children { fields.push(observed_value(heap,child,depth+1,mut left) ?? return .None) }
+            .Some("$tag(${std.text.join(fields,",")})")
+        }
+        _ => .None
+    }
+}
+
+priv fn run_point(p: Program, xs: Vec<u64>) -> Option<str> {
+    let f = p.module.functions[0].function
+    if xs.len() != f.params.len() { return .None }
+    let heap = blood.eval.heap_new()
+    let args: Vec<blood.eval.Val> = []
+    for j in 0..xs.len() {
+        let param = f.params[j]
+        if param.convention is .Inout { return .None }
+        let ty = p.module.types[param.ty.to_u64()]
+        if ty is .Slice | .Str | .View {
+            // Both sampled trees, nil and fork(nil,nil), have extent zero.
+            if xs[j] > 1 { return .None }
+            let base = if ty is .View { elem } { p.module.types[elem.to_u64()] } else { ty }
+            if base is .Str { args.push(.Str { s: "" }); continue }
+            let .Slice { elem } = base else { return .None }
+            let cell: blood.eval.Cell = if p.module.types[elem.to_u64()] is .Scalar { scalar: .U8 } {
+                .Bytes { bytes: [] }
+            } else { .Buf { items: [] } }
+            let buf = blood.eval.heap_put(mut heap,cell)
+            args.push(blood.eval.heap_view(mut heap,buf,0,0) ?? return .None)
+            continue
+        }
+        let w = width(p.module,param.ty) ?? return .None
+        if xs[j] > maximum(w) { return .None }
+        args.push(argument(w,xs[j]))
+    }
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: REPLAY_STEPS } }
+    let answer = try { blood.eval.eval_run(p.module,0,args,mut heap,move how)? } catch {
+        blood.eval.Trap { kind: .StepBudgetExceeded | .HeapBudgetExceeded, .. } => return .None
+        blood.eval.Trap { kind, .. } => return .Some("Trap(${compiler.trap_name(kind)})")
+        blood.eval.Gap { .. } => return .None
+    }
+    let left = 256u64
+    let text = observed_value(heap,answer.value,0,mut left) ?? return .None
+    if f.fails is .Some && !text.starts_with("case 0(") { return .Some("Fail($text)") }
+    .Some("Normal($text)")
+}
+
+// Recover one actual entry edge and a consecutive back edge. The old
+// slots feed all assignments simultaneously. Never treat a visit cutoff
+// or a failed requires clause as a reachable transition.
+priv fn transition_witness(p: Program, xs: Vec<u64>, side: str) -> Option<oath.declarative.Witness> {
+    let image = report_image(p) ?? return .None
+    let t = trace_link(p,image.wire.module,true) ?? return .None
+    t.check_report(p) ?? return .None
+    let c = t.certificate
+    if c.cuts.len() != 1 || c.steps.len() != 1 || c.recursion is .Some || c.owned { return .None }
+    let _ = normal_value(p,t,xs,"loop input") ?? return .None
+    let current = Activation {}
+    let state: Vec<u64> = []
+    let arrays = ByteHistory {}
+    let work = OBSERVATION_WORK
+    let .Repeat(start) = t.visit(xs,false,current,mut state,mut arrays,mut work) ?? return .None else { return .None }
+    if start != c.steps[0].start || state.len() != c.cuts[0].slots.len() { return .None }
+    let before: Vec<(str,str)> = []
+    let after: Vec<(str,str)> = []
+    for i in 0..state.len() { before.push(("slot${c.cuts[0].slots[i]}","${state[i]}")) }
+    current.resume = start
+    let .Repeat(next) = t.visit(xs,false,current,mut state,mut arrays,mut work) ?? return .None else { return .None }
+    if next != start || state.len() != before.len() { return .None }
+    for i in 0..state.len() { after.push((before[i].0.clone(),"${state[i]}")) }
+    let cut = c.cuts[0]
+    let transition: Vec<str> = ["$side ${p.target}${std.json.encode(xs)}","bb${cut.header} -> bb${cut.latch} -> bb${cut.header}"]
+    .Some(.Transition { before, transition, after, reachable: .Some(true) })
+}
+
+fn NativeGoal.triage(g: NativeGoal, mut snapshot: oath.declarative.Snapshot, file: str) {
+    if !snapshot.goals.any(|row| row.status == .Falsified && row.file == file) { return }
+    match g {
+        .Equivalent { reference, candidate, .. } | .Typed { reference, candidate } =>
+            compare_steps(reference,candidate,mut snapshot,file)
+        .Pinned(pair) => compare_steps(pair.reference,pair.candidate,mut snapshot,file)
+        .Safety(target) => compare_steps(target.program,target.program,mut snapshot,file)
+        .Contract(p) | .First(p) | .Midpoint(p) => compare_steps(p,p,mut snapshot,file)
+    }
+}
+
+priv fn compare_steps(a: Program, b: Program, mut snapshot: oath.declarative.Snapshot, file: str) {
+    let left = 64u64
+    for row in mut snapshot.goals {
+        if row.status != .Falsified || row.file != file || left == 0 { continue }
+        left -= 1
+        let xs = if row.words.len() == 0 { Vec.filled(a.sources[0].params.len(),0u64) } else { row.words.clone() }
+        let expected = run_point(a,xs) ?? continue
+        let actual = run_point(b,xs) ?? continue
+        row.triage = .Some(if expected == actual { "false_step" } else { "false_optimization" })
+        row.comparison = .Some((expected,actual))
+        if row.words.len() != 0 {
+            if transition_witness(a,xs,"ref") is .Some(w) { row.context.push(move w) }
+            else if transition_witness(b,xs,"impl") is .Some(w) { row.context.push(move w) }
+        }
+    }
+    // A failed numerical side condition belongs to its exact linked
+    // summary. Keep its scalar witness and the failing premise separate.
+    for i in 0..snapshot.goals.len() {
+        let owner = snapshot.goals[i].clone()
+        if owner.via != "shift_count" || owner.blocked.len() == 0 || owner.file != file { continue }
+        let trace: Vec<str> = []
+        for id in owner.deps {
+            let j = snapshot.unique_goal(id) ?? continue
+            let sub = snapshot.goals[j]
+            trace.push("${sub.id}: ${sub.need}")
+            if sub.status == .Falsified {
+                snapshot.goals[i].witness = .Some(.SummaryTrace { site: owner.need.clone(), trace: move trace })
+                break
+            }
+        }
+    }
+}

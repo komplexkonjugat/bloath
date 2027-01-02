@@ -1,6 +1,6 @@
 import Checks.X64Replay
 import Checks.X64FallbackExec
-import Oath.BIR.KernelWire
+import Oath.BIR.Pin
 
 /- The CLI runs with no producer on PATH. The pin has no proof files.
    The offline suite treats saved LLVM bytes as data. Only freshly built
@@ -94,8 +94,8 @@ private def reference (_ : Option String) : IO Unit := IO.FS.withTempDir fun dir
   let snapshot ← IO.FS.readFile "Checks/x64replay/copy.lock"
   let report ← fixture "copy-bir"
   let lib ← fixture "copy-release-bir"
-  let statements ← unzip "copy.oks.gz" "22ca8b7de242df42756f15a7517a7fa2831feaceebf4d6c13615f5855cd3085e"
-  let proof ← unzip "copy.okp.gz" "6e2c1e1ec1a5cd41becda352182dca39d8f589ea17483f3b2f9f729cf303ca12"
+  let statements ← unzip "copy.oks.gz" "371b0486f2a40e7d45c821ee5555e61c0a271ae9d63318eae1efbd509550406e"
+  let proof ← unzip "copy.okp.gz" "468b85597fd013ce09bcbda0291476265e960bb612f432857e5eb280b0621d48"
   let hash := "cc908b8c58b32d85dc6b9189a7054ab9b5c3296daf1de0c149d04ec8fce74c49"
   let l : Lock := ⟨octets snapshot,hash,statements,report,.u32,.u32,⟨0,4294967295⟩,0⟩
   let source : Oath.Source.Selection := ⟨.linux64,⟨[],[octets "example",octets "copy"]⟩,[],
@@ -124,7 +124,7 @@ private def reference (_ : Option String) : IO Unit := IO.FS.withTempDir fun dir
   run dir false false "legacy reference graph refused"
   run dir true false "legacy reference graph refused"
 
-private def reader : Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
+private def reader : Reader := Oath.BIR.Pin.referenceHash
 
 private def safety (app : Option String) (name kind : String) (stage : SourceStage) : IO Unit := do
   let retry := name == "neutral"

@@ -1,0 +1,94 @@
+/// Native ground v1. The consumer selects one linked image, its export,
+/// a target and the SHA-256 of the entire delivered object. This profile
+/// authorizes no edits. The kernel checks the pinned graph; translation
+/// of the selected export is a separate, mandatory symbolic comparison.
+namespace e2ev
+
+pub struct GroundPin {
+    pub web: bool
+    pub bir33: bool
+    pub symbol: str
+    pub bir: Vec<u8>
+    pub digest: Vec<u8>
+    pub statements: Vec<u8>
+}
+
+/// Reconstruct every Subject field without consulting the proof or OKS1.
+/// A Bir33 claim also pins the physical ABI and object in its linked list.
+pub fn GroundPin.subject(p: GroundPin) -> oath_kernel.Subject fails { Refusal } {
+    if p.digest.len() != 32 || !ground_export(p.symbol) || p.bir.len() > 4194304 {
+        fail ground_error("native selection")
+    }
+    let s = decode_bir(p.bir)?
+    let target: oath_kernel.JobTarget = if p.bir33 { .Bir33([33,1]) }
+        else if p.web { .Wasm(p.digest.clone()) } else { .X64(p.digest.clone()) }
+    oath_kernel.Subject {
+        target: move target, entry: std.bytes.of_str(s.name),
+        linked: [std.bytes.of_str(p.symbol),p.digest.clone()],
+        original: p.bir.clone(), edits: [], candidate: p.bir.clone(), released: p.bir.clone(),
+        domain: std.bytes.of_str(if p.web { WEB_INSTALL } else { NATIVE_INSTALL }),
+        observation: std.bytes.of_str("e2ev-v1: return or contract trap"), external_policy: []
+    }
+}
+
+// Bind a digest to the selected architecture, export and linked program.
+priv fn commitment(p: GroundPin, digest: [u8]) -> [u8;32] {
+    let bytes = std.bytes.of_str("e2ev-v1")
+    bytes.push(if p.web { 2 } else { 3 })
+    bytes.push(if p.bir33 { 1 } else { 0 })
+    bytes.push_u64_le(p.symbol.len())
+    bytes.push_bytes(std.bytes.of_str(p.symbol))
+    bytes.push_bytes(std.crypto.sha256(p.bir.view_of()))
+    bytes.push_bytes(digest)
+    std.crypto.sha256(bytes.view_of())
+}
+
+/// OKP1 carries no descriptor. The final public frame compares the
+/// consumer's commitment with the one measured from the delivered image.
+/// Preceding library frames remain exactly as pinned by the consumer.
+pub fn GroundPin.binding(p: GroundPin, measured: [u8;32]) -> oath_kernel.PublicFrame fails { Refusal } {
+    if p.digest.len() != 32 { fail ground_error("native digest width") }
+    let expected = commitment(p,p.digest.view_of())
+    let actual = commitment(p,measured)
+    let words: Vec<oath_kernel.Visit> = []
+    for i in 0..4 {
+        words.push(oath_kernel.Visit { reference: .Some(std.bytes.load_u64_le(expected,8*i)),
+            candidate: .Some(std.bytes.load_u64_le(actual,8*i)) })
+    }
+    oath_kernel.visit_frame(64,words) ?? fail ground_error("native binding")
+}
+
+// Shared by the standalone and pooled readers. The job and its root
+// always come from the consumer, including on a repeated frame lookup.
+fn GroundPin.native_job(p: GroundPin, image: [u8], budget: u64)
+    -> (oath_kernel.Job,oath_kernel.Subject) fails { Refusal }
+{
+    if budget > oath_kernel.WORK_CAP || image.len > (if p.web { 4194304 } else { 16777216 }) {
+        fail ground_error("native replay limit")
+    }
+    let measured = std.crypto.sha256(image)
+    if p.digest.view_of() != measured { fail ground_error("delivered image digest") }
+    let actual = p.subject()?
+    let bad = ground_error("native statement or root")
+    let statement = oath.declarative.decode_statement(p.statements.view_of()) ?? fail bad
+    if statement.expected != actual { fail ground_error("native subject") }
+    let job = statement.job() ?? fail bad
+    let root = oath_kernel.encode_job(actual,[oath_kernel.PublicModule { frames: [p.binding(measured)?] }]) ?? fail bad
+    if job.root != root.root { fail bad }
+    (move job,move actual)
+}
+
+pub fn GroundPin.verify(p: GroundPin, image: [u8], evidence: [u8], budget: u64) -> u64 fails { Refusal } {
+    let (job,actual) = p.native_job(image,budget)?
+    let refused = ground_error("native proof replay")
+    if evidence.len < 4 { fail refused }
+    if evidence[..4] == std.bytes.of_str("OKP1").view_of() {
+        let pair = oath.declarative.decode_proof(evidence,budget) ?? fail refused
+        if oath_kernel.check_job(job,actual,budget,pair.pin.view_of(),pair.proof.view_of(),
+            |_leaf| false) != .Accepted([]) { fail refused }
+    } else {
+        let report = oath_kernel.check_cert_standalone(job,actual,budget,evidence,[]) ?? fail refused
+        if report.mask != 0 || report.residual.len() != 0 { fail refused }
+    }
+    ground_translation(p,image)?
+}

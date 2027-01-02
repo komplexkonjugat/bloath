@@ -64,17 +64,26 @@ private def workspace : IO Program := do
     ((resolve (field "app" "api.write")).isNone && (resolve (field "app" "api.lend")).isNone)
   checked {s with entry := symbol "api.from_dep" "api"} 5
 
+def ecosystem : System.FilePath := ".." / "release-examples" / "ecosystem"
+
+def entries := [("varint_len","pb_varint_len"),("slots_of","slots_of"),
+  ("frame_samples","frame_samples"),("value_size","value_size"),("ilog","ilog")]
+
 private def releases : IO Unit := do
-  for (dir,file,entry,n) in [("search","export","binary_search",2),
-      ("prime","prime_count_efficient","prime_count_efficient",1),("guarded","packed","prime_count",1)] do
-    let path := s!"../release-examples/{dir}"
-    let ds ← files path ["package.blood"]
-    let fs ← files path [file ++ ".blood"]
+  for (dir,entry) in entries do
+    -- The descriptor unloads the reference. Resolve each source independently
+    -- and reject a selection that accidentally includes both definitions.
+    let fs ← files (ecosystem / dir) [dir ++ ".blood","reference.blood"]
     for t in [Target.wasm32,.linux64] do
-      let _ ← checked ⟨t,symbol ("example." ++ entry) "example",ds,fs⟩ n
-  let fs ← files "../release-examples/border" ["edges.blood","frame.blood"]
-  for name in ["tiles.edges","tiles.frame"] do
-    let _ ← checked ⟨.linux64,symbol name,[],fs⟩ 1
+      let both : Selection := ⟨t,symbol ("example." ++ entry),[],fs⟩
+      for src in fs do
+        let selection := {both with sources := [src]}
+        if dir == "value_size" && src.1 == "reference.blood" then
+          require "value_size range loop parses but is outside source resolution"
+            ((parse src.2).isSome && (resolve selection).isNone)
+        else
+          let _ ← checked selection 1
+      require s!"duplicate definition: {entry}" (resolve both).isNone
 
 private def controls : IO Unit := do
   let select := fun src => Selection.mk .linux64 (symbol "f") [] [("s.blood",bytes src)]

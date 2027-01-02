@@ -12,7 +12,7 @@ priv fn vector_field(types: Vec<compiler.BirTypeNode>, data: SafetyData, ty: u32
 }
 
 priv fn borrowed_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
-                       data: SafetyData) -> Option<oath.prover.Action> {
+                       data: SafetyData) -> Option<oath.ranges.Action> {
     let .LoadPlace { dst, place } = inst.op else { return .None }
     let .Some(.Read { dst: d, access: .Root { at }, .. }) = inst.ownership else { return .None }
     if dst != d || at != place || place.projections.len() != 2 { return .None }
@@ -33,13 +33,13 @@ priv fn borrowed_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>
         _ => return .None
     }
     let n = f.slots.len()
-    .Some(oath.prover.Action { rule: .Load, dst: n+dst.to_u64(), x: slot, y: n+index.to_u64(), checked: true })
+    .Some(oath.ranges.Action { rule: .Load, dst: n+dst.to_u64(), x: slot, y: n+index.to_u64(), checked: true })
 }
 
 // Check the index against the live slot, then forget the element. No
 // instruction or edge between these two transfers can use a word result.
 // Keep the original instruction numbers for mixed blocks and reports.
-priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fails { Problem } {
+priv fn inferred_flow(image: WireImage) -> (oath.ranges.Flow,Vec<Vec<u64>>) fails { Problem } {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
     let data = safety_data(m,f,image.calls)
@@ -47,7 +47,7 @@ priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fail
     let positions: Vec<Vec<u64>> = []
     let borrowed = false
     for i in 0..flow.blocks.len() {
-        let ops: Vec<oath.prover.Action> = []
+        let ops: Vec<oath.ranges.Action> = []
         let row: Vec<u64> = []
         for j in 0..flow.blocks[i].ops.len() {
             let inst = f.blocks[i].insts[j]
@@ -56,7 +56,7 @@ priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fail
                 borrowed = true
                 ops.push(guard)
                 row.push(j)
-                a = oath.prover.Action { rule: .PureOpaque, dst: guard.dst }
+                a = oath.ranges.Action { rule: .PureOpaque, dst: guard.dst }
             }
             // A prefix proof only checks length. IndexMax needs the full
             // replay, which also proves the original absolute upper bound.
@@ -73,7 +73,7 @@ priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fail
     if borrowed && f.def == m.entry {
         for p in f.params {
             if vector_field(m.types,data,p.ty) is .Some {
-                flow.initial.values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, hi: std.u64.MAX }
+                flow.initial.values[p.slot.to_u64()] = oath.ranges.Bounds { shape: .Array, hi: std.u64.MAX }
             }
         }
         // The loop increment can follow an expanded read. Recover its

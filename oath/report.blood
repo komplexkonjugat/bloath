@@ -1,120 +1,101 @@
 namespace oath
 
-@derive(std.Json)
-struct Contract { function: str, clauses: Vec<str> }
-
-@derive(std.Json)
-struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: u64, peak_nodes: u64, oks: u64, okp: u64 }
-
-// Report cardinalities only after checking both Total and Admitted.
-// The two pair policies have equal operand widths, hence w <= 32.
-fn Policy.counts(pol: Policy, t: Trace) -> (str,str,str) {
-    let total = if t.bits == 64 { "18446744073709551616" } else { "${1u64 << t.bits}" }
-    let admitted = match pol.domain {
-        .Generic => return ("unavailable","unavailable",total)
-        .All => return (total.clone(),"0",total)
-        .Ordered => {
-            let last = maximum(t.values[0].width)
-            ((last + 1) / 2) * last
-        }
-        .Adjacent => maximum(t.values[0].width)
-        .Flag { .. } => 1u64 << (t.bits - 1)
-        .Positive(i) => maximum(t.values[i].width) << (t.bits - t.values[i].width)
-        .Below { input, limit } => limit << (t.bits - t.values[input].width)
-    }
-    // Every nonempty proper domain has at most 2^64-1 exclusions.
-    let excluded = maximum(t.bits) - (admitted - 1)
-    ("$admitted","$excluded",total)
-}
-
+// CLI operations that produce a safety inventory, an edit transaction
+// or a delivery audit also expose the status of the selected source.
 @derive(std.Json)
 struct Report {
-    verdict: str = "UNKNOWN"
     file: str
     target: str
-    oath_version: str = VERSION
-    blood_version: str = blood.BLOOD_VERSION
-    blood_revision: str = BLOOD_REVISION
-    compiler_image: str = ""
-    model: str = MODEL
-    checker: str = CHECKER
-    evidence_format: str = FORMAT
-    arithmetic_base: str = BASE_SHA256
-    iteration_base: str = ITERATION_SHA256
-    machine_base: str = MACHINE_SHA256
-    loops_base: str = LOOPS_SHA256
-    recursion_base: str = RECURSION_SHA256
-    views_base: str = VIEWS_SHA256
+    mode: str
+    verdict: str = "UNKNOWN"
+    reason: str = ""
     platform: str = ""
     std_store: str = ""
-    bir_version: u8 = compiler.WIRE_VERSION
+    compiler_image: str = ""
     bir: str = ""
-    axioms: Vec<str> = []
-    contracts: Vec<Contract> = []
-    mode: str = "contract"
-    @std.Json(omit_empty: true)
+    subject: str = ""
     oath_hash: str = ""
     @std.Json(omit_empty: true)
-    reference: Option<Compared> = .None
-    @std.Json(omit_empty: true)
-    interval: Option<Interval> = .None
-    implementation: str = ""
-    subject: str = ""
-    witness: Vec<u64> = []
-    structured: Option<ViewWitness> = .None
-    evidence_id: str = ""
-    graph: Option<GraphStatistics> = .None
-    evidence: str = ""
-    goals: str = ""
-    @std.Json(omit_empty: true)
-    draft: Option<ProofDraft> = .None
-    cached: bool = false
-    reason: str = ""
-    @std.Json(omit_empty: true)
-    diagnostic: Option<oath.proof.Diagnostic> = .None
-    @std.Json(omit_empty: true)
-    costs: Option<oath.proof.Costs> = .None
-    unknown_at: Option<Location> = .None
-    proof: Option<Statistics> = .None
-    counterexample: Option<Violation> = .None
+    safety: Option<SafetyReview> = .None
     @std.Json(omit_empty: true)
     optimization: Option<Optimization> = .None
-    @std.Json(omit_empty: true)
-    safety: Option<SafetyReview> = .None
     @std.Json(omit_empty: true)
     translation: Option<TranslationReport> = .None
 }
 
-fn Report.identify(mut r: Report, p: Program) {
-    r.compiler_image = p.image.hex()
-    r.platform = p.platform.clone()
-    r.std_store = p.library.hex()
-    r.bir = p.bir.hex()
-    r.subject = p.key.hex()
-    for src in p.sources {
-        r.contracts.push(Contract { function: src.name.clone(), clauses: src.clauses.clone() })
-    }
-}
-
-fn Report.accept(mut r: Report, move result: Verdict) {
-    match move result {
-        .Proved { admitted, excluded, total, usage, nodes, oks, okp } => {
-            r.verdict = "PROVED"
-            r.proof = .Some(Statistics { admitted, excluded, total, fuel: usage.fuel, peak_nodes: usage.peak_nodes, nodes, oks, okp })
-        }
-        .Refuted(v) => {
-            r.verdict = "REFUTED"
-            r.evidence_format = if r.mode == "slices" || r.mode == "total" { VIEW_COUNTER }
-                else if r.mode == "frozen" || r.mode == "reference" { COUNTEREXAMPLE } else { VIOLATION }
-            r.counterexample = .Some(move v)
-        }
-    }
-}
-
-fn Report.code(r: Report) -> u8 {
+fn Report.exit_code(r: Report) -> u8 {
+    // The verdict describes the source. The exit code covers every
+    // additional check the caller required.
+    if r.verdict != "PROVED" { return 2 }
     if r.translation is .Some(t) && t.status != "VALIDATED" { return 2 }
-    if r.proof is .Some || r.safety is .Some && r.verdict == "PROVED" { 0 }
-    else if r.counterexample is .Some { 1 } else { 2 }
+    if r.optimization is .Some(o) && o.reason != "" && o.stage != "complete" { return 2 }
+    0
+}
+
+fn Report.output(r: Report, json: bool) -> AuthorReport {
+    AuthorReport { text: if json { "${std.json.encode(r)}\n" } else { r.render() }, code: r.exit_code() }
+}
+
+fn Report.render(r: Report) -> str {
+    let text = "${r.verdict}  ${r.target}\n"
+    if r.reason != "" { text.push("  ${r.reason}\n") }
+    if r.safety is .Some(s) { text.push(s.render(r.file)) }
+    if r.optimization is .Some(o) { text.push(o.render()) }
+    if r.translation is .Some(t) { text.push(t.render()) }
+    text
+}
+
+fn AuthorRequest.source_failure(r: AuthorRequest, why: str) -> Report {
+    let report = Report { file: r.path.clone(), target: r.function.clone(), reason: why.clone(),
+        mode: if r.safety { "safety" } else if r.expected is .Some { "reference" } else { "contract" } }
+    if r.ground.len() != 0 {
+        report.translation = .Some(ground_report(r.ground,"no proved source: $why",.Source))
+    }
+    report
+}
+
+fn AuthorRequest.release_check(r: AuthorRequest, a: AuthorInput) -> AuthorReport
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
+{
+    let bad = Problem { why: "release inputs differ from the selected source or pin" }
+    let goal = a.goal ?? fail bad
+    let p = goal.program()
+    let inputs = oath.math.native_sources(a.source.name,a.source.text,false)?
+    let s = r.verify(a,inputs.sources)?
+    let report = Report { file: r.path.clone(), target: p.target.clone(), mode: s.mode.clone(),
+        platform: p.platform.clone(), std_store: p.library.hex(), compiler_image: p.image.hex(),
+        subject: p.key.hex(), bir: p.bir.hex(), oath_hash: a.display.pin.clone() ?? "" }
+    let .Proved(artifact) = s.verdict else {
+        if r.ground.len() == 0 { return r.report(s,a.display) }
+        if s.refuted(a.display) { report.verdict = "REFUTED" }
+        report.reason = "no proved source"
+        report.translation = .Some(ground_report(r.ground,report.reason,.Source))
+        return report.output(r.json)
+    }
+    let proof = NativeProof { goal: goal.clone(), artifact: artifact.clone(), format: s.format }
+    proof.recheck(p)?
+    report.verdict = "PROVED"
+    let (root,prefix) = project_paths(r.path)?
+    let lock = read_lock(root)?
+    if lock.checksum != a.lock { fail bad }
+    if r.ground.len() != 0 {
+        let dir = blood.drive_core.scratch_work_dir("bloath-ground") ?? fail bad
+        defer { std.os.remove_all(dir) ?? () }
+        let tool = Compiler.open(dir)?
+        let file = if prefix == "" { r.path.clone() } else { root.clone() }
+        let input = capture_path(file,"$dir/host",prefix)?
+        let targets = input.select(.Edit,lock,p.target,file)?
+        if targets.len() != 1 || !targets[0].matches(p.sources[0]) { fail bad }
+        let batch = tool.prepare(input,"$dir/host/db",targets)?
+        defer batch.read.cs.close()
+        let current = tool.link(mut batch,p.target,LinkOptions { single_file: input.single_file, typed: true })?
+        proof.recheck(current)?
+        report.translation = .Some(audit_translation(r,proof,mut batch,input,targets[0],lock,dir,s.cached == .Some(true)))
+    } else {
+        let opt = r.optimization.defaults(p,r.path)
+        report.optimization = .Some(optimize(p,opt,proof))
+    }
+    report.output(r.json)
 }
 
 fn Location.render(at: Location, file: str) -> str {
@@ -122,70 +103,4 @@ fn Location.render(at: Location, file: str) -> str {
     let where_at = if at.line == 0 { path } else { "$path:${at.line}:${at.column}" }
     if at.expression == "" { "$where_at in ${at.function}" }
     else { "$where_at in ${at.function}: ${at.expression}" }
-}
-
-fn Report.render(r: Report) -> str {
-    let label = if r.target == "" { r.file } else { r.target }
-    let out = "${r.verdict}  $label\n"
-    let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
-    out = "$out  verifier    Bloath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
-    if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
-    if r.counterexample is .None || r.graph is .Some {
-        let format = if r.graph is .Some { LINKED_GRAPH } else { r.evidence_format }
-        out = "$out  checker     ${r.checker} ($format)\n  axioms      none\n"
-    }
-    if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
-    if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
-    if r.oath_hash != "" { out = "$out  oath hash   ${r.oath_hash}\n" }
-    if r.reference is .Some(a) { out = "$out  reference   ${a.file}:${a.target}\n" }
-    if r.implementation != "" { out = "$out  impl        ${r.implementation}\n" }
-    if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
-    if r.evidence_id != "" { out = "$out  evidence id ${r.evidence_id}\n" }
-    for contract in r.contracts {
-        out = "$out  contract    ${contract.function}\n"
-        if contract.clauses.len() == 0 { out = "$out              (no explicit clauses)\n" }
-        for clause in contract.clauses { out = "$out              $clause\n" }
-    }
-    if r.proof is .Some(p) {
-        if r.mode == "reference" && r.interval is .Some(d) {
-            out = "$out  proof       both return normally and agree on ${d.lo}..${d.hi}; admission at ${std.json.encode(r.witness)}\n"
-        } else if r.mode == "total" && r.structured is .Some(w) {
-            out = "$out  proof       normal termination on every represented input; admission at ${std.json.encode(w.values)}\n"
-        } else if r.structured is .Some(w) {
-            out = "$out  proof       termination, safety and result bound; conditional exactness; admission at ${std.json.encode(w.values)}\n"
-        } else if r.mode == "frozen" {
-            out = "$out  proof       normal and correct on the approved domain; admission at ${std.json.encode(r.witness)}\n"
-        } else if p.admitted == "unavailable" {
-            out = "$out  proof       ${p.total} inputs; exact admitted and excluded counts unavailable\n"
-        } else {
-            out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
-        }
-        if r.graph is .None {
-            out = "$out  kernel      ${p.nodes} nodes, ${p.fuel} ticks, ${p.peak_nodes} rows; ${p.oks} OKS1 / ${p.okp} OKP1 bytes\n"
-        }
-    }
-    if r.graph is .Some(g) {
-        out = "$out  kernel      ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} ticks, ${g.peak_nodes} rows; ${g.oks_bytes} OKS1 / ${g.okp_bytes} OKP1 bytes\n"
-    }
-    if r.counterexample is .Some(v) {
-        let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]
-        let input = if r.structured is .Some(w) { std.json.encode(w.values) }
-            else if args.len() == 0 { "()" } else { std.text.join(args, ", ") }
-        out = "$out  input       $input\n"
-        if v.expected is .Some(want) && v.observed is .Some(got) {
-            out = "$out  expected    $want (checked)\n  observed    $got\n"
-        } else { out = "$out  trap        ${v.trap}\n" }
-        out = "$out  at          ${v.at.render(r.file)}\n"
-        if v.requires_at is .Some(loc) { out = "$out  requires    ${loc.render(r.file)}\n" }
-    }
-    if r.safety is .Some(s) { out.push(s.render(r.file)) }
-    if r.reason != "" { out = "$out  reason      ${r.reason}\n" }
-    if r.unknown_at is .Some(loc) { out = "$out  at          ${loc.render(r.file)}\n" }
-    if r.cached { out = "$out  cache       replayed\n" }
-    if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
-    if r.costs is .Some(c) { out = "$out${c.render()}" }
-    if r.optimization is .Some(o) { out.push(o.render()) }
-    if r.translation is .Some(t) { out.push(t.render()) }
-    if r.goals != "" { out = "$out\n${r.goals}" }
-    out
 }

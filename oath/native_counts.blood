@@ -1,0 +1,155 @@
+/// Equations for the two nested count recurrences. The visit reader has
+/// checked the entry, both headers, every guard, transfer and return. The
+/// auxiliary sequents below cover representation, progress and the byte
+/// projection used to express the second recurrence without a huge vector.
+namespace oath
+
+// Fold over all candidates through n. For each, the first divisor hit
+// latches. After the square exceeds the candidate, no later probe can
+// change the result. Probe i starts at two and visits through t inclusive.
+priv const COUNT_MATH: str = "
+let three = inc(two);
+let five = inc(inc(three));
+let eight = inc(inc(inc(five)));
+let sixteen = plus(eight,eight);
+fn valid(slot,i) = le(i,capacity(slot,capacity(slot,six)));
+fn rank(n,i) = le(inc(n),i);
+fn probe(i) = inc(inc(nat(i)));
+fn miss(slot,x,d) = select(le(mul(slot,d,d),x),remainder(slot,x,d),one);
+fn attempt(slot,x,i,r) = select(r,select(miss(slot,x,probe(i)),probe(i),r),r);
+fn trials(slot,inner,x,k) = fold(k,nil,t,attempt(slot,x,right(left(t)),right(right(t))));
+fn keep(slot,inner,x) = select(le(two,nat(x)),neg(bit(trials(slot,inner,x,right(x)))),nil);
+fn tally(slot,inner,c,x) = select(keep(slot,inner,x),c,inc(c));
+fn total(slot,inner,outer,n) = fold(n,nil,t,tally(slot,inner,right(right(t)),inc(right(left(t)))));
+fn observe(visits,k,x) = fork(k,select(le(visits,k),returned(x),fault));
+fn trial(slot,inner,outer,n) = observe(inc(right(n)),inc(right(n)),total(slot,inner,outer,n));
+fn enter(slot,n,r) = fork(inc(right(n)),guard(fits(slot,n),right(r)));
+"
+
+// At odd candidate 2m+3 only the bit in that position is observed.
+// Project a write onto its byte and truncate a row after that position:
+// higher bits cannot affect this read. Earlier rows may themselves skip;
+// the row transition below must prove the skip decision against the
+// projected buffer *including* those skips.
+priv const BYTE_MATH: str = "
+fn power(slot,w) = fold(w,one,t,add(right(right(t)),right(right(t))));
+fn narrow(slot,w,x) = remainder(slot,x,power(slot,w));
+fn digit(slot,i,x) = remainder(slot,quotient(slot,x,power(slot,i)),two);
+fn row(r,b) = select(b,left(r),right(r));
+fn column(slot,f,x,y,i) = bit(row(select(digit(slot,i,x),left(f),right(f)),digit(slot,i,y)));
+fn extend(slot,i,v,b) = plus(mul(slot,power(slot,i),b),v);
+fn zip(slot,inner,f,w,x,y) = fold(w,nil,t,extend(slot,right(left(t)),right(right(t)),
+    column(slot,f,x,y,right(left(t)))));
+let band = fork(fork(nil,nil),fork(nil,one));
+let bor = fork(fork(nil,one),fork(one,one));
+fn addr(slot,x) = quotient(slot,x,sixteen);
+fn pos(slot,x) = narrow(slot,eight,remainder(slot,quotient(slot,x,two),eight));
+fn mask(slot,x) = narrow(slot,eight,mul(slot,one,power(slot,pos(slot,x))));
+fn different(a,b) = select(le(a,b),le(b,a),one);
+fn odd(k) = inc(plus(inc(k),inc(k)));
+fn multiple(slot,k,i) = mul(slot,odd(k),plus(odd(k),plus(i,i)));
+fn stride(slot,j,p) = plus(j,mul(slot,two,p));
+fn write(slot,inner,v,j,x) = select(le(j,x),select(different(addr(slot,x),addr(slot,j)),
+    zip(slot,inner,bor,eight,v,mask(slot,j)),v),v);
+fn clear(slot,inner,v,p) = neg(zip(slot,inner,band,eight,v,mask(slot,p)));
+fn sweep(slot,inner,outer,v,k,m) = fold(m,v,t,write(slot,inner,right(right(t)),
+    multiple(slot,k,right(left(t))),odd(m)));
+fn rows(slot,inner,outer,frame,m,k) = fold(k,nil,t,sweep(slot,inner,outer,right(right(t)),right(left(t)),m));
+fn free(slot,inner,outer,frame,k) = clear(slot,inner,rows(slot,inner,outer,frame,k,k),odd(k));
+fn buffer(slot,inner,outer,frame,depth,m,k) = fold(k,nil,t,select(free(slot,inner,outer,frame,right(left(t))),
+    right(right(t)),sweep(slot,inner,outer,right(right(t)),right(left(t)),m)));
+fn read(slot,inner,outer,frame,depth,k) = clear(slot,inner,buffer(slot,inner,outer,frame,depth,k,k),odd(k));
+fn scan(slot,inner,outer,frame,depth,index,k) = fold(k,one,t,select(read(slot,inner,outer,frame,depth,
+    right(left(t))),right(right(t)),inc(right(right(t)))));
+fn tail(slot,n) = quotient(slot,inc(nat(right(right(n)))),two);
+fn visits(slot,n) = select(le(two,n),inc(tail(slot,n)),nil);
+fn count(slot,inner,outer,frame,depth,index,n) = select(le(two,n),scan(slot,inner,outer,frame,depth,index,
+    tail(slot,n)),nil);
+fn packed(slot,inner,outer,frame,depth,index,n) = observe(visits(slot,n),visits(slot,n),
+    count(slot,inner,outer,frame,depth,index,n));
+"
+
+// Express the recovered byte extent as a factored literal. The visit
+// reader checks the actual allocation against the inclusive word bound.
+priv fn count_math(visit: CountVisit) -> str fails { Problem } {
+    let bytes = visit.limit/16
+    let powers = 0u64
+    while bytes > 0 && bytes%5 == 0 { bytes /= 5; powers += 1 }
+    if bytes == 0 || bytes > 16 { fail Problem { why: "unsupported packed extent" } }
+    let extent = if bytes == 8 { "eight" } else { decimal(bytes)? }
+    for _ in 0..powers { extent = "mul(slot,five,$extent)" }
+    let extra = if visit.packed { BYTE_MATH } else { "" }
+    "$COUNT_MATH\nfn size(slot) = $extent;\nfn limit(slot) = mul(slot,sixteen,size(slot));\n$extra"
+}
+
+priv struct CountClaims {
+    d: oath.declarative.Dag
+    code: str
+    checks: Vec<(oath.declarative.Role,oath.declarative.Obligation)> = []
+}
+
+priv fn CountClaims.require(mut c: CountClaims, name: str, params: Vec<str>, facts: Vec<(str,str)>, expr: str)
+    fails { Problem }
+{
+    let root = natural_claim(mut c.d,c.code,params,expr)?
+    let ob = oath.declarative.Obligation { root, fragment: .Scalar, bind_subject: true }
+    for (label,text) in facts {
+        let value = natural_claim(mut c.d,c.code,params,text)?
+        ob.conditions.push((label.clone(),value))
+    }
+    c.checks.push((tree_role(name,params,expr),move ob))
+}
+
+priv fn CountClaims.word_checks(mut c: CountClaims) fails { Problem } {
+    // At most one count per candidate. All active cursors and counts
+    // before an increment are <= n. A divisor can additionally reach
+    // n+1 at the final square comparison; no remainder there is needed.
+    let vars: Vec<str> = ["slot","inner","i"]
+    c.require("increment",vars,[("small","le(i,limit(slot))==nil")],"valid(slot,inc(i))==nil")?
+    c.require("square",vars,[("cursor","le(i,inc(limit(slot)))==nil")],"valid(slot,mul(slot,i,i))==nil")?
+    c.require("advance",["slot","inner","n","i"],[("go","le(i,n)==nil")],
+        "lt(rank(n,inc(i)),rank(n,i))==nil")?
+    c.require("divisor",["slot","inner","i"],[],"lt(nil,probe(i))==nil")?
+}
+
+priv fn CountClaims.byte_checks(mut c: CountClaims) fails { Problem } {
+    let vars: Vec<str> = ["slot","inner","outer","frame","depth","k","i"]
+    c.require("row_start",vars,[],"multiple(slot,k,nil)==mul(slot,odd(k),odd(k))")?
+    c.require("row_step",vars,[],"multiple(slot,k,inc(i))==stride(slot,multiple(slot,k,i),odd(k))")?
+    c.require("row_odd",vars,[],"remainder(slot,multiple(slot,k,i),two)==one")?
+    c.require("candidate_odd",vars,[],"remainder(slot,odd(k),two)==one")?
+    c.require("candidate_step",vars,[],"odd(inc(k))==inc(inc(odd(k)))")?
+    c.require("offset",["slot","inner","t0"],[],"lt(pos(slot,t0),eight)==nil")?
+    c.require("address",["slot","inner","t0"],[("odd","remainder(slot,t0,two)==one"),
+        ("small","le(t0,limit(slot))==nil")],"lt(addr(slot,t0),size(slot))==nil")?
+    c.require("advance_odd",["slot","inner","p"],[("small","le(p,limit(slot))==nil")],
+        "valid(slot,inc(inc(p)))==nil")?
+    c.require("stride",["slot","inner","j","p"],[("first","le(j,limit(slot))==nil"),
+        ("second","le(p,limit(slot))==nil")],"valid(slot,mul(slot,two,p))==nil && valid(slot,stride(slot,j,p))==nil")?
+    c.require("progress",["slot","inner","outer","frame","depth","j","p"],[("lo","le(two,p)==nil")],
+        "lt(j,stride(slot,j,p))==nil")?
+    c.require("transfer",["slot","inner","outer","frame","depth","index","m","k"],[],
+        "buffer(slot,inner,outer,frame,depth,m,inc(k))==select(read(slot,inner,outer,frame,depth,k),
+         buffer(slot,inner,outer,frame,depth,m,k),sweep(slot,inner,outer,buffer(slot,inner,outer,frame,depth,m,k),k,m))")?
+}
+
+fn native_counts(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
+    let a = count_visit(p)?
+    let b = count_visit(q)?
+    if a.packed || a.limit != b.limit { fail Problem { why: "mismatched counting domains" } }
+    let c = CountClaims { d: oath.declarative.Dag.new(), code: count_math(b)? }
+    c.word_checks()?
+    if b.packed { c.byte_checks()? }
+    let params: Vec<str> = ["slot","inner","outer","frame","depth","index","marker","n"]
+    let trial = "trial(slot,inner,outer,n)"
+    let expr = if b.packed { "same($trial,packed(slot,inner,outer,frame,depth,index,n))" }
+        else { "same(enter(slot,n,$trial),enter(slot,n,$trial))" }
+    let root = natural_claim(mut c.d,c.code,params,expr)?
+    let cap = natural_claim(mut c.d,c.code,params,"le(n,limit(slot))==nil")?
+    let ob = oath.declarative.Obligation { root, fragment: .Scalar, bind_subject: true, conditions: [("cap",cap)] }
+    let claim = "finite counts with independent visit bounds and equal results"
+    let job = native_link(p,q,.Reference,"0 <= n <= ${a.limit}",claim,move c.d,move ob)?
+    job.role = tree_role("entry",params,claim)
+    job.checks = move c.checks
+    move job
+}

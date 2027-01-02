@@ -10,7 +10,6 @@ struct Problem {
     missing: Option<Missing> = .None
     ground: Option<GroundStage> = .None
     site: Option<Site> = .None
-    diagnostic: Option<oath.proof.Diagnostic> = .None
     misplaced_marker: bool = false
 }
 pub struct Source {
@@ -33,12 +32,12 @@ pub struct Program {
     bir: blood.Hash
     key: blood.Hash
     module: compiler.BirModule
+    // Typed Library links retain the nominal identity of each BIR ref.
+    nominals: Vec<NativeNominal> = []
     // Same order as module.functions, with the selected entry first.
     sources: Vec<Source>
-    base: str = "build/bin/bridge"
     views: bool = false
-    // A Library link selected only to pin an entry. It carries no proof
-    // that the operations or callers belong to the immutable fragment.
+    // A typed Library link for native checking or structured admission.
     entry_only: bool = false
     // Project checks get their evidence and attachments from the build.
     project: bool = false
@@ -51,7 +50,6 @@ pub struct ScalarLeaf { id: u32, module: compiler.BirModule }
 struct Compiler {
     id: blood.emit.BinaryIdentity
     lib: blood.drive.QueryStd
-    base: str = "build/bin/bridge"
     queries: Option<str> = .None
 }
 
@@ -63,12 +61,6 @@ struct Checkout {
 
 fn Checkout.entry(batch: Checkout, name: str) -> Option<blood_core.Product> {
     batch.products.get_cloned(name)
-}
-
-fn bridge_path(exe: Option<str>) -> str fails { Problem } {
-    let path = exe ?? fail Problem { why: "missing verifier path" }
-    let parent = std.path.parent_in(std.path.host_flavor(),path) ?? fail Problem { why: "missing verifier directory" }
-    "$parent/bridge"
 }
 
 /// Probe a sibling `std-store-oath` beside `bloath` before falling back to
@@ -116,7 +108,7 @@ fn Compiler.open(db: str, access: blood.host.CacheAccess = .ReadWrite) -> Compil
     // in the private, initially empty scratch database.
     lib.frozen = access is .ReadOnly
     let queries = if access is .ReadWrite { blood.host.CacheEnv.from_env().root() } else { Option<str>.None }
-    Compiler { id, lib, base: bridge_path(exe)?, queries }
+    Compiler { id, lib, queries }
 }
 
 fn compiler_problem(error: blood.diag.Rendered, target: str) -> Problem {
@@ -146,6 +138,10 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     let read = tool.function_queries(inv,input,targets)?
     errdefer read.cs.close()
     if input.local_std { check_local_std(mut tool.lib,read)? }
+    read.checkout()
+}
+
+fn QueryRead.checkout(move read: QueryRead) -> Checkout {
     let products = Map.new<str,blood_core.Product>()
     for r in read.roots { products.insert(r.name.clone(),r.product) }
     Checkout { read: move read, products }
@@ -156,6 +152,7 @@ struct LinkOptions {
     single_file: bool
     views: bool = false
     pin: bool = false
+    typed: bool = false
     unit: Option<blood.link.UnitId> = .None
 }
 
@@ -167,13 +164,11 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, opts: LinkOpt
     let prog = batch.read.cs.closed_with_link(root,link) ?? fail Problem { why: "Blood could not close the selected definition" }
     let key = tool.lib.key
     let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }
-    let p = link_program(prog, link, batch.read.sites, target, tool.id.image, library, opts)?
-    p.base = tool.base.clone()
-    p
+    link_program(prog, link, batch.read.sites, target, tool.id.image, library, opts)?
 }
 
 @derive(Copy)
-enum CheckoutMode { Report, Views, Pin }
+enum CheckoutMode { Report, Views, Pin, Typed }
 
 fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, mode: CheckoutMode = .Report,
                      file: str = "") -> Program
@@ -181,5 +176,13 @@ fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, m
 {
     let batch = tool.prepare(input, db, [Target { name: target.clone(), file: file.clone() }])?
     defer batch.read.cs.close()
-    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views, pin: mode is .Pin })?
+    if mode is .Typed {
+        let bad = Problem { why: "cannot close the selected typed entry $target" }
+        let root = batch.entry(target) ?? fail bad
+        let link = batch.read.cs.selected_link(root) ?? fail bad
+        let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
+        tool.native_imports(mut batch.read.sites,prog,link,.None)?
+    }
+    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views,
+                                             pin: mode is .Pin, typed: mode is .Typed })?
 }

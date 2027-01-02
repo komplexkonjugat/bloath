@@ -1,4 +1,5 @@
 import Oath.Wasm.Replay.Structural
+import Oath.Wasm.Replay.Pin
 
 /- A cache hit supplies the same files and receipts as fresh delivery.
    The checker recomputes all measurements and compares the full pin.

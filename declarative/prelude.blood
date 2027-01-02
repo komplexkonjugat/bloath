@@ -1,0 +1,79 @@
+namespace oath.declarative
+
+@derive(std.Json)
+pub struct PreludeRule {
+    pub alias: str
+    pub version: u64
+    pub target: str
+    pub fields: Vec<str>
+    pub binders: Vec<str>
+    pub premises: Vec<str>
+    pub imports: Vec<str>
+}
+
+pub struct Prelude { pub id: Token, pub digest: str, pub rules: Vec<PreludeRule> }
+pub const WORDS_V1_DIGEST: str = "6e40583d78d9fea6732c5d495c896f3f87a11b35a51e344af5e27ca25ad28b88"
+
+fn resolve_prelude(move id: Token) -> Prelude fails { Diagnostic } {
+    if id.text != "words_v1" { fail problem(id.at,"E_PRELUDE_VERSION","unknown prelude") }
+    let rules: Vec<PreludeRule> = [
+        PreludeRule { alias: "shift_count", version: 1, target: "invariants.stride_loop",
+            fields: ["stride","steps","samples"], binders: ["w","x","steps","k","n","i"],
+            premises: ["fit","covered","shift","end","safe"], imports: ["loops","normalize","invariants","mersenne"] },
+        PreludeRule { alias: "halve_count", version: 1, target: "invariants.halving_count",
+            fields: ["steps"], binders: ["w","x","steps"],
+            premises: ["fit","covered"], imports: ["loops","invariants","reduction"] }
+    ]
+    let digest = std.enc.hex_str(std.crypto.sha256("${id.text}\n${std.json.encode(rules)}"))
+    if digest != WORDS_V1_DIGEST { fail problem(id.at,"E_PRELUDE_VERSION","manifest mismatch") }
+    Prelude { id, digest, rules }
+}
+
+pub fn Script.prelude_imports(file: Script) -> Vec<str> {
+    let profile = file.prelude ?? return []
+    let deps: Vec<str> = ["loops"]
+    for rule in profile.rules {
+        for r in file.reasons {
+            if r is .Apply(m) && m.name.text == rule.alias {
+                for name in rule.imports {
+                    if !deps.contains(name) { deps.push(name.clone()) }
+                }
+                break
+            }
+        }
+    }
+    deps
+}
+
+// A linked shift summary uses the consumer's recurrence directly. Its
+// prelude still reserves every installed name. Only an explicit import
+// or qualified use of a library enters this rule's proof graph. Expanding
+// all four unused closures together would exceed the graph edge limit.
+fn Script.prelude_edges(file: Script, fixed: Vec<str>) -> Vec<str> {
+    if file.attachments.len() == 0 || file.prelude is .None { return fixed.clone() }
+    let direct = Set.new<u64>()
+    for block in file.blocks {
+        for line in block.lines {
+            if line is .Summary(site,_,i) && site.side == "ref" && site.kind == "loop" {
+                let _ = direct.insert(i)
+            }
+        }
+    }
+    let linked = false
+    for i in 0..file.reasons.len() {
+        let .Apply(m) = file.reasons[i] else { continue }
+        if m.name.text == "halve_count" { return fixed.clone() }
+        if m.name.text == "shift_count" {
+            if !direct.contains(i) { return fixed.clone() }
+            linked = true
+        }
+    }
+    if !linked { return fixed.clone() }
+    let deps: Vec<str> = []
+    for name in fixed {
+        let prefix = "$name."
+        if file.imports.any(|i| i.text == name) || file.terms.any(|t| t.head.text.starts_with(prefix)) ||
+           file.reasons.any(|r| r is .Apply(m) && m.name.text.starts_with(prefix)) { deps.push(name.clone()) }
+    }
+    deps
+}

@@ -1,0 +1,287 @@
+namespace oath
+
+priv const VARINT_ATTACHMENT: str = "attach entry {
+    summarize ref.loop `while x >= 128u64` as length
+        by shift_count { stride: 7, steps: 6, samples: 9 };
+    finish by lanes using [length];
+}"
+priv const ILOG_ATTACHMENT: str = "attach entry {
+    summarize ref.loop `while v > 0` as count
+        by shift_count { stride: 1, steps: 6, samples: 64 };
+    finish by lanes using [count];
+}"
+
+priv fn linked_pair(example: str, target: str, positive: bool) -> NativeGoal
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let dir = "release-examples/ecosystem/$example"
+    let bad = Problem { why: "missing linked source pair" }
+    let reference = compile(std.sys.Fs.read_text("$dir/reference.blood") ?? fail bad,target)?
+    let candidate = compile(std.sys.Fs.read_text("$dir/$example.blood") ?? fail bad,target)?
+    .Equivalent { reference, candidate, positive }
+}
+
+test "native linked summary checks both shift recurrences independently of the final proof" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for (name,target,script) in [("varint_len","example.pb_varint_len",VARINT_ATTACHMENT),
+                                 ("ilog","example.ilog",ILOG_ATTACHMENT)] {
+        let g = linked_pair(name,target,name == "ilog")?
+        let file = script.replace("lanes using [length]","?").replace("lanes using [count]","?")
+        let report = try { g.check(file,.OKP1)? } catch {
+            oath.declarative.Diagnostic { message, .. } => {
+                std.sys.Stdio.write_err_bytes("$message\n")?
+                fail std.Malformed { at: 0 }
+            }
+        }
+        if report.goals.len() != 6 || report.goals[4].status != .Proved {
+            std.sys.Stdio.write_err_bytes("${report.json_v2()}\n")?
+            fail std.Malformed { at: 1 }
+        }
+        assert report.verdict == .Unknown && report.goals[5].status == .Hole
+        assert report.goals[4].certificate is .Some && report.goals[4].deps.len() == 4
+        let open = file.replace("};","} where { safe by ?; };")
+        let missing = g.check(open,.OKP1)?
+        assert missing.goals[3].status == .Hole && missing.goals[4].status == .Unproved
+        let short = g.check(script.replace("lanes using [length]","length").replace("lanes using [count]","count"),.OKC1)?
+        assert short.verdict == .Unknown && short.goals[4].status == .Proved && short.goals[5].status == .Unproved
+    }
+}
+
+test "native linked unused haves need independent proofs and leave both target encodings unchanged" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let open = VARINT_ATTACHMENT.replace("summarize","have spare: 64 <= math.pow2(6) by ?; summarize")
+    let stale = g.check(VARINT_ATTACHMENT.replace("x >= 128u64","x > 128u64"),.OKP1)?
+    assert stale.verdict == .Unknown && stale.goals[0].code == "SiteMissing"
+    for kind in [oath.declarative.Format.OKP1,.OKC1] {
+        let base = g.check(VARINT_ATTACHMENT,kind)?
+        let pending = g.check(open,kind)?
+        assert pending.verdict == .Unknown && pending.bill is .None
+        assert pending.goals[0].status == .Hole && pending.goals[0].certificate is .None
+        assert pending.goals[pending.goals.len()-1].status == .Proved
+        let extra = g.check(open.replace("by ?;","by word;"),kind)?
+        let local = extra.goals[0]
+        assert local.status == .Proved && local.certificate is .Some
+        assert local.bill is .Some(bill) && bill.ticks > 0
+        assert extra.goals.len() == base.goals.len()+1 && extra.revision != base.revision
+        assert base.verdict is .Proved && extra.verdict == base.verdict
+    }
+}
+
+test "native linked stride reconstruction and arithmetic limits produce unproved diagnostics" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let shape = g.check(VARINT_ATTACHMENT.replace("samples: 9","samples: 10"),.OKC1)?
+    assert shape.goals.len() == 6
+    for i in 0..4 {
+        assert shape.goals[i].status == .Proved && shape.goals[i].certificate is .Some
+    }
+    assert shape.goals[2].need == "64 <= (10 + 1) * 7"
+    assert shape.goals[4].phase == "reconstruct" && shape.goals[4].status == .Unproved
+    let limit = VARINT_ATTACHMENT.replace("summarize","have large: 64 <= math.pow2(64) by word; summarize")
+    let bounded = g.check(limit,.OKC1)?
+    assert bounded.goals[0].code == "method.limit" && bounded.goals[0].status == .Unproved
+    for (report,i) in [(shape,4u64),(bounded,0u64)] {
+        assert report.verdict == .Unknown && report.bill is .None && report.goals[i].witness is .None
+        let wire = report.json_v2()
+        assert !wire.contains("REFUTED") && !wire.contains("falsified")
+        let target = std.json.Value.parse(wire)?.get("targets")?.at(0)?
+        assert target.get("verdict")?.as_str() == .Some("UNKNOWN") && target.get("counterexample")?.is_null()
+        let result = target.get("goals")?.at(i)?.get("result")?
+        assert result.get("status")?.as_str() == .Some("unproved")
+        assert result.get("phase")?.as_str() == .Some(report.goals[i].phase.clone())
+        assert result.get("code")?.as_str() == .Some(report.goals[i].code.clone())
+    }
+}
+
+test "native linked sq64 keeps a single shared long multiplication body" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let source = "namespace example
+        @oath
+        fn sq64(v: u64) -> u64 {
+            let n = 0u64
+            if v < 4294967296u64 { (v * v) & 0xff } else { n }
+        }"
+    let link = try {
+        let p = compile(source,"example.sq64")?
+        let g = NativeGoal.Equivalent { reference: p.clone(), candidate: move p, positive: false }
+        g.lower()?
+    } catch { Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; fail std.Malformed { at: 0 } } }
+    let s = link.statement() ?? fail std.Malformed { at: 1 }
+    let rows = s.modules[0].frames[0].nodes
+    assert rows.len() < 4096 && [n.row for n in rows if n.row.op == 6].len() == 1
+    assert nontrivial(s,true)
+}
+
+// Inspect the exported request itself, past the parameter binders.
+// The component equations in earlier lemmas are checked separately.
+priv fn nontrivial(s: oath.declarative.Statement, looped: bool) -> bool {
+    let m = s.modules[s.modules.len()-1]
+    let f = m.frames[m.frames.len()-1]
+    let row = f.nodes[f.observation.to_u64()].row
+    while row.op == 13 { row = f.nodes[row.a.to_u64()].row }
+    if row.op == 12 { row = f.nodes[row.b.to_u64()].row }
+    if row.op != 9 || row.a == row.b { return false }
+    if looped {
+        // A fold in a helper declaration or the candidate's conversion
+        // cannot stand in for the recurrence on the reference side.
+        let contains: Vec<bool> = []
+        for i in 0..row.a.to_u64()+1 {
+            let r = f.nodes[i].row
+            let found = match r.op {
+                6 => true
+                2 => contains[r.a.to_u64()] || contains[r.b.to_u64()]
+                3 | 4 => contains[r.a.to_u64()]
+                5 => contains[r.a.to_u64()] || contains[r.b.to_u64()] || contains[r.c.to_u64()]
+                _ => false
+            }
+            contains.push(found)
+        }
+        if !contains[row.a.to_u64()] { return false }
+    }
+    s.modules.all(|part| part.frames.all(|frame| frame.grants.all(|g| g.source > 0)))
+}
+
+priv fn linked_receipt(g: NativeGoal, wrong: NativeGoal, name: str, proof: str, mode: str, looped: bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
+{
+    let bad = Problem { why: "native proof or Replay failed for $name" }
+    for method in ["logic","refl"] {
+        let empty = g.check("attach entry { finish by $method; }",.OKP1) ?? fail bad
+        if empty.verdict != .Unknown || empty.goals.len() != 1 || empty.goals[0].status != .Unproved { fail bad }
+    }
+    let bug = wrong.check(proof,.OKP1) ?? fail bad
+    if bug.verdict != .Unknown { fail bad }
+    let statements: Vec<u8> = []
+    for (format,ext) in [(oath.declarative.Format.OKP1,"okp"),(.OKC1,"okc")] {
+        let report = match try g.check(proof,format) {
+            .Ok(s) => move s
+            .Err(e) => {
+                std.sys.Stdio.write_err_bytes("${e.code}: ${e.message}\n") ?? fail bad
+                fail bad
+            }
+        }
+        let .Proved(a) = report.verdict else {
+            for step in report.goals {
+                std.sys.Stdio.write_err_bytes("${step.id}: ${step.phase} ${step.code} ${step.detail} ${step.search}\n") ?? fail bad
+            }
+            fail bad
+        }
+        if statements.len() == 0 { statements = a.statements.clone() }
+        let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail bad
+        if statements != a.statements || !(s.expected.target is .Bir33) || s.expected.external_policy.len() != 0 ||
+           !nontrivial(s,looped) || !report.json_v2().contains("\"mode\":\"$mode\"") { fail bad }
+        let cost = report.bill ?? fail bad
+        if cost.ticks == 0 || !report.goals.all(|step| step.status == .Proved && step.certificate is .Some) ||
+           !(g.replay(a,format,cost.ticks) is .Proved) || g.replay(a,format,cost.ticks-1) != .Unknown ||
+           wrong.replay(a,format) != .Unknown { fail bad }
+        let foreign = a.clone()
+        foreign.statements[foreign.statements.len()-33] ^= 1
+        if g.replay(foreign,format) != .Unknown { fail bad }
+        let damaged = a.clone()
+        damaged.evidence[damaged.evidence.len()-33] ^= 1
+        if g.replay(damaged,format) != .Unknown { fail bad }
+        if std.sys.Env.var("OATH_NATIVE_OUT") is .Some(dir) {
+            std.sys.Fs.write_atomic("$dir/$name.oks",statements.view_of()) ?? fail bad
+            std.sys.Fs.write_atomic("$dir/$name.$ext",a.evidence.view_of()) ?? fail bad
+            std.sys.Stdio.write_err_bytes("$name.$ext ${a.evidence.len()} bytes, ${cost.rows} rows, ${cost.ticks} ticks\n") ?? fail bad
+        }
+    }
+}
+
+test "native linked varint_len proves the masked remainder for every u64" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let text = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
+    let candidate = compile(text.replace("1 + (","2 + ("),"example.pb_varint_len")?
+    let .Equivalent { reference, .. } = g else { fail std.Malformed { at: 1 } }
+    let wrong = NativeGoal.Equivalent { reference: reference.clone(), candidate, positive: false }
+    linked_receipt(g,wrong,"varint_len",VARINT_ATTACHMENT,"reference",true)?
+}
+
+test "native linked ilog proves the population count for positive u64" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let g = linked_pair("ilog","example.ilog",true)?
+    let text = std.sys.Fs.read_text("release-examples/ecosystem/ilog/ilog.blood")?
+    let candidate = compile(text.replace("0x7f","0x3f"),"example.ilog")?
+    let .Equivalent { reference, .. } = g else { fail std.Malformed { at: 1 } }
+    let wrong = NativeGoal.Equivalent { reference: reference.clone(), candidate, positive: true }
+    linked_receipt(g,wrong,"ilog",ILOG_ATTACHMENT,"reference",true)?
+}
+
+priv const MIDPOINT_ATTACHMENT: str = "attach entry { finish by midpoint; }"
+
+test "native linked midpoint refuses a body branch without requires" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = midpoint_source(SAFE,"lo < hi",EXACT).replace("requires lo < hi","")
+    let body = source.replace("lo + (hi - lo) / 2","if lo < hi { lo + (hi - lo) / 2 } else { 0u8 }")
+    let g = NativeGoal.Midpoint(compile(body,"demo.midpoint")?)
+    assert (try g.check(MIDPOINT_ATTACHMENT,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
+}
+
+test "native linked midpoint refuses a disjunctive requires with a second admissible path" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = midpoint_source(SAFE,"lo < hi || hi == 0u8",EXACT)
+    let g = NativeGoal.Midpoint(compile(source,"demo.midpoint")?)
+    assert (try g.check(MIDPOINT_ATTACHMENT,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
+}
+
+priv fn checked_average(source: str, name: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem }
+{
+    let p = compile(source,"demo.midpoint")?
+    let q = compile(source.replace(SAFE,"hi - (hi - lo) / 2"),"demo.midpoint")?
+    linked_receipt(.Midpoint(move p),.Midpoint(move q),name,MIDPOINT_ATTACHMENT,"contract",false)?
+}
+
+test "native linked midpoint checks overflow, range and widened byte arithmetic" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    checked_average(midpoint_source(SAFE,"lo < hi",EXACT),"midpoint")?
+}
+
+test "native linked midpoint checks the widened u16 calculation" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    checked_average(midpoint_source(SAFE,"lo < hi",EXACT).replace("u16","u32").replace("u8","u16"),"midpoint_u16")?
+}
+
+test "native linked midpoint checks a u32 callee independently of its caller" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let helper_source = midpoint_source(SAFE,"lo < hi",EXACT).replace("u16","u64").replace("u8","u32")
+    let text = "$helper_source\nfn call(x: u32, y: u32) -> u32 { midpoint(x,y) }"
+    let p = compile_view(text,"demo.call")?
+    let q = compile_view(text.replace(SAFE,"hi - (hi - lo) / 2"),"demo.call")?
+    let helper = p.leaf(p.leaves[0].id)?
+    let wrong = q.leaf(q.leaves[0].id)?
+    linked_receipt(.Midpoint(move helper),.Midpoint(move wrong),"midpoint_u32",MIDPOINT_ATTACHMENT,"contract",false)?
+}
+
+test "native linked flag scan checks the false prefix and both exits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = "fn active(a: bool, b: bool, c: bool) -> u64 ensures { result => result <= 3 } {
+        let xs = [a,b,c]
+        let i = 0u64
+        while i < 3 && !xs[i] { i += 1 }
+        i
+    }"
+    let p = compile(text,"active")?
+    let q = compile(text.replace("!xs[i]","xs[i]"),"active")?
+    let proof = "attach entry {
+        summarize impl.loop `while i < 3 && !xs[i]` as visit by recurrence;
+        finish by scan using [visit];
+    }"
+    let wrong = NativeGoal.First(move q)
+    assert wrong.check(proof.replace("!xs[i]","xs[i]"),.OKC1)?.verdict == .Unknown
+    linked_receipt(.First(move p),wrong,"active",proof,"contract",true)?
+}

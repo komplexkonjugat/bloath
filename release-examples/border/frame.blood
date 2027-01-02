@@ -1,8 +1,0 @@
-namespace tiles
-
-// Count the tiles in a one-tile border around an n by n square.
-@oath
-pub fn frame(n: i64) -> i64 {
-    let side = n + 2
-    side * side - n * n
-}

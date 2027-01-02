@@ -1,0 +1,166 @@
+namespace oath
+
+priv const EXIT_PROOF: str = "attach entry { finish by exits; }"
+
+priv fn boundary_program(text: str, target: str) -> Program
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem }
+{
+    let dir = blood.drive_core.scratch_work_dir("native-typed") ?? fail Problem { why: "missing scratch directory" }
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    try {
+        tool.native_selected(text,dir,target,.Typed)?
+    } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
+            fail Problem { why }
+        }
+    }
+}
+
+priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> oath.declarative.Artifact
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
+{
+    let g = NativeGoal.Typed { reference: reference.clone(), candidate: candidate.clone() }
+    goal_receipt(g,name)?
+}
+
+// Exercise the exact selected image with Blood's interpreter as a
+// separate check on the lowering. An evaluator gap is never a trap.
+priv fn boundary_eval(p: Program, args: Vec<blood.eval.Val>, bytes: Option<Vec<u8>> = .None)
+    -> Result<u64,compiler.BirTrapKind> fails { blood.eval.Gap }
+{
+    let heap = blood.eval.heap_new()
+    let inputs: Vec<blood.eval.Val> = []
+    if bytes is .Some(data) {
+        let buf = blood.eval.heap_put(mut heap,.Bytes { bytes: data.clone() })
+        inputs.push(blood.eval.heap_view(mut heap,buf,0,data.len())?)
+    }
+    inputs.append_move(args.clone())
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 2048 } }
+    try {
+        let out = blood.eval.eval_run(p.module,0,inputs,mut heap,move how)?
+        .Ok(blood.eval.eval_bits(out.value)?)
+    } catch {
+        blood.eval.Trap { kind, .. } => .Err(kind)
+        _ => ?
+    }
+}
+
+priv fn goal_receipt(g: NativeGoal, name: str, looped: bool = false) -> oath.declarative.Artifact
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
+{
+    let bad = Problem { why: "native exit proof failed for $name" }
+    let result = try { g.check(EXIT_PROOF,.OKC1)? } catch {
+        oath.declarative.Diagnostic { message, .. } => {
+            std.sys.Stdio.write_err_bytes("$name: $message\n") ?? ()
+            fail bad
+        }
+    }
+    let .Proved(a) = result.verdict else {
+        std.sys.Stdio.write_err_bytes("$name: ${result.json_v2()}\n") ?? ()
+        fail bad
+    }
+    let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail bad
+    let bill = result.bill ?? fail bad
+    if !nontrivial(s,looped) || s.expected.external_policy.len() != 0 || !result.goals.all(|r| r.certificate is .Some) ||
+       bill.ticks == 0 || !(g.replay(a,.OKC1,bill.ticks) is .Proved) || g.replay(a,.OKC1,bill.ticks-1) != .Unknown { fail bad }
+    let broken = a.clone()
+    broken.evidence[broken.evidence.len()-33] ^= 1
+    if g.replay(broken,.OKC1) != .Unknown { fail bad }
+    let standard = g.check(EXIT_PROOF,.OKP1) ?? fail bad
+    let .Proved(full) = standard.verdict else { fail bad }
+    if full.statements != a.statements || !(g.replay(full,.OKP1) is .Proved) { fail bad }
+    if std.sys.Env.var("OATH_NATIVE_OUT") is .Some(dir) {
+        std.sys.Fs.write_atomic("$dir/$name.oks",a.statements.view_of()) ?? fail bad
+        std.sys.Fs.write_atomic("$dir/$name.okp",full.evidence.view_of()) ?? fail bad
+        std.sys.Fs.write_atomic("$dir/$name.okc",a.evidence.view_of()) ?? fail bad
+        std.sys.Stdio.write_err_bytes("$name: ${bill.rows} rows, ${bill.ticks} ticks\n") ?? fail bad
+    }
+    a.clone()
+}
+
+priv fn refuse_goal(g: NativeGoal, a: oath.declarative.Artifact) fails { Problem } {
+    let bad = Problem { why: "unexpected native proof" }
+    let result = g.check(EXIT_PROOF,.OKC1) ?? fail bad
+    if result.verdict != .Unknown || result.bill is .Some || result.goals.any(|row| row.certificate is .Some) { fail bad }
+    if g.replay(a,.OKC1) != .Unknown { fail bad }
+}
+
+priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.Artifact) fails { Problem } {
+    let goal = NativeGoal.Typed { reference: reference.clone(), candidate: wrong.clone() }
+    refuse_goal(goal,a)?
+}
+
+// With flag false the owner alone encodes the trap tag. A normal return
+// of this tuple then encodes the eight bits of RequiresViolation (4).
+@timeout(secs: 120)
+test "native boundary separates owner writes from entry rejection in both directions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "settings.update"
+    let header = "namespace settings
+        @invariant(!self.flag) struct Owner { flag: bool }
+        @oath fn update(mut owner: Owner, x: bool) -> ((), bool, (), (), (), (), ())"
+    let body = "{ owner.flag = false; ((), false, (), (), (), (), ()) }"
+    let total = boundary_program("$header $body",name)?
+    let limited = boundary_program("$header requires x $body",name)?
+    for goal in [NativeGoal.Typed { reference: total.clone(), candidate: limited.clone() },
+                 NativeGoal.Typed { reference: move limited, candidate: move total }] {
+        let result = goal.check(EXIT_PROOF,.OKC1) ?? fail Problem { why: "owner comparison failed to lower" }
+        assert result.verdict == .Unknown && result.bill is .None
+        assert result.goals.all(|g| g.certificate is .None)
+    }
+}
+
+// navinor/bloodsnap, src/macos/keys.blood:carbon_mods and the four
+// settings constants used by the macOS shortcut conversion.
+priv const MODS: str = "namespace settings
+    pub const ALT: u32 = 1
+    pub const CTRL: u32 = 2
+    pub const SHIFT: u32 = 4
+    pub const CONTROL: u32 = 8
+    namespace macos
+    @oath pub fn carbon_mods(mods: u32) -> u32"
+
+@timeout(secs: 120)
+test "native boundary proves the branchless Carbon modifier mapping" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "macos.carbon_mods"
+    let p = boundary_program("$MODS {
+        let out: u32 = 0
+        if mods & settings.CTRL != 0 { out |= 0x100 }
+        if mods & settings.ALT != 0 { out |= 0x800 }
+        if mods & settings.SHIFT != 0 { out |= 0x200 }
+        if mods & settings.CONTROL != 0 { out |= 0x1000 }
+        out
+    }",name)?
+    let branchless = "$MODS { ((mods & 6) << 7) | ((mods & 1) << 11) | ((mods & 8) << 9) }"
+    let q = boundary_program(branchless,name)?
+    let a = boundary_receipt(p,q,"carbon_mods")?
+    refuse_boundary(p,boundary_program(branchless.replace("<< 11","<< 10"),name)?,a)?
+}
+
+@timeout(secs: 120)
+test "native boundary keeps shortcut fields distinct across a join" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let header = "namespace keys
+        struct Shortcut { mods: u32, key: u32 }
+        @oath fn choose(s: Shortcut, alt: bool, key: u32) -> (Shortcut,u32) {"
+    let p = boundary_program("$header
+        let next = if alt { Shortcut { mods: s.mods, key } } else { s }
+        let k = next.key
+        (next,k) }","keys.choose")?
+    let expr = "$header
+        let k = if alt { key } else { s.key }
+        (Shortcut { mods: s.mods, key: k },k) }"
+    let q = boundary_program(expr,"keys.choose")?
+    let a = boundary_receipt(p,q,"shortcut")?
+    let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 0 }
+    // The label alone has eight cons cells per byte. No 32-column
+    // projections are needed for any of the three forwarded words.
+    assert s.modules[0].frames[0].nodes.len() < 200
+    refuse_boundary(p,boundary_program(expr.replace("mods: s.mods","mods: s.key"),"keys.choose")?,a)?
+}

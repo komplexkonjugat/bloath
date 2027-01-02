@@ -227,43 +227,32 @@ def tests : IO Unit := do
     (invalid && decide (stale .proved = some (.gap (some 7))))
   IO.println "Checked generic owned arrays, immutable views, linked leaves and bounds failures"
 
--- Inspect the first self-call before either sibling can return. The two
--- suspended destinations belong to different activations.
-def recursiveEntry (bytes : List Nat) (steps dst pc : Nat) : Bool := Id.run do
-  let some m := V31.decodeModule bytes | return false
-  let some (.run s,w) := drive m.image.code steps (start m.entry [.word 5]) | return false
-  let [self,root] := s.saved | return false
-  return decide (point s = ⟨1,0,0⟩ ∧ w.memory.callers.length = 2 ∧
-      self.id = 1 ∧ self.frame.block = 4 ∧ self.frame.pc = pc ∧ self.dst = dst ∧
-      root.id = 0 ∧ root.frame.pc = 1 ∧ root.dst = 1) &&
-    (s.frame.get (.slot 0) matches some (.word 2)) && (s.frame.get (.reg 0)).isNone &&
-    (self.frame.get (.slot 0) matches some (.word 5)) &&
-    (V31.closeCalls m.eligible m.eligible.length).isEmpty
-
--- These larger links live in the distributed proof corpus.
-def distribution (dir : System.FilePath) : IO Unit := do
-  let load := fun name => do
-    let b ← Oath.BIR.Files.readFile (dir / s!"{name}.bir") 65536
+-- Exercise the distributed links or emit the same entries in isolation.
+def distribution (dir : System.FilePath) (bin : Option String) : IO Unit :=
+    IO.FS.withTempDir fun tmp => do
+  let load := fun (name : String) => do
+    let path := dir / s!"{name}.bir"
+    let file ← if ← path.pathExists then pure path else do
+      let some cmd := bin | throw (IO.userError s!"missing {path}; supply the bloath executable")
+      let source : System.FilePath := ".." / "release-examples" / "ecosystem" / name
+      let entry := if name == "varint_len" then "example.pb_varint_len" else s!"example.{name}"
+      let out := tmp / s!"{name}.bir"
+      let r ← IO.Process.output {cmd, args := #["emit", source.toString, entry, "--out", out.toString]}
+      unless r.exitCode == 0 do
+        throw (IO.userError s!"bloath emit {source} {entry}: {r.stderr}{r.stdout}")
+      pure out
+    let b ← Oath.BIR.Files.readFile file 65536
     return b.data.toList.map UInt8.toNat
-  let sieve ← load "sieve"
-  let lower ← load "lower"
-  X64StorageExec.distribution sieve lower
-  let diff ← load "first_diff"
-  let split ← load "split"
-  let bisect ← load "bisect"
-  let countdown ← load "countdown"
-  require "recursive helper saves its own destination above the linked entry"
-    (recursiveEntry bisect 17 10 6 && recursiveEntry split 15 11 4)
-  require "generic split pair, bisect calls and countdown loop"
-    (decide (linked split [.word 5] 420 = some (.word 10) ∧
-      linked bisect [.word 5] 420 = some (.word 10) ∧ linked countdown [.word 5] 420 = some (.word 0)))
-  require "generic byte sieve: count primes through the square of three"
-    (decide (linked sieve [.word 9] 347 = some (.word 4)))
-  require "generic binary search: first occurrence via the linked midpoint"
-    (decide (linked lower [.slice 32 [0,1,1,2,2,3],.word 2] 512 = some (.word 3)))
-  require "generic first_diff: two independent slices and the shorter extent"
-    (decide (linked diff [.slice 32 [0,1,2],.slice 32 [0,1,3]] 81 = some (.word 2) ∧
-      linked diff [.slice 32 [0,1,2],.slice 32 [0]] 64 = some (.word 1)))
-  IO.println "Checked generic split, bisect, countdown, byte sieve, binary search and first_diff"
+  for (name,cases) in [("varint_len",[(127,1),(128,2),(2^64-1,10)]),
+      ("slots_of",[(48,64),(49,128),(3*2^60,2^62)]),
+      ("frame_samples",[(24,2880),(96,480),(104,960),(128,120)]),
+      ("value_size",[(0,0),(0x101,2),(2^64-1,16)]),
+      ("ilog",[(0,0),(1,1),(2^63,64)])] do
+    let wire ← load name
+    for (input,expected) in cases do
+      require s!"{name}({input}) = {expected}"
+        (decide (linked wire [.word input] 256 = some (.word expected)))
+    X64StorageExec.execute name wire (cases.map fun (n,v) => ([.word n],.normal v))
+  IO.println "Checked five ecosystem exports in generic BIR and structural x86-64"
 
 end Checks.Arrays

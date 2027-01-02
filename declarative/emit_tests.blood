@@ -1,0 +1,127 @@
+namespace oath.declarative
+
+fn Header.single(h: Header, claim: u32) -> Vec<Module> {
+    let decl = Declaration { identity: h.pair, domain: h.top, claim }
+    [Module { declarations: [move decl] }]
+}
+
+fn width_proof(h: Header) -> Derivation {
+    let p = Derivation {}
+    let _ = p.add(h.top,h.claim,.Compute)
+    move p
+}
+
+// From the imported field projection, transport the zero-width branch
+// computation to the projected value. Only the cut closes the root.
+fn zero_branch(mut d: Dag, h: Header) -> (Vec<Module>,Vec<Derivation>) {
+    let x = d.add(.Var(0))
+    let body = d.add(.Select(x,h.zero,h.pair))
+    let predicate = d.add(.Equal(body,h.zero))
+    let at_zero = d.add(.Select(h.zero,h.zero,h.pair))
+    let base = d.add(.Equal(at_zero,h.zero))
+    let at_width = d.add(.Select(h.width,h.zero,h.pair))
+    let claim = d.add(.Equal(at_width,h.zero))
+    let reverse = d.add(.Equal(h.zero,h.width))
+    let modules = h.modules()
+    modules[1].declarations[0].claim = claim
+    let p = Derivation {}
+    let import = p.add(h.top,h.claim,.Import(0))
+    let id = p.add(h.claim,h.claim,.Identity)
+    let sym = p.add(h.claim,reverse,.Symmetry(id))
+    let eq = p.add(h.claim,base,.Compute)
+    let step = p.add(h.claim,claim,.Transport(sym,eq,predicate,0))
+    let _ = p.add(h.top,claim,.Cut(import,step))
+    (move modules,[width_proof(h),move p])
+}
+
+test "thumbnail cut and transport replay across modules with a private predicate" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let (modules,proofs) = zero_branch(mut d,h)
+    let s = thumbnail()
+    let p = d.plan(s,modules) ?? fail std.Malformed { at: 0 }
+    let job = p.statement.job() ?? fail std.Malformed { at: 1 }
+    let logs = p.emit(d,proofs) ?? fail std.Malformed { at: 2 }
+    let rows = logs[1]
+    assert rows.any(|r| r.op == 20) && rows.any(|r| r.op == 21)
+    assert rows[rows.len()-3].op == 69 && rows[rows.len()-2].op == 64
+    let proof = p.prove(d,s,oath_kernel.WORK_CAP,proofs) ?? fail std.Malformed { at: 3 }
+    assert oath_kernel.check_job(job,s,oath_kernel.WORK_CAP,job.consumer_pin.view_of(),
+                                 proof.view_of(),|_l| false) == .Accepted([])
+    let _ = d.add(.Bottom)
+    assert p.emit(d,proofs) == .Some(logs.clone())
+    proofs[1].facts[5].rule = .Cut(0,2)
+    assert (try p.prove(d,s,oath_kernel.WORK_CAP,proofs)) is .Err(.Kernel)
+}
+
+test "thumbnail payload identity fold replays the nil and fork cases by induction" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let x = d.add(.Var(0))
+    let y = d.add(.Var(1))
+    let pair = d.add(.Fork(x,y))
+    let z = d.add(.Var(2))
+    let body = d.add(.Left(z))
+    let empty = d.add(.Fold(h.zero,h.zero,body,2))
+    let left = d.add(.Fold(x,h.zero,body,2))
+    let right = d.add(.Fold(y,h.zero,body,2))
+    let both = d.add(.Fold(pair,h.zero,body,2))
+    let base = d.add(.Equal(empty,h.zero))
+    let law = d.add(.Equal(left,x))
+    let other = d.add(.Equal(right,y))
+    let hyps = d.add(.Both(law,other))
+    let results = d.add(.Fork(left,right))
+    let tuple = d.add(.Fork(pair,results))
+    let input = d.add(.Left(tuple))
+    let unfold = d.add(.Equal(both,input))
+    let project = d.add(.Equal(input,pair))
+    let step = d.add(.Equal(both,pair))
+    let all = d.add(.All(law,0))
+    let p = Derivation {}
+    let i = p.add(h.top,base,.Compute)
+    let u = p.add(hyps,unfold,.Unfold(tuple))
+    let v = p.add(hyps,project,.Compute)
+    let j = p.add(hyps,step,.Transitive(u,v))
+    let k = p.add(h.top,law,.Induct(i,j,h.zero,pair))
+    let _ = p.add(h.top,all,.Generalize(k))
+    let s = thumbnail()
+    let plan = d.plan(s,h.single(all)) ?? fail std.Malformed { at: 0 }
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[p.clone()])) is .Ok
+    p.facts[0].rule = .Refl
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[move p])) is .Err(.Kernel)
+}
+
+test "thumbnail field witness, elimination and predicate comprehension close without grants" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let x = d.add(.Var(0))
+    let eq = d.add(.Equal(h.width,x))
+    let body = d.add(.Both(h.claim,eq))
+    let exists = d.add(.Exists(body,0))
+    let instance = d.add(.Both(h.claim,h.claim))
+    let rel = d.add(.Relation(x,1))
+    let forward = d.add(.Implies(rel,eq))
+    let back = d.add(.Implies(eq,rel))
+    let iff = d.add(.Both(forward,back))
+    let all = d.add(.All(iff,0))
+    let comp = d.add(.ExistsRelation(all,1))
+    let goal = d.add(.Both(h.claim,comp))
+    let p = width_proof(h)
+    let pair = p.add(h.top,instance,.Join(0,0))
+    let intro = p.add(h.top,exists,.Witness(pair,h.zero))
+    let proj = p.add(body,h.claim,.Project)
+    let elim = p.add(exists,h.claim,.Eliminate(proj))
+    let result = p.add(h.top,h.claim,.Cut(intro,elim))
+    let relation = d.add(.ExistsRelation(h.claim,1))
+    let witness = p.add(h.top,relation,.WitnessRelation(result))
+    let id = p.add(h.claim,h.claim,.Identity)
+    let use = p.add(relation,h.claim,.EliminateRelation(id))
+    let field = p.add(h.top,h.claim,.Cut(witness,use))
+    let predicate = p.add(h.top,comp,.Comprehension)
+    let _ = p.add(h.top,goal,.Join(field,predicate))
+    let s = thumbnail()
+    let plan = d.plan(s,h.single(goal)) ?? fail std.Malformed { at: 0 }
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[p.clone()])) is .Ok
+    p.facts[intro.to_u64()].rule = .Witness(pair,h.pair)
+    assert (try plan.prove(d,s,oath_kernel.WORK_CAP,[move p])) is .Err(.Seal)
+}

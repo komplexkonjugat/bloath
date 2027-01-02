@@ -1,0 +1,148 @@
+namespace oath_native_math
+
+// These are the required names and the import order, independently of
+// the proof graph. A packed certificate can omit unused dependencies.
+priv fn batch_d() -> Vec<Batch> {
+    let word = "addition logic order bits capacity halves unsigned product digits euclidean run parity words"
+    let field = "$word radix lanes suffix bitfold"
+    let visits = "logic addition order run capacity halves unsigned iteration bits product digits euclidean parity words loops"
+    [
+        Batch { name: "words", definitions: "narrow shl shr low digit bit_at bit_zip either_bit band bor",
+            laws: "narrow_small narrow_fits power_fits one_hot shr_one shr_decreases even_digit odd_digit
+                   split_digit digit_bound_word zip_bound zip_bit zero_bit power_bit set_bit and_low and_off
+                   and_zero double_choice and_power test_bit band_fold bor_fold",
+            helpers: 145, closure: word.clone() },
+        Batch { name: "radix", definitions: "slice_bits",
+            laws: "and_zip or_zip shr_zip narrow_zip word_eq word_let map_arg beta_at word_fit domain_fit
+                   field_bound split_twice radix_add shr_power shr_add shr_zero shr_empty low_shift bit_shift
+                   narrow_power digit_value narrow_digit",
+            helpers: 2, closure: "$word radix" },
+        Batch { name: "lanes", definitions: "join tail pack lane Bounded together digit_sum",
+            laws: "unpack read_lane join_add slice_join slice_sum packed_add carry_free",
+            helpers: 34, closure: "$word radix lanes" },
+        Batch { name: "suffix",
+            definitions: "Window shift_or saturate weight count_from bit_count halvings ClosedBits stride_count",
+            laws: "low_clear single_window shr_later or_clear or_bit extend_window ones_more power_more
+                   saturate_step doubled_window suffix_closed bit_bound count_bound count_clear suffix_count",
+            helpers: 74, closure: "$word radix suffix" },
+        Batch { name: "normalize", definitions: "different diff_bit bxor bnot Interval",
+            laws: "bxor_fold xor_zip zero_form even_form odd_form bit_value zip_step zip_at and_at or_at xor_at
+                   take_zero take_step right_step take_at right_at left_zero left_step left_product left_at
+                   mask_step power_step complement sliced difference division quotient_at residue_at join_at
+                   unary_at le_at empty_interval single_case split_interval below",
+            helpers: 11, closure: "$word radix lanes normalize", export: true },
+        Batch { name: "bitfold", definitions: "stripe evens pair_sum fields Adjacent two_bit_count",
+            laws: "pack_fits mask_low digit_join band_split band_chunk select_pair pack_ext select_even selected
+                   next_lane pair_inside odd_fields masked_pairs lane_add added_pairs pack_bits weights join_bits
+                   regroup_bits weight_difference",
+            helpers: 87, closure: field.clone() },
+        Batch { name: "reduction", definitions: "Reads slide SameFields ranges Packed PairStep Partial",
+            laws: "lane_offset read_slide low_read low_total unchanged slide_insert bit_count_split slide_split
+                   single_bits double_radix packed_groups packed_difference range_limit pair_step pack_masked
+                   pack_added packed_at difference_at start_sum sum_step finish_sum finish_mask stripe_step
+                   empty_field empty_ones zeros ones stripe_digits",
+            helpers: 73, closure: "$field reduction", export: true },
+        Batch { name: "mersenne", definitions: "masked_digits scan_sum stride_mask",
+            laws: "sum_multiple digit_sum_mod first_digit later_digit mask_pack pad_mask masked_mod narrow_bit
+                   copy_parts copy_here copy_above last_copy unused_bit copied_zero reverse_product literal_join
+                   sum_ext scan_step scan_one insert_weight count_more collect_mod bounded_residue exact_count
+                   stride_bound stride_more stride_digits stride_mod",
+            helpers: 32, closure: "$field reduction mersenne", export: true },
+        Batch { name: "loops", definitions: "Step visits Returns Finite Terminates Exact Live Resume Progress EqualRuns",
+            laws: "loop_live visit_guard visit_branch loop_bound loop_total constant_run substitute",
+            helpers: 21, closure: visits.clone() },
+        Batch { name: "transfer", definitions: "Counters move_one transfer Balance left Is",
+            laws: "moving transferred admitted_transfer transfer_identity exhausted",
+            helpers: 18, closure: "$visits transfer", export: true },
+        Batch { name: "recursion",
+            definitions: "Outcome yield_value abort select require bind invoke Body recur with_depth Delivers
+                          Smaller Descends",
+            laws: "select_ok require_ok bind_ok invoke_ok bind_value invoke_value rec_bound rec_total",
+            helpers: 17, closure: "$visits recursion", export: true },
+        Batch { name: "invariants",
+            definitions: "exact guarded_step halve halve_run stride_step stride_run scan_state scan_bit scan",
+            laws: "in_word64 in_domain64 agree_runs invariant sub_below approach counting doubling dividing
+                   halving_accumulator width_fits saturated_fit halving_count closed_shift stride_clear shift_below
+                   stride_head stride_accumulator stride_loop digit_below mask_bounds masked_shift mask_fits
+                   shift_sum scaled_bound mask_le return_eq return_let return_beta return_at share_word share_input
+                   align align_field return_fit scan_read scan_prefix scan_count",
+            helpers: 63, closure: "$word radix iteration loops suffix lanes bitfold reduction invariants", export: true }
+    ]
+}
+
+test "word declaration and export totals" provide { std.sys.SystemFs } {
+    let batch = batch_d()
+    assert batch.len() == 12
+    let (definitions,laws,auxiliary,lemmas,exports) = compact_totals(batch)?
+    assert definitions == 86 && laws == 236 && exports == 6
+    assert auxiliary == 127 && lemmas == 813
+}
+
+priv fn replay_batch_d(target: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let all = batch_a()
+    all.append_move(batch_b())
+    replay_compact(move all,batch_d(),target,"oath-native-words")?
+}
+
+@timeout(secs: 180)
+test "replay words.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("words")?
+}
+
+@timeout(secs: 180)
+test "replay radix.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("radix")?
+}
+
+@timeout(secs: 180)
+test "replay lanes.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("lanes")?
+}
+
+@timeout(secs: 180)
+test "replay suffix.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("suffix")?
+}
+
+@timeout(secs: 180)
+test "replay normalize.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("normalize")?
+}
+
+@timeout(secs: 180)
+test "replay bitfold.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("bitfold")?
+}
+
+@timeout(secs: 180)
+test "replay reduction.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("reduction")?
+}
+
+@timeout(secs: 180)
+test "replay mersenne.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("mersenne")?
+}
+
+@timeout(secs: 180)
+test "replay loops.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("loops")?
+}
+
+@timeout(secs: 180)
+test "replay transfer.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("transfer")?
+}
+
+@timeout(secs: 180)
+test "replay recursion.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("recursion")?
+}
+
+@timeout(secs: 180)
+test "replay invariants.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("invariants")?
+}

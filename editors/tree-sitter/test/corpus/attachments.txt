@@ -1,0 +1,174 @@
+==================
+Reserved proof names (declarative/parser_tests.blood)
+:error
+==================
+
+attach entry { have assume: true by logic; finish by logic; }
+
+---
+
+==================
+Utilization sites and overrides (declarative/parser_tests.blood)
+==================
+
+prelude words_v1
+import elapsed
+attach entry {
+    summarize ref.expr `last.total - first.total` within `utilization` as diff
+        by shift_count { steps: 1 + 2 } using [] where { fit by ?bound; };
+    at impl.expr `busy * 100` { finish by word using [diff]; }
+    rewrite elapsed.scale { k: 100 } backward at ref.expr `busy * 100` using [diff];
+    split busy > elapsed { true => { finish by ?; } false => { finish by bv; } }
+}
+
+---
+
+(source_file
+  (prelude
+    (identifier))
+  (import
+    (identifier))
+  (attachment
+    (identifier)
+    (block
+      (summarize
+        (site
+          (selector)
+          (selector))
+        (identifier)
+        (reason
+          (method
+            (reference
+              (identifier))
+            (fields
+              (field
+                (identifier)
+                (binary_expression
+                  (integer)
+                  (integer)))))
+          (using)
+          (where
+            (override
+              (identifier)
+              (reason
+                (hole))))))
+      (at
+        (site
+          (selector))
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier)))
+              (using
+                (reference
+                  (identifier)))))))
+      (rewrite
+        (method
+          (reference
+            (identifier)
+            (identifier))
+          (fields
+            (field
+              (identifier)
+              (integer))))
+        (site
+          (selector))
+        (using
+          (reference
+            (identifier))))
+      (split
+        (binary_expression
+          (reference
+            (identifier))
+          (reference
+            (identifier)))
+        (block
+          (finish
+            (reason
+              (hole))))
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier))))))))))
+
+==================
+Selectors preserve doubled ticks and comments
+==================
+
+prelude words_v1; import loops;
+attach entry {
+    // Selector text may span lines.
+    summarize ref.loop `while ``active`` {
+        // next
+    }` as count by shift_count { steps: 4u8, };
+    at impl.bounds `items[i]` { finish by lanes using [count]; }
+    at ref.read `items[i]` { finish by thresholds; }
+    rewrite loops.step forward at impl.call `step(i)` where { fit by ?fit; };
+    finish by exits;
+}
+
+---
+
+(source_file
+  (prelude
+    (identifier))
+  (import
+    (identifier))
+  (attachment
+    (identifier)
+    (block
+      (comment)
+      (summarize
+        (site
+          (selector))
+        (identifier)
+        (reason
+          (method
+            (reference
+              (identifier))
+            (fields
+              (field
+                (identifier)
+                (integer))))))
+      (at
+        (site
+          (selector))
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier)))
+              (using
+                (reference
+                  (identifier)))))))
+      (at
+        (site
+          (selector))
+        (block
+          (finish
+            (reason
+              (method
+                (reference
+                  (identifier)))))))
+      (rewrite
+        (method
+          (reference
+            (identifier)
+            (identifier)))
+        (site
+          (selector))
+        (where
+          (override
+            (identifier)
+            (reason
+              (hole)))))
+      (finish
+        (reason
+          (method
+            (reference
+              (identifier))))))))

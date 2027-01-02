@@ -1,0 +1,163 @@
+namespace oath
+
+@timeout(secs: 120)
+test "native check leaves unmarked packages and global flags to Blood until verification is selected" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-stock-check")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/ordinary"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write_atomic("$root/package.blood","Package { name: \"ordinary\" }\n")?
+    let file = "$root/main.blood"
+    let marked = "$MODS { mods & settings.CTRL }
+        pub fn main() -> u8 { carbon_mods(3).to_u8() }"
+    let ordinary = marked.replace("@oath ","")
+    std.sys.Fs.write_atomic(file,ordinary)?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,root)
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_CACHE_DIR=$dir/cache","BLOOD_DB=$dir/db"])
+    let cases: Vec<Vec<str>> = [["check"],["check","--all-errors"],["--db","$dir/other","check","."]]
+    for args in cases {
+        cmd.args = args.clone()
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 0 } && out.stdout.trim() == "ok: check"
+    }
+    assert std.sys.Fs.exists("$dir/other")?
+    cmd.args = ["check","--json"]
+    let checked = std.sys.Process.run_status(cmd)?
+    let doc = std.json.Value.parse(checked.stdout)?
+    assert checked.status is .Code { code: 0 } && doc.get("stage")?.as_str() == .Some("check")
+    assert doc.get("ok")?.as_bool() == .Some(true)
+    cmd.args = ["check","--unknown-checker"]
+    assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 }
+    cmd.args = ["check"]
+    std.sys.Fs.write_atomic(file,ordinary.replace("carbon_mods(3).to_u8()","\"not_a_u8\""))?
+    let bad = std.sys.Process.run_status(cmd)?
+    assert bad.status is .Code { code: 1 } && bad.stderr.contains("type_mismatch")
+    std.sys.Fs.write_atomic(file,marked.replace("@oath","@oath(0)"))?
+    let malformed = std.sys.Process.run_status(cmd)?
+    assert malformed.status is .Code { code: 1 } && malformed.stderr.contains("write @oath without arguments")
+    std.sys.Fs.write_atomic(file,marked)?
+    cmd.args = ["--json","check","."]
+    let native = std.sys.Process.run_status(cmd)?
+    assert native.status is .Code { code: 0 }
+    assert std.json.Value.parse(native.stdout)?.get("targets")?.at(0)?.get("verdict")?.as_str() == .Some("PROVED")
+    std.sys.Fs.write_atomic(file,ordinary)?
+    std.sys.Fs.write_atomic("$root/oath.lock","invalid")?
+    assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 }
+}
+
+test "native check refuses misplaced markers even with a trait named oath" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-check-placement")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"ordinary\" }\n")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["check"]
+    let marker = "trait oath {}\n@oath struct Marker { x: u8 }\n"
+    let trap = "@oath fn traps(x: u64) -> u64 { 1 / x }\n"
+    for (source,sibling,where) in [
+        ("$marker$trap","","struct Marker"),
+        (trap.clone(),marker.clone(),"struct Marker"),
+        ("@oath struct Bad { x: u8 }","","struct Bad"),
+        ("@oath const C: u8 = 1","","const C"),
+        ("trait Codec { @oath fn ping() -> u8 }","","member ping in trait Codec")
+    ] {
+        std.sys.Fs.write_atomic("$dir/main.blood","namespace ordinary\n$source")?
+        std.sys.Fs.write_atomic("$dir/extra.blood","namespace ordinary\n$sibling")?
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 2 } && out.stdout.contains("UNKNOWN")
+        assert out.stdout.contains("@oath on $where is unsupported")
+    }
+}
+
+test "native check keeps the selected workspace obligation when a sibling fails to load" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-check-member")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"pkg_a\",\"pkg_b\"] }\n")?
+    for name in ["pkg_a","pkg_b"] {
+        std.sys.Fs.make_dir_all("$dir/$name")?
+        std.sys.Fs.write_atomic("$dir/$name/package.blood","Package { name: \"$name\" }\n")?
+    }
+    std.sys.Fs.write_atomic("$dir/pkg_a/main.blood","namespace pkg_a\n@oath fn traps(x: u64) -> u64 { 1 / x }\n")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["check","pkg_a"]
+    for broken in ["pub fn missing(", "@oath(0) pub fn bad_attr() -> u8 { 0 }"] {
+        std.sys.Fs.write_atomic("$dir/pkg_b/main.blood","namespace pkg_b\n$broken\n")?
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 2 } && out.stdout.contains("UNKNOWN")
+        assert out.stdout.contains("pkg_b/main.blood")
+    }
+}
+
+test "bare check from a package subdirectory reports misplaced markers at the root" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-check-subdir")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let pkg = "$dir/pkg"
+    std.sys.Fs.make_dir_all("$pkg/sub")?
+    std.sys.Fs.write_atomic("$pkg/package.blood","Package { name: \"pkg\" }\n")?
+    let helper = MODS.replace("@oath ","")
+    std.sys.Fs.write_atomic("$pkg/sub/helper.blood","$helper { mods & settings.CTRL }\n")?
+    std.sys.Fs.write_atomic("$pkg/main.blood","namespace pkg
+        trait oath {}
+        @oath struct Marker { x: u8 }
+        @oath fn traps(x: u64) -> u64 { 1 / x }")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,"$pkg/sub")
+    cmd.args = ["check"]
+    let out = std.sys.Process.run_status(cmd)?
+    assert out.status is .Code { code: 2 } && out.stdout.contains("UNKNOWN")
+    assert out.stdout.contains("main.blood: @oath on struct Marker is unsupported")
+    cmd.args = ["check","--json"]
+    let json = std.sys.Process.run_status(cmd)?
+    assert json.status is .Code { code: 2 }
+    assert std.json.Value.parse(json.stdout)?.get("targets")?.at(0)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+}
+
+test "bare check covers the workspace from a member or subdirectory and check dot stays local" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-check-workspace")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let ws = "$dir/ws"
+    std.sys.Fs.make_dir_all("$ws/pkg_a/sub")?
+    std.sys.Fs.make_dir_all("$ws/pkg_b")?
+    std.sys.Fs.write_atomic("$ws/workspace.blood","Workspace { members: [\"pkg_a\",\"pkg_b\"] }\n")?
+    for name in ["pkg_a","pkg_b"] {
+        std.sys.Fs.write_atomic("$ws/$name/package.blood","Package { name: \"$name\" }\n")?
+    }
+    let helper = MODS.replace("@oath ","")
+    std.sys.Fs.write_atomic("$ws/pkg_a/sub/helper.blood","$helper { mods & settings.CTRL }\n")?
+    let trap = "@oath pub fn traps(x: u64) -> u64 { 1 / x }\n"
+    std.sys.Fs.write_atomic("$ws/pkg_b/main.blood","namespace pkg_b\n$trap")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,"$ws/pkg_a")
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_CACHE_DIR=$dir/cache","BLOOD_DB=$dir/db"])
+    cmd.args = ["check","--json"]
+    let bare = std.sys.Process.run_status(cmd)?
+    assert bare.status is .Code { code: 2 }
+    let row = std.json.Value.parse(bare.stdout)?.get("targets")?.at(0)?
+    assert row.get("name")?.as_str() == .Some("pkg_b.traps") && row.get("verdict")?.as_str() == .Some("UNKNOWN")
+    cmd.args = ["check","."]
+    let local = std.sys.Process.run_status(cmd)?
+    assert local.status is .Code { code: 0 } && local.stdout.trim() == "ok: check"
+    std.sys.Fs.write_atomic("$ws/pkg_b/main.blood","namespace pkg_b\n")?
+    std.sys.Fs.write_atomic("$ws/pkg_a/main.blood","namespace pkg_a\n$trap")?
+    std.sys.in_dir(mut cmd,"$ws/pkg_a/sub")
+    cmd.args = ["check"]
+    let nested = std.sys.Process.run_status(cmd)?
+    assert nested.status is .Code { code: 2 } && nested.stdout.contains("UNKNOWN") && nested.stdout.contains("pkg_a.traps")
+}

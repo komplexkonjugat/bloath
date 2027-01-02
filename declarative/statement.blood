@@ -1,0 +1,195 @@
+/// Native OKS1: "OKS" 01 "N" 01, u32 descriptor length, closed OKC1
+/// subject descriptor, fixed G 03 public graph, SHA-256 of all preceding
+/// bytes. All integers are little endian. The root is the last public
+/// request and its rows, reconstructed by the kernel encoder.
+namespace oath.declarative
+
+const NATIVE: [u8;6] = [79,75,83,1,78,1]
+
+priv fn blob(mut b: Vec<u8>, x: [u8]) -> bool {
+    if b.len()+8 > oath_kernel.BYTE_CAP || x.len > oath_kernel.BYTE_CAP-b.len()-8 { return false }
+    b.push_u64_le(x.len)
+    b.push_bytes(x)
+    true
+}
+
+fn descriptor(s: oath_kernel.Subject) -> Option<Vec<u8>> {
+    let b: Vec<u8> = []
+    match s.target {
+        .SourceFragment => { b.push(0); b.push_u64_le(0) }
+        .Bir33(x) => { b.push(1); if !blob(mut b,x.view_of()) { return .None } }
+        .Wasm(x) => { b.push(2); if !blob(mut b,x.view_of()) { return .None } }
+        .X64(x) => { b.push(3); if !blob(mut b,x.view_of()) { return .None } }
+    }
+    if !blob(mut b,s.entry.view_of()) { return .None }
+    b.push_u64_le(s.linked.len())
+    for link in s.linked { if !blob(mut b,link.view_of()) { return .None } }
+    if !blob(mut b,s.original.view_of()) { return .None }
+    b.push_u64_le(s.edits.len())
+    for e in s.edits {
+        if b.len()+24 > oath_kernel.BYTE_CAP { return .None }
+        b.push_u64_le(e.function)
+        b.push_u64_le(e.block)
+        b.push_u64_le(e.instruction)
+    }
+    if !blob(mut b,s.candidate.view_of()) || !blob(mut b,s.released.view_of()) ||
+       !blob(mut b,s.domain.view_of()) || !blob(mut b,s.observation.view_of()) ||
+       !blob(mut b,s.external_policy.view_of()) { return .None }
+    b.push_u64_le(0) // empty permission book
+    .Some(move b)
+}
+
+pub fn Statement.encode(s: Statement) -> Option<Vec<u8>> {
+    let job = s.job() ?? return .None
+    let desc = descriptor(job.expected) ?? return .None
+    if 42+desc.len()+job.consumer_pin.len() > oath_kernel.BYTE_CAP { return .None }
+    let out: Vec<u8> = []
+    out.push_bytes(NATIVE)
+    out.push_u32_le(desc.len().to_u32())
+    out.append_move(move desc)
+    out.append_move(move job.consumer_pin)
+    let sum = std.crypto.sha256(out.view_of())
+    out.push_bytes(sum)
+    .Some(move out)
+}
+
+@derive(Copy)
+priv struct Reader { pos: u64 = 1 }
+
+priv fn Reader.word(mut r: Reader, b: [u8]) -> Option<u64> {
+    if r.pos+8 > b.len { return .None }
+    let n = b.load_u64_le(r.pos)
+    r.pos += 8
+    .Some(n)
+}
+
+priv fn Reader.bytes(mut r: Reader, b: [u8]) -> Option<Vec<u8>> {
+    let n = r.word(b) ?? return .None
+    if n > b.len-r.pos { return .None }
+    let start = r.pos
+    r.pos += n
+    .Some(b[start..r.pos].to_vec())
+}
+
+priv fn read_subject(b: [u8]) -> Option<oath_kernel.Subject> {
+    if b.len == 0 { return .None }
+    let r = Reader {}
+    let data = r.bytes(b) ?? return .None
+    let target: oath_kernel.JobTarget = match b[0] {
+        0 => { if data.len() != 0 { return .None }; .SourceFragment }
+        1 => .Bir33(move data)
+        2 => .Wasm(move data)
+        3 => .X64(move data)
+        _ => return .None
+    }
+    let entry = r.bytes(b) ?? return .None
+    let links = r.word(b) ?? return .None
+    if links > (b.len-r.pos)/8 { return .None }
+    let linked: Vec<Vec<u8>> = []
+    for _ in 0..links {
+        let link = r.bytes(b) ?? return .None
+        linked.push(move link)
+    }
+    let original = r.bytes(b) ?? return .None
+    let count = r.word(b) ?? return .None
+    if count > (b.len-r.pos)/24 { return .None }
+    let edits: Vec<oath_kernel.EditSite> = []
+    for _ in 0..count {
+        let function = r.word(b) ?? return .None
+        let block = r.word(b) ?? return .None
+        let instruction = r.word(b) ?? return .None
+        edits.push(oath_kernel.EditSite { function, block, instruction })
+    }
+    let candidate = r.bytes(b) ?? return .None
+    let released = r.bytes(b) ?? return .None
+    let domain = r.bytes(b) ?? return .None
+    let observation = r.bytes(b) ?? return .None
+    let external_policy = r.bytes(b) ?? return .None
+    if r.word(b) != .Some(0) || r.pos != b.len { return .None }
+    .Some(oath_kernel.Subject { target: move target, entry: move entry, linked: move linked,
+        original: move original, edits: move edits, candidate: move candidate, released: move released,
+        domain: move domain, observation: move observation, external_policy: move external_policy })
+}
+
+priv fn row(b: [u8], i: u64) -> oath_kernel.WireRow {
+    oath_kernel.WireRow { op: b[i], a: b.load_u16_le(i+1), b: b.load_u16_le(i+3),
+        c: b.load_u16_le(i+5), d: b.load_u16_le(i+7), e: b.load_u16_le(i+9), f: b.load_u16_le(i+11) }
+}
+
+@derive(Copy)
+priv struct GraphReader { pos: u64 = 4, rows: u64 = 0, frames: u64 = 0, edges: u64 = 0 }
+
+priv fn GraphReader.frame(mut r: GraphReader, b: [u8]) -> Option<oath_kernel.PublicFrame> {
+    if r.pos+8 > b.len { return .None }
+    let p = b.load_u16_le(r.pos).to_u64()
+    let u = b.load_u16_le(r.pos+2).to_u64()
+    let g = b.load_u16_le(r.pos+4).to_u64()
+    r.rows += p
+    if p != u+g+1 || p >= oath_kernel.CAP || g > 64 || r.rows > oath_kernel.ROW_CAP { return .None }
+    let start = r.pos+8
+    let bitmap = start+13*p
+    r.pos = bitmap+(u+7)/8
+    if r.pos > b.len { return .None }
+    let goal = row(b,bitmap-13)
+    let f = oath_kernel.PublicFrame { nodes: [], domain: goal.a, observation: goal.b, subject: goal.c }
+    for i in 0..u {
+        let reuse: Option<u32> = .None
+        if ((b[bitmap+i/8].to_u64() >> (i%8)) & 1) != 0 {
+            if r.pos+4 > b.len { return .None }
+            reuse = .Some(b.load_u32_le(r.pos))
+            r.pos += 4
+        }
+        f.nodes.push(oath_kernel.Descriptor { row: row(b,start+13*i), reuse })
+    }
+    if r.pos+2*g > b.len { return .None }
+    for i in 0..g {
+        let grant = row(b,start+13*(u+i))
+        let source = b.load_u16_le(r.pos)
+        r.pos += 2
+        if source == 0 { return .None }
+        f.grants.push(oath_kernel.Permit { statement: grant.a, identity: grant.b, source })
+    }
+    .Some(move f)
+}
+
+priv fn read_modules(b: [u8]) -> Option<Vec<oath_kernel.PublicModule>> {
+    if b.len < 4 || b[0] != 71 || b[1] != 3 { return .None }
+    let count = b.load_u16_le(2).to_u64()
+    if count == 0 || count > oath_kernel.MODULE_CAP { return .None }
+    let modules: Vec<oath_kernel.PublicModule> = []
+    let r = GraphReader {}
+    for owner in 0..count {
+        if r.pos+4 > b.len { return .None }
+        let e = b.load_u16_le(r.pos).to_u64()
+        let n = b.load_u16_le(r.pos+2).to_u64()
+        r.pos += 4
+        r.edges += e
+        r.frames += n
+        if e > owner || r.pos+2*e > b.len || r.edges > oath_kernel.EDGE_CAP ||
+           n == 0 || r.frames > oath_kernel.FRAME_CAP { return .None }
+        let m = oath_kernel.PublicModule { frames: [] }
+        for _ in 0..e { m.deps.push(b.load_u16_le(r.pos)); r.pos += 2 }
+        for _ in 0..n {
+            let f = r.frame(b) ?? return .None
+            m.frames.push(move f)
+        }
+        modules.push(move m)
+    }
+    if r.pos != b.len { return .None }
+    .Some(move modules)
+}
+
+/// Read a candidate statement only. Re-encoding checks every public byte,
+/// including unused fields, bitmap padding, request tags and grant sources.
+pub fn decode_statement(bytes: [u8]) -> Option<Statement> {
+    if bytes.len <= 42 || bytes.len > oath_kernel.BYTE_CAP || bytes[..6] != NATIVE { return .None }
+    let end = bytes.len-32
+    let pin = 10+bytes.load_u32_le(6).to_u64()
+    if pin >= end || bytes[end..] != std.crypto.sha256(bytes[..end]) { return .None }
+    let expected = read_subject(bytes[10..pin]) ?? return .None
+    let modules = read_modules(bytes[pin..end]) ?? return .None
+    let s = Statement { expected: move expected, modules: move modules }
+    let job = s.job() ?? return .None
+    if job.consumer_pin.view_of() != bytes[pin..end] { return .None }
+    .Some(move s)
+}

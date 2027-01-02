@@ -150,7 +150,7 @@ priv fn loop_source(s: Subject, name: str, file: str) -> Vec<str> fails { Refusa
 
 priv fn baseline_source(s: Subject, name: str, file: str) fails { Refusal } {
     let bad = ground_error("baseline control flow")
-    if s.name != "oath_input:$name" || s.platform != LINUX || s.abi != 1 || s.symbol != "" ||
+    if s.name != "oath_input:$name" || s.platform != LINUX || s.abi != 2 || s.symbol != "" ||
         s.args.len() != 1 { fail bad }
     if s.input == 8 && s.output == 64 {
         byte_baseline(s,name,file)?
@@ -201,14 +201,24 @@ priv fn baseline_source(s: Subject, name: str, file: str) fails { Refusal } {
 priv fn reference_authority(d: Delivery, current: Subject, name: str, package: str) fails { Refusal } {
     let wire = d.bytes("reference.bir")?
     let baseline = decode_bir(wire)?
-    let e = snapshot(d.string("oath.lock")?,name,d.string("oath.hash")?,current,wire)?
+    // Pinning a standalone word function hashes its Report envelope.
+    // The checked Library envelope has the same body, with a different
+    // ABI tag and trailer, both validated by decode_bir above.
+    if baseline.abi != 2 || current.abi != 2 { fail ground_error("reference ABI") }
+    let r = Reader { stage: .Bir, at: 5, end: wire.len() }
+    let _ = text(mut r,wire)?
+    let report = wire.view_of()[..wire.len()-5].to_vec()
+    report[r.at] = 1
+    report.push(0)
+    let e = snapshot(d.string("oath.lock")?,name,d.string("oath.hash")?,current,report)?
     let sig = e.signature
     let manifest = "Package {\n    name: \"$package\"\n    toolchain: \"0.0.30\"\n    unloaded: [\"${e.source}\"]\n    ffi: Ffi { symbols: [\"${current.symbol}\"] }\n}\n"
-    if current.abi != 1 || e.source == d.header[8] || e.source == "package.blood" ||
+    if e.source == d.header[8] || e.source == "package.blood" ||
         !identifier(e.source[..e.source.len()-6]) || d.string("source.0")? != manifest {
         fail ground_error("reference source closure")
     }
     baseline_source(baseline,name,e.baseline[0].text)?
     admission(baseline,sig.witness[0],sig.value)?
-    check_runs(baseline,current,sig.domain.lo,sig.domain.hi,d.bytes("statements.oks")?,d.bytes("proof.okp")?)?
+    check_runs(wire,d.bytes("original.bir")?,name,sig.oath_hash,sig.domain.lo,sig.domain.hi,
+               d.bytes("statements.oks")?,d.bytes("proof.okp")?)?
 }

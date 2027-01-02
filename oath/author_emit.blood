@@ -1,0 +1,60 @@
+namespace oath
+
+@derive(std.Json)
+struct Emission {
+    target: str
+    bir_path: str
+    bir_bytes: u64
+    bir_sha256: str
+    status: str = "emitted"
+}
+
+// Export the exact envelopes the consumer checked, including the ABI
+// and the complete function closure. Never relink from the filesystem.
+fn AuthorRequest.emit_link(r: AuthorRequest, a: AuthorInput) needs { std.sys.Fs } fails { Problem } {
+    if !r.emit_bir { return }
+    let bad = Problem { why: "expected a linked entry and an evidence path for --emit-bir" }
+    let out = r.output ?? fail bad
+    let goal = a.goal ?? fail bad
+    let p = goal.program()
+    let stem = out[..out.len-4]
+    let path = "$stem.bir"
+    validate_output(r.path,out)?
+    validate_output(r.path,path)?
+    p.check_identity()?
+    let other: Option<Program> = match goal {
+        .Pinned(pair) => .Some(pair.reference.clone())
+        .Equivalent { reference, .. } | .Typed { reference, .. } => .Some(reference.clone())
+        _ => .None
+    }
+    if other is .Some(q) {
+        q.check_identity()?
+        write_native(r.path,"$stem.ref.bir",q.module.bytes.view_of())?
+    }
+    write_native(r.path,path,p.module.bytes.view_of())?
+}
+
+// Use the compiler's strict Library link directly. No proof profile,
+// sibling discovery or symbolic translation restricts this export.
+fn AuthorRequest.emit(r: AuthorRequest, mut tool: Compiler, dir: str) -> AuthorReport
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "expected one function and --out FILE.bir" }
+    let dest = r.output ?? fail bad
+    if r.function == "" || !dest.ends_with(".bir") { fail bad }
+    validate_output(r.path,dest)?
+    let (root,prefix) = project_paths(r.path)?
+    let input = capture_path(if prefix == "" { r.path } else { root },dir,prefix)?
+    let name = function_name(input.declared,symbol_path(r.function))
+    let hits = [t.clone() for t in input.declared if t.name == name && t.file.starts_with(prefix)]
+    if hits.len() != 1 { fail Problem { why: "unknown or ambiguous function: ${r.function}" } }
+    let batch = tool.prepare(input,"$dir/db",hits)?
+    defer batch.read.cs.close()
+    let bytes = ground_library(mut batch,name)?
+    if compiler.WIRE_VERSION != 33 || !wire_size(bytes.len()) { fail Problem { why: "expected Blood BIR v33" } }
+    let result = Emission { target: name.clone(), bir_path: dest.clone(), bir_bytes: bytes.len(),
+        bir_sha256: sha(bytes.view_of()) }
+    std.sys.Fs.write_atomic(dest,bytes.view_of()) ?? fail Problem { why: "cannot write BIR at $dest" }
+    let text = if r.json { std.json.encode(result) } else { "emitted $name to $dest (${result.bir_bytes} bytes)" }
+    AuthorReport { text: "$text\n", code: 0 }
+}

@@ -1,9 +1,0 @@
-import loops
-import candidates
-import guard
-
-attach entry := fn(n,h) =>
-    let body = fn(k: Nat) => visits(Counts,candidates(n,k),k,pair(0,2));
-    dispatch(n,both_right(le(0,n),le(n,4294967295),h),body,body,fn(hi) =>
-        let fin = trial_total(n,hi);
-        substitute(prime_count(n),trial_run(n),trial_run(n),fin,fin))

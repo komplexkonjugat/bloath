@@ -1,25 +1,53 @@
 import run
+import logic
+import order
 
-// Derived Boolean and totality laws for users of the run semantics.
-def either(a: Bool, b: Bool) -> Bool { Choose(Bool,a,True,b) }
-theorem either_left(a: Bool, b: Bool, h: Holds(a)) -> Holds(either(a,b)) { rw(h,refl) }
-theorem either_right(a: Bool, b: Bool, h: Holds(b)) -> Holds(either(a,b)) {
-    cases a { True(t) => rw(t,refl) False(f) => rw(f,h) }
+fn either(a,b) = select(a,run.bit(b),run.yes);
+lemma either_left(a,b) requires h: logic.Holds(a);
+ensures logic.Holds(either(a,b)); { rewrite h forward at lhs; finish by compute; }
+lemma either_right(a,b) requires h: logic.Holds(b);
+ensures logic.Holds(either(a,b)); {
+    rewrite h forward at lhs;
+    have one: run.bit(run.yes) == run.yes by compute;
+    rewrite one forward at lhs;
+    finish by order.constant_select {slot:nil,x:a,y:run.yes};
 }
-theorem either_false(a: Bool, b: Bool, x: Fails(a), y: Fails(b)) -> Fails(either(a,b)) { rw(x,y,refl) }
+lemma either_false(a,b) requires x: logic.Fails(a); requires y: logic.Fails(b);
+ensures logic.Fails(either(a,b)); {
+    rewrite x forward at lhs;
+    rewrite y forward at lhs;
+    finish by compute;
+}
 
-theorem yes_path(d: Bool, c: Bool, x: Run, y: Run, h: Holds(c), p: Total(d,x))
-    -> Total(d,branch(c,x,y)) { rw(h,p) }
-theorem no_path(d: Bool, c: Bool, x: Run, y: Run, h: Fails(c), p: Total(d,y))
-    -> Total(d,branch(c,x,y)) { rw(h,p) }
-theorem split_path(d: Bool, c: Bool, x: Run, y: Run,
-                    yes: Holds(c) -> Total(d,x), no: Fails(c) -> Total(d,y))
-    -> Total(d,branch(c,x,y)) {
-    cases c {
-        True(h) => yes_path(d,c,x,y,h,yes(h))
-        False(h) => no_path(d,c,x,y,h,no(h))
+lemma yes_path(d,c,x,y) requires h: logic.Holds(c); requires p: run.Total(d,x);
+ensures run.Total(d,run.branch(c,x,y)); {
+    rewrite logic.choose_yes {b:c} forward at lhs;
+    finish by p;
+}
+lemma no_path(d,c,x,y) requires h: logic.Fails(c); requires p: run.Total(d,y);
+ensures run.Total(d,run.branch(c,x,y)); {
+    rewrite logic.choose_no {b:c} forward at lhs;
+    finish by p;
+}
+
+lemma flags_branch(c,x,y)
+ensures run.flags(run.branch(c,x,y)) == run.branch(c,run.flags(x),run.flags(y)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
     }
 }
-theorem guarded(d: Bool, c: Bool, t: Run, h: Holds(c), p: Total(d,t))
-    -> Total(d,guard(c,t)) { yes_path(d,c,t,fault,h,p) }
-theorem impossible_path(d: Bool, t: Run, h: Void) -> Total(d,t) { void(Total(d,t),h) }
+
+lemma split_path(slot,d,c,x,y)
+requires yes: select(c,run.required(d),run.flags(x)) == run.required(d);
+requires no: select(c,run.flags(y),run.required(d)) == run.required(d);
+ensures run.Total(d,run.branch(c,x,y)); {
+    rewrite flags_branch forward at lhs;
+    finish by run.decide {a:run.flags(x),b:run.flags(y),z:run.required(d)};
+}
+
+lemma guarded(d,c,t) requires h: logic.Holds(c); requires p: run.Total(d,t);
+ensures run.Total(d,run.guard(c,t)); { finish by yes_path {x:t,y:run.fault}; }
+
+lemma impossible_path(d,t) requires h: false;
+ensures run.Total(d,t); { finish by logic; }

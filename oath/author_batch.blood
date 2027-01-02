@@ -1,0 +1,98 @@
+namespace oath
+
+// Discover only roots. Each selected entry must still pass link-time
+// marker or pin checks before it can consume a proof or a cache entry.
+fn AuthorRequest.requests(r: AuthorRequest) -> Vec<AuthorRequest>
+    needs { std.os.Libc, std.sys.Fs } fails { Problem, oath.declarative.Diagnostic }
+{
+    if r.path.ends_with(".proof") { return [r.clone()] }
+    let req = r.clone()
+    // Blood's bare check covers the enclosing checkout. Resolve it before
+    // discovery and linking so only an explicit path like "." narrows scope.
+    if req.whole_project {
+        let disk = blood.drive_core.system_disk()
+        req.path = blood.drive_core.pkg_root_above(mut disk,".") ?? "."
+    }
+    // A single safety operand can be a relative directory or a function
+    // in the current package. Resolve it before looking up the lock.
+    if r.safety && r.function == "" && r.path != "." && r.path != ".." &&
+       !r.path.ends_with(".blood") && !r.path.contains("/") &&
+       !(std.sys.Fs.exists(r.path) ?? fail Problem { why: "cannot inspect ${r.path}" }) {
+        req.function = r.path.clone()
+        req.path = "."
+    }
+    let explicit_lock = (std.path.file_name_in(std.path.host_flavor(),req.path) ?? "") == "oath.lock"
+    if !explicit_lock && req.function != "" && req.path.ends_with(".blood") { return [req] }
+    let (root,prefix) = project_paths(req.path)?
+    let lock = read_lock(root)?
+    // An empty selection delegates to Blood only before verification,
+    // with no explicit request and no pending pin. Blood owns its syntax
+    // and marker diagnostics in that case.
+    let stock = r.implicit_check && lock.entries.len() == 0
+    let bad = author_error("select.outside_cone","select an @oath function or an entry in oath.lock")
+    if explicit_lock {
+        if r.op != "check" || lock.entries.len() == 0 { fail bad }
+        req.path = root.clone()
+    }
+    let selected: Vec<AuthorRequest> = []
+    if standalone_requests(req,root,lock)? is .Some(entries) {
+        selected = move entries
+    } else if req.function == "" && req.op is "check" | "prove" | "diagnose" | "goals" {
+        let dir = blood.drive_core.scratch_work_dir("native-roots") ?? fail Problem { why: "cannot select roots" }
+        defer { std.os.remove_all(dir) ?? () }
+        let file = if prefix == "" { req.path } else { root }
+        let input = match (try capture_path(file,dir,prefix)) {
+            .Ok(input) => move input
+            .Err(e) => {
+                if e.misplaced_marker || !stock { fail e }
+                return []
+            }
+        }
+        // A checkout-wide load error cannot cancel a selected obligation.
+        if stock && input.refusal != "" && !input.has_selected_marker { return [] }
+        for t in input.select(.Edit,lock,"",file)? {
+            let item = req.clone()
+            item.function = t.name.clone()
+            if t.pin is .Some(i) && item.expected is .None { item.expected = .Some(lock.entries[i].signature.oath_hash.clone()) }
+            selected.push(move item)
+        }
+    } else { return [req] }
+    if selected.len() == 0 && !stock { fail bad }
+    if selected.len() > 1 && (!(req.op is "check" | "prove" | "diagnose" | "goals") || req.focus is .Some ||
+        req.proof is .Some || req.output is .Some || req.evidence is .Some || req.reference is .Some ||
+        req.expected is .Some || req.mode != "" || req.single()) {
+        fail author_error("role","select one function for this request")
+    }
+    selected
+}
+
+fn AuthorRequest.batch(r: AuthorRequest, requests: Vec<AuthorRequest>) -> AuthorReport
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let rows: Vec<(oath.declarative.Snapshot,oath.declarative.Display)> = []
+    let result = AuthorReport { text: "", code: 0 }
+    for item in requests {
+        let (s,view) = try {
+            item.evaluate(item.input()?)?
+        } catch {
+            Problem { why } => item.open_target(author_error("reconstruct",why))
+            oath.declarative.Diagnostic { at, code, message } =>
+                item.open_target(oath.declarative.Diagnostic { at, code, message })
+        }
+        result.code = std.num.max(result.code,item.exit_code(s,view))
+        if r.json { rows.push((move s,move view)) }
+        else { result.text.push(item.report(s,view).text) }
+    }
+    if r.json { result.text = "${oath.declarative.batch_json_v2(r.op,rows)}\n" }
+    result
+}
+
+priv fn AuthorRequest.open_target(r: AuthorRequest, d: oath.declarative.Diagnostic)
+    -> (oath.declarative.Snapshot,oath.declarative.Display)
+{
+    let s = oath.declarative.diagnostic_snapshot(r.path,d,.None)
+    s.name = r.function.clone()
+    s.attachment = true
+    s.mode = if r.safety { "safety" } else if r.expected is .Some { "reference" } else { "contract" }
+    (move s,oath.declarative.Display { op: r.op.clone(), pin: r.expected.clone() })
+}

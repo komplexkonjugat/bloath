@@ -1,0 +1,164 @@
+/// Nested counting loops. Recover the exact transfer on every path from
+/// the symbolic visit. No function names, source spans or edit coordinates
+/// participate in recognizing a recurrence.
+namespace oath
+
+priv fn VisitReader.limit(mut r: VisitReader, t: Trace, value: u64) -> u64 fails { Problem } {
+    let (a,b,done) = r.branch(t,.Le)?
+    if a != value || !t.extends_value(b,0) || !t.values[b].signed {
+        fail Problem { why: "expected a signed cursor and widened limit" }
+    }
+    done
+}
+
+priv fn VisitReader.square(mut r: VisitReader, t: Trace, i: u64) -> u64 fails { Problem } {
+    let (result,y) = r.arithmetic(t,.IntMulChecked,i)?
+    if y != i || !t.values[i].signed || t.values[i].width != 64 { fail Problem { why: "expected a signed square" } }
+    result
+}
+
+// Both short-circuit exits repeat the square comparison before choosing
+// the old or incremented count. The next candidate is shared by neither
+// predecessor in the expression graph, so check both advances separately.
+priv fn VisitReader.retire(mut r: VisitReader, t: Trace, count: u64, i: u64, d: u64) fails { Problem } {
+    let bad = Problem { why: "unexpected divisor exit" }
+    let square = r.square(t,d)?
+    let (a,b,skip) = r.branch(t,.Gt)?
+    if a != square || b != i { fail bad }
+    let more = r.increment(t,count,1)?
+    let next = r.increment(t,i,1)?
+    if r.edge(t,0,2)? != [more,next] || r.pos != skip { fail bad }
+    let unchanged = r.increment(t,i,1)?
+    if r.edge(t,0,2)? != [count,unchanged] { fail bad }
+}
+
+priv fn VisitReader.divisors(mut r: VisitReader, t: Trace) fails { Problem } {
+    let bad = Problem { why: "unexpected divisor traversal" }
+    let init = r.edge(t,0,2,true)?
+    if !t.constant(init[0],0) || !t.constant(init[1],2) { fail bad }
+    r.denial(t)?
+    let pair = r.header(t,0,[])?
+    let done = r.limit(t,pair[1])?
+    let start = r.edge(t,1,3,true)?
+    if start[0] != pair[0] || start[1] != pair[1] || !t.constant(start[2],2) ||
+       r.pos != done || !r.returning(t,pair[0])? { fail bad }
+    let triple = r.header(t,1,[0])?
+    let count = triple[0]
+    let i = triple[1]
+    let d = triple[2]
+    let square = r.square(t,d)?
+    let (x,y,past) = r.branch(t,.Le)?
+    if x != square || y != i { fail bad }
+    let (rem,divisor) = r.arithmetic(t,.IntRemChecked,i)?
+    let (v,zero,found) = r.branch(t,.Ne)?
+    if divisor != d || v != rem || !t.constant(zero,0) { fail bad }
+    let next = r.increment(t,d,1)?
+    if r.edge(t,1,3)? != [count,i,next] || r.pos != found { fail bad }
+    r.retire(t,count,i,d)?
+    if r.pos != past { fail bad }
+    r.retire(t,count,i,d)?
+}
+
+priv fn VisitReader.denial(mut r: VisitReader, t: Trace) fails { Problem } {
+    if !(r.take(t)? is .Trap { kind: .RequiresViolation, site: Site { function: 0 }, caller: .None }) {
+        fail Problem { why: "missing outer interval rejection" }
+    }
+}
+
+priv fn VisitReader.divide(mut r: VisitReader, t: Trace, i: u64, by: u64) -> u64 fails { Problem } {
+    let id = r.checked(t)?
+    let bad = Problem { why: "unexpected byte address or bit position" }
+    let .Binary { op: .IntDivChecked | .IntDivNonZero, x, y } = t.values[id].expr else { fail bad }
+    if !t.extends_value(x,i) || t.values[x].signed || !t.constant(y,by) { fail bad }
+    id
+}
+
+// The load and the store use separately evaluated addresses. Do not
+// reuse a check just because their expressions print the same way.
+priv fn VisitReader.load_mask(mut r: VisitReader, t: Trace, array: u64, i: u64) -> (u64,u64) fails { Problem } {
+    let bad = Problem { why: "unexpected packed load or shift" }
+    let address = r.divide(t,i,16)?
+    let half = r.divide(t,i,2)?
+    let (low,eight) = r.arithmetic(t,.IntRemChecked,half)?
+    let mask = r.checked(t)?
+    let .Binary { op: .ShlChecked | .ShlInRange, x, y } = t.values[mask].expr else { fail bad }
+    if !t.constant(eight,8) || !t.constant(x,1) || t.values[mask].width != 8 || t.values[mask].signed ||
+       !(t.values[y].expr is .Trunc(z) && z == low) { fail bad }
+    let byte = r.checked(t)?
+    let .Byte { array: a, index, write: .None, .. } = t.values[byte].expr else { fail bad }
+    if a != array || index != address { fail bad }
+    (byte,mask)
+}
+
+priv fn VisitReader.strike(mut r: VisitReader, t: Trace) fails { Problem } {
+    let bad = Problem { why: "unexpected marking transfer" }
+    let cells = r.header(t,1,[0])?
+    let a = cells[0]
+    let p = cells[2]
+    let j = cells[3]
+    let resume = r.limit(t,j)?
+    let dest = r.divide(t,j,16)?
+    let (byte,mask) = r.load_mask(t,a,j)?
+    let updated = r.checked(t)?
+    let .Byte { array, index, write: .Some(v), .. } = t.values[updated].expr else { fail bad }
+    let .Binary { op: .BitOr, x, y } = t.values[v].expr else { fail bad }
+    if array != a || index != dest || x != byte || y != mask { fail bad }
+    let stride = r.checked(t)?
+    let .Binary { op: .IntMulChecked | .IntMulNoWrap, x: two, y: factor } = t.values[stride].expr else { fail bad }
+    if !t.constant(two,2) || factor != p { fail bad }
+    let (next,amount) = r.arithmetic(t,.IntAddChecked,j)?
+    if amount != stride || r.edge(t,1,4)? != [updated,cells[1],p,next] || r.pos != resume { fail bad }
+    let advance = r.increment(t,p,2)?
+    if r.edge(t,0,3)? != [a,cells[1],advance] { fail bad }
+}
+
+priv fn VisitReader.packed(mut r: VisitReader, t: Trace, bytes: u64) fails { Problem } {
+    let bad = Problem { why: "unexpected packed traversal" }
+    let (n,two,begin) = r.branch(t,.Lt)?
+    let .Return(empty) = r.take(t)? else { fail bad }
+    if n != 0 || !t.constant(two,2) || !t.constant(empty,0) || r.pos != begin { fail bad }
+    let (len,extent,miss) = r.branch(t,.Eq)?
+    let seed = r.edge(t,0,3,true)?
+    let .Filled(z) = t.values[seed[0]].expr else { fail bad }
+    if !t.constant(len,bytes) || !t.constant(extent,bytes) || t.values[seed[0]].bytes != .Some(bytes) ||
+       !t.constant(z,0) || !t.constant(seed[1],1) || !t.constant(seed[2],3) || r.pos != miss ||
+       !(r.take(t)? is .Trap { kind: .BoundsCheck, .. }) { fail bad }
+    r.denial(t)?
+    let cells = r.header(t,0,[])?
+    let a = cells[0]
+    let count = cells[1]
+    let p = cells[2]
+    let done = r.limit(t,p)?
+    let (byte,mask) = r.load_mask(t,a,p)?
+    let (masked,zero,skip) = r.branch(t,.Eq)?
+    let .Binary { op: .BitAnd, x, y } = t.values[masked].expr else { fail bad }
+    if !t.constant(zero,0) || x != byte || y != mask { fail bad }
+    let more = r.increment(t,count,1)?
+    let start = r.square(t,p)?
+    if r.edge(t,1,4,true)? != [a,more,p,start] || r.pos != skip { fail bad }
+    let next = r.increment(t,p,2)?
+    if r.edge(t,0,3)? != [a,count,next] || r.pos != done || !r.returning(t,count)? { fail bad }
+    r.strike(t)?
+}
+
+@derive(Copy)
+struct CountVisit { limit: u64, packed: bool }
+
+fn count_visit(p: Program) -> CountVisit fails { Problem } {
+    let bad = Problem { why: "expected a closed nested count over a bounded unsigned word" }
+    if p.module.functions.len() != 1 || p.sources[0].checks.len() != 1 { fail bad }
+    let t = trace(p,true)?
+    let c = t.certificate
+    if c.cuts.len() != 2 || c.steps.len() != 2 || c.steps[0].plan == c.steps[1].plan ||
+       c.recursion is .Some || c.calls.len() != 0 || c.cuts.any(|cut| cut.required != 1) ||
+       c.params != [Word { width: 32, signed: false }] || !c.result.signed || c.result.width != 64 { fail bad }
+    let profile = reference(p,t)?
+    let limit = profile.domain.hi
+    if profile.domain.lo != 0 || limit < 16 || limit%16 != 0 { fail bad }
+    let r = VisitReader {}
+    let (n,hi,deny) = r.branch(t,.Le)?
+    if n != 0 || !t.constant(hi,limit) || !t.entry_denial(deny) { fail bad }
+    if c.owned { r.packed(t,limit/16)? } else { r.divisors(t)? }
+    if r.pos != c.path.len() { fail bad }
+    CountVisit { limit, packed: c.owned }
+}

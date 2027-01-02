@@ -1,0 +1,260 @@
+namespace oath.declarative
+
+fn Dag.fresh_slot(d: Dag, env: Vec<Binding>) -> Option<u16> {
+    let used = 0u64
+    for b in env {
+        if b.variable is .Some(i) { used |= 1u64 << i.to_u64() }
+        used |= d.vars[b.data.value.to_u64()] | d.vars[b.data.defined.to_u64()]
+    }
+    free_slot(used)
+}
+
+priv fn Dag.math_call(mut d: Dag, name: str, args: Vec<Value>, at: Position) -> Value fails { Diagnostic } {
+    let bad = type_error(at,"expected mathematical naturals")
+    if args.len() != (if name == "math.narrow" { 2u64 } else { 1u64 }) ||
+       !args.all(|a| a.sort == .Nat) { fail bad }
+    let w = args[0]
+    let width = 0u64
+    let z = d.bit(false)
+    let o = d.bit(true)
+    if w.bits.len() == 0 || d.vars[w.value.to_u64()] != 0 { return d.power_nat(name,args) }
+    if w.bits.len() > 64 { fail limit(at) }
+    for i in 0..w.bits.len() {
+        if w.bits[i] == o { width |= 1u64 << i }
+        else if w.bits[i] != z { fail limit(at) }
+    }
+    // No wrapping host shift, including when the proposed bound is 64.
+    if width > 64 || (width == 64 && name == "math.pow2") { fail limit(at) }
+    let bits: Vec<u32> = []
+    let defined = w.defined
+    if name == "math.narrow" {
+        let x = args[1]
+        if x.bits.len() == 0 { return d.power_nat(name,args) }
+        for i in 0..width { bits.push(x.bits.get_cloned(i) ?? z) }
+        defined = d.conjoin(defined,x.defined)
+    } else {
+        for _ in 0..width { bits.push(if name == "math.pow2" { z } else { o }) }
+        if name == "math.pow2" { bits.push(o) }
+    }
+    if bits.len() == 0 { bits.push(z) }
+    d.scalar(.Nat,move bits,defined)
+}
+
+priv fn Dag.builtin(mut d: Dag, op: str, args: Vec<Value>, at: Position) -> Value fails { Diagnostic } {
+    let bad = type_error(at,"invalid arguments to `$op`")
+    if op is "math.pow2" | "math.capacity" | "math.narrow" { return d.math_call(op,args,at)? }
+    if args.len() == 0 { fail bad }
+    let a = args[0]
+    let top = d.add(.Top)
+    if args.len() == 1 {
+        if op is "nat" | "int" {
+            if !(a.sort is .Word) || a.sort.signed() != (op == "int") { fail bad }
+            // Lifting changes the arithmetic sort only. All guards on
+            // the machine expression must still be proved.
+            let out = a.clone()
+            out.sort = if op == "nat" { .Nat } else { .Int }
+            return out
+        }
+        if op == "Def" { return Value { sort: .Bool, value: a.defined, defined: top } }
+        if op == "Holds" && a.sort == .Bool { return a.clone() }
+        if op == "!" && a.sort == .Bool {
+            return Value { sort: .Bool, value: d.neg(a.value), defined: a.defined }
+        }
+        if op == "~" && a.sort is .Word {
+            let bits: Vec<u32> = []
+            for bit in a.bits { bits.push(d.invert(bit)) }
+            return d.scalar(a.sort,move bits,a.defined)
+        }
+        if op == "-" && a.sort.signed() {
+            let zero = d.literal(0,a.sort,false,at)?
+            return d.binary("-",zero,a,at)?
+        }
+    }
+    if !args.all(|v| v.sort == .Tree) { fail bad }
+    let defined = top
+    for arg in args { defined = d.conjoin(defined,arg.defined) }
+    let value = match op {
+        "left" | "fst" => { if args.len() != 1 { fail bad }; d.add(.Left(a.value)) }
+        "right" | "snd" => { if args.len() != 1 { fail bad }; d.add(.Right(a.value)) }
+        "fork" => { if args.len() != 2 { fail bad }; d.add(.Fork(a.value,args[1].value)) }
+        "select" => { if args.len() != 3 { fail bad }; d.add(.Select(a.value,args[1].value,args[2].value)) }
+        _ => fail bad
+    }
+    Value { sort: .Tree, value, defined }
+}
+
+@derive(Copy)
+priv struct Typing { fuel: u64 = MAX_TOKENS, depth: u64 = 0 }
+
+// Only an unsuffixed numeric expression takes its type from a peer.
+// An explicitly typed operand keeps its original width and safety guards.
+priv fn Script.bare(f: Script, id: u64, depth: u64 = 0) -> bool fails { Diagnostic } {
+    let node = f.terms[id]
+    if depth >= MAX_DEPTH { fail limit(node.head.at) }
+    if node.call { return false }
+    if std.text.is_ascii_digit(node.head.text.byte(0)) {
+        let (_,suffix) = numeral(node.head)?
+        return suffix is .None
+    }
+    if !(node.head.text is "+" | "-" | "*" | "/" | "%" | "~" | "&" | "|" | "^" | "<<" | ">>") {
+        return false
+    }
+    for arg in node.args { if !f.bare(arg,depth+1)? { return false } }
+    true
+}
+
+priv fn Typing.infix(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>,
+                     node: Term, expected: Option<Sort>) -> Value fails { Diagnostic } {
+    let f = lib.units[unit].file
+    let op = node.head.text
+    let x = node.args[0]
+    let y = node.args[1]
+    let cmp = op is "==" | "!=" | "<" | ">" | "<=" | ">="
+    let shift = op is "<<" | ">>"
+    let hint: Option<Sort> = if cmp { .None } else { expected }
+    if op is "&&" | "||" { hint = .Some(.Bool) }
+    if !shift && hint is .None && f.bare(x)? && (!f.bare(y)? || f.terms[x].head.text != "-") {
+        let b = t.read(lib,unit,mut d,env,y,.None)?
+        let a = t.read(lib,unit,mut d,env,x,.Some(b.sort))?
+        return d.binary(op,a,b,node.head.at)?
+    }
+    let a = t.read(lib,unit,mut d,env,x,hint)?
+    let rhs: Option<Sort> = if (cmp || shift) && !f.bare(y)? { .None } else { .Some(a.sort) }
+    let b = t.read(lib,unit,mut d,env,y,rhs)?
+    d.binary(op,a,b,node.head.at)?
+}
+
+fn Library.link(lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>, x: u64, y: u64)
+    -> Value fails { Diagnostic }
+{
+    let right = lib.units[unit].file.terms[y]
+    let node = Term { head: Token { at: right.head.at, text: "==" }, args: [x,y], end: right.end }
+    let t = Typing {}
+    t.infix(lib,unit,mut d,env,node,.Some(.Bool))?
+}
+
+priv fn Typing.read(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>,
+                    id: u64, expected: Option<Sort>) -> Value fails { Diagnostic } {
+    let node = lib.units[unit].file.terms[id]
+    let at = node.head.at
+    if t.fuel == 0 || t.depth >= MAX_DEPTH || d.nodes.len() >= oath_kernel.ROW_CAP { fail limit(at) }
+    t.fuel -= 1
+    t.depth += 1
+    defer { t.depth -= 1 }
+    let out = t.lower(lib,unit,mut d,env,node,expected)?
+    if expected is .Some(sort) && sort != out.sort {
+        fail type_error(at,"expected ${sort.name()}, found ${out.sort.name()}")
+    }
+    out
+}
+
+priv fn Typing.lower(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>,
+                     node: Term, expected: Option<Sort>) -> Value fails { Diagnostic } {
+    let f = lib.units[unit].file
+    let at = node.head.at
+    let op = node.head.text
+    let args = node.args
+    let top = d.add(.Top)
+    let bad = type_error(at,"ill-typed or unknown expression `$op`")
+    if !node.call && args.len() == 0 {
+        if op is "true" | "false" {
+            let value = if op == "true" { top } else { d.add(.Bottom) }
+            return Value { sort: .Bool, value, defined: top }
+        }
+        if op == "nil" { return Value { sort: .Tree, value: d.add(.Nil), defined: top } }
+        if std.text.is_ascii_digit(op.byte(0)) {
+            let (n,suffix) = numeral(node.head)?
+            return d.literal(n,suffix ?? expected ?? Sort.Nat,false,at)?
+        }
+        if binding(env,op) is .Some(b) { return b.data.clone() }
+    }
+    if op == "-" && args.len() == 1 {
+        let arg = f.terms[args[0]]
+        if std.text.is_ascii_digit(arg.head.text.byte(0)) {
+            let (n,suffix) = numeral(arg.head)?
+            return d.literal(n,suffix ?? expected ?? Sort.Int,true,at)?
+        }
+    }
+    if !node.call && args.len() == 2 {
+        return t.infix(lib,unit,mut d,env,node,expected)?
+    }
+    if node.call && word_method(op) is .Some(operator) {
+        let unary = op.ends_with("_neg")
+        if args.len() != (if unary { 1u64 } else { 2u64 }) { fail bad }
+        let a = t.read(lib,unit,mut d,env,args[0],expected)?
+        if !(a.sort is .Word) { fail bad }
+        if unary {
+            let zero = d.literal(0,a.sort,false,at)?
+            return d.binary(operator,zero,a,at)?
+        }
+        let b = t.read(lib,unit,mut d,env,args[1],.Some(a.sort))?
+        return d.binary(operator,a,b,at)?
+    }
+    if op is "exists" | "fold" {
+        let n = if op == "fold" { 2u64 } else { 0u64 }
+        if args.len() != n+2 { fail bad }
+        let label = f.terms[args[n]]
+        if label.call || label.args.len() != 0 || !starts_name(label.head.text.byte(0)) ||
+           reserved(label.head.text) { fail bad }
+        let slot = d.fresh_slot(env) ?? fail limit(at)
+        let inner = env.clone()
+        inner.push(d.variable(label.head.text,.Tree,slot)?)
+        let sort = if op == "fold" { Sort.Tree } else { Sort.Bool }
+        let body = t.read(lib,unit,mut d,inner,args[n+1],.Some(sort))?
+        if op == "exists" {
+            // A witness suffices for truth. Definedness belongs outside
+            // the quantifier and cannot disappear under negation.
+            let defined = if body.defined == top { top } else { d.add(.All(body.defined,slot)) }
+            return Value { sort, value: d.add(.Exists(body.value,slot)), defined }
+        }
+        if body.defined != top { fail bad }
+        let input = t.read(lib,unit,mut d,env,args[0],.Some(.Tree))?
+        let base = t.read(lib,unit,mut d,env,args[1],.Some(.Tree))?
+        let value = d.add(.Fold(input.value,base.value,body.value,slot))
+        return Value { sort, value, defined: d.conjoin(input.defined,base.defined) }
+    }
+    if lib.resolve(unit,op) is .Some((owner,name)) {
+        for def in lib.units[owner].file.definitions {
+            if def.name.text != name { continue }
+            if def.params.len() != args.len() { fail bad }
+            let params: Vec<Binding> = []
+            let guard = top
+            for i in 0..args.len() {
+                let p = def.params[i]
+                let sort = sort_of(p.sort) ?? fail bad
+                let data = t.read(lib,unit,mut d,env,args[i],.Some(sort))?
+                guard = d.conjoin(guard,data.defined)
+                params.push(Binding { name: p.name.text.clone(), data })
+            }
+            let result: Option<Sort> = if def.sort == "" { .None } else { .Some(sort_of(def.sort) ?? fail bad) }
+            let out = t.read(lib,owner,mut d,params,def.body,result)?
+            out.defined = d.conjoin(guard,out.defined)
+            return out
+        }
+    }
+    let values: Vec<Value> = []
+    for id in args {
+        let hint: Option<Sort> = if op.starts_with("math.") { .Some(.Nat) } else { .None }
+        values.push(t.read(lib,unit,mut d,env,id,hint)?)
+    }
+    d.builtin(op,values,at)?
+}
+
+pub fn Library.typed(lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>, id: u64,
+                     expected: Option<Sort> = .None) -> Value fails { Diagnostic } {
+    if unit >= lib.units.len() || id >= lib.units[unit].file.terms.len() {
+        fail type_error(Position {},"missing expression")
+    }
+    let t = Typing {}
+    t.read(lib,unit,mut d,env,id,expected)?
+}
+
+/// Consumer expressions have no access to producer-supplied definitions.
+pub fn Dag.expression(mut d: Dag, env: Vec<Binding>, text: str, expected: Option<Sort> = .None)
+    -> Value fails { Diagnostic }
+{
+    let file = Script { source: text.clone() }
+    let id = file.expression(text)?
+    let lib = Library { units: [Unit { name: "", installed: false, deps: [], file }] }
+    lib.typed(0,mut d,env,id,expected)?
+}

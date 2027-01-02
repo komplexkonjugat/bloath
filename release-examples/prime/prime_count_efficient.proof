@@ -1,8 +1,0 @@
-import loops
-import bounded
-
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,10000000),h);
-    let fit: Holds(le(n,capacity(32))) =
-        le_trans(n,10000000,capacity(32),hi,bound_fits(32,10000000,num_bound(10000000,32)));
-    rw(fit,hi,same_refl(625000),bounded_agreement(n,hi))

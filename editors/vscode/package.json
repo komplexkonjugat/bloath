@@ -1,8 +1,8 @@
 {
   "name": "bloath-proof-language",
   "displayName": "Bloath Proof",
-  "description": "Syntax highlighting and editor behavior for Bloath .proof scripts.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting for headerless declarative Bloath .proof files.",
+  "version": "0.10.0",
   "publisher": "bloath-local",
   "engines": {
     "vscode": "^1.80.0"
@@ -11,16 +11,16 @@
   "contributes": {
     "languages": [
       {
-        "id": "oath-proof",
-        "aliases": ["Bloath Proof", "Oath Proof", "proof"],
+        "id": "bloath-proof",
+        "aliases": ["Bloath Proof", "proof"],
         "extensions": [".proof"],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
-        "language": "oath-proof",
-        "scopeName": "source.oath-proof",
+        "language": "bloath-proof",
+        "scopeName": "source.bloath-proof",
         "path": "./syntaxes/proof.tmLanguage.json"
       }
     ]

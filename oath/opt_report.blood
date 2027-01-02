@@ -13,12 +13,13 @@ struct OptOptions {
     symbol: str = ""
 }
 
-// Keep the checked inputs themselves until after stock verification.
-// Neither the JSON scope nor a cached verdict can authorize an export.
-enum ReleaseProof {
-    Absent
-    Views(Vec<oath.surface.Segment>)
-    Direct { reference: Program, hash: str, witness: u64, graph: Vec<oath.surface.Segment> }
+// A typed link uses the Library ABI even for a scalar entry. The set
+// of editable operations still depends on the selected function.
+fn Program.sequence_entry(p: Program) -> bool {
+    if p.views { return true }
+    if !p.entry_only { return false }
+    let tree = blood.parse(p.sources[0].text) ?? return false
+    tree.items.len() == 1 && sequence_parameters(tree,tree.items[0])
 }
 
 fn OptOptions.option(mut o: OptOptions, flag: str, value: str) -> bool {
@@ -63,8 +64,11 @@ fn OptOptions.defaults(o: OptOptions, p: Program, path: str) -> OptOptions {
 struct OptScope {
     domain: str
     result: str
-    coverage: str = "unrestricted-entry-uncovered"
-    spec_module: Option<u64> = .None
+}
+
+fn native_scope() -> OptScope {
+    OptScope { domain: "typed inputs satisfying their declared invariants",
+        result: "checked operations are safe up to return, failure or entry rejection" }
 }
 
 @derive(std.Json)
@@ -148,7 +152,6 @@ fn Optimization.render(o: Optimization) -> str {
     let text = "  O1          $status\n"
     if o.scope is .Some(s) {
         text.push("  scope       ${s.domain}; ${s.result}\n")
-        if s.coverage == "matching entry requires" { text.push("  outside     same entry requires violation\n") }
     }
     let inferred = 0u64
     for row in o.checks {
@@ -178,13 +181,15 @@ fn Optimization.inventory(mut o: Optimization, p: Program, selected: Vec<OptSite
     for row in p.module.names {
         if row.def == p.module.entry { o.entry = row.name.clone(); break }
     }
-    o.profile = if p.views { "Library" } else { "Report" }
+    let abi = if p.views || p.entry_only { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
+    o.profile = if abi is .Library { "Library" } else { "Report" }
+    let sequences = p.sequence_entry()
     for i in 0..p.module.functions.len() {
         let f = p.module.functions[i].function
         for b in 0..f.blocks.len() {
             for j in 0..f.blocks[b].insts.len() {
                 let inst = f.blocks[b].insts[j]
-                let op = opt_operation(inst,p.module.types,p.views) ?? continue
+                let op = opt_operation(inst,p.module.types,sequences,abi) ?? continue
                 let site = OptSite { definition: f.def, frame: i, block: b, instruction: j }
                 let at = locate(p,Site { function: i.to_u32(), origin: op.origin })
                 let why = if op.reason != "" { op.reason.clone() }
@@ -202,13 +207,13 @@ fn Optimization.inventory(mut o: Optimization, p: Program, selected: Vec<OptSite
 fn opt_transaction(p: Program, opt: OptOptions) -> Transaction needs { std.sys.Fs } fails { Problem } {
     let src = p.module.bytes.view_of()
     if blood.digest("oath.bir.v1",src) != p.bir { fail Problem { why: "original BIR identity changed" } }
-    let w = opt_wire(src,p.platform,p.views)?
+    let w = opt_wire(src,p.platform,p.views || p.entry_only)?
     let candidate: Option<Vec<u8>> = if opt.candidate == "" { .None }
         else {
             let file = std.sys.Fs.read_regular_bounded(opt.candidate,MAX_COMPACT_BIR) ?? fail Problem { why: "cannot read candidate BIR" }
             .Some(file.into_vec())
         }
-    w.transaction(src,p.views,opt.sites,move candidate)?
+    w.transaction(src,p.sequence_entry(),opt.sites,move candidate)?
 }
 
 // Publish only to a new directory. No existing source, evidence, output
@@ -228,17 +233,15 @@ fn publish_opt(output: str, files: Vec<OptFile>) needs { std.os.Libc, std.sys.Fs
     }
 }
 
-fn optimize(p: Program, opt: OptOptions, r: Report, all: ReleaseProof) -> Optimization
+fn optimize(p: Program, opt: OptOptions, checked: NativeProof) -> Optimization
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
-    let o = r.optimization.clone() ?? Optimization {}
-    o.original_verdict = r.verdict.clone()
+    let o = Optimization {}
+    if (try checked.recheck(p)) is .Err(e) { o.reason = e.why.clone(); return o }
+    o.original_verdict = "PROVED"
+    o.scope = .Some(native_scope())
     if opt.release != "" { o.release = .Some(OptRelease { target: opt.platform.clone(), symbol: opt.symbol.clone() }) }
     o.inventory(p,opt.sites)
-    if r.proof is .None || r.graph is .None || o.scope is .None {
-        o.reason = "requires a checked graph proving normal termination on the selected domain"
-        return o
-    }
     o.stage = "inventory"
     if opt.sites.len() == 0 { return o }
     o.stage = "O1"
@@ -247,7 +250,7 @@ fn optimize(p: Program, opt: OptOptions, r: Report, all: ReleaseProof) -> Optimi
     }
     o.edits = t.edits.clone()
     o.candidate_sha256 = sha(t.candidate.view_of())
-    let proof = (r.subject.clone(),r.evidence_id.clone())
+    let proof = (sha(checked.artifact.statements.view_of()),sha(checked.artifact.evidence.view_of()))
     let digests = (o.original_sha256.clone(),o.candidate_sha256.clone())
     let key = ("oath.optimization.batch.v1",move proof,(t.requests.clone(),move digests))
     o.transaction = sha(blood.codec.pack(key).view_of())
@@ -259,7 +262,7 @@ fn optimize(p: Program, opt: OptOptions, r: Report, all: ReleaseProof) -> Optimi
         if o.release is .Some(release) {
             let target = release.clone()
             try {
-                optimize_release(p,opt,t,all,o.transaction,mut target,mut files,mut o.stage)?
+                optimize_release(p,opt,t,checked,o.transaction,mut target,mut files,mut o.stage)?
             } catch {
                 Problem { why } => { o.release = .Some(move target); o.reason = why; return o }
             }

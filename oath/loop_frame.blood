@@ -1,0 +1,76 @@
+/// Independently lower the captured entry with the pinned compiler. This
+/// first selector fragment admits closed scalar definitions. It does not
+/// invent an environment for dependencies missing from the captured item.
+namespace oath
+
+struct LoopFrame {
+    offsets: Vec<u32>
+    ends: Vec<u32>
+    frame: compiler.BirFunction
+    types: Vec<compiler.BirTypeNode>
+    unit: blood.Hash
+}
+
+fn loop_frame(src: Source, tree: blood.Surface) -> Option<LoopFrame> {
+    let names = blood.Names { bindings: Map.new(), by_hash: Map.new(), prelude: blood.resolve.std_prelude() }
+    let shown = blood.resolve.resolve_presented_at(tree,0,names,"") ?? return .None
+    if shown.draft.def.slots.len() != 0 { return .None }
+    let env = blood.Sigs.empty()
+    let own = blood.check.sig_of(shown.draft.def,env) ?? return .None
+    let outcome = blood.check.check_subject_with_sig(move shown.draft,move env,.None,own,src.name,"",
+        .None,.None,.None,[],[],.None,[],tree.items[0].vis,[])
+    let .Checked { checked, sigs, .. } = move outcome else { return .None }
+    let .Ok(solved) = blood.query.body_solve_own_input(move checked.cfg,sigs.clone(),[],.None) else { return .None }
+    let plan = blood.link.plan_unit(solved,[],sigs) ?? return .None
+    if plan.unit.refs.len() != 1 || !(plan.unit.refs[0] is .Here) { return .None }
+    .Some(LoopFrame { offsets: shown.expr_offsets, ends: shown.expr_ends, frame: plan.function,
+                      types: plan.unit.types, unit: plan.unit.hash })
+}
+
+priv fn LoopFrame.at(s: LoopFrame, origin: u32, span: blood.TextSpan) -> bool {
+    s.offsets.get_cloned(origin.to_u64()) == .Some(span.lo) && s.ends.get_cloned(origin.to_u64()) == .Some(span.hi)
+}
+
+// Reconcile only missing v33 origins. A present origin must match. Compare
+// the complete relocated executable frame, including every slot type, guard
+// operand, store, latch edge, branch polarity and return continuation.
+priv fn LoopFrame.matches(s: LoopFrame, m: compiler.BirModule) -> bool {
+    let f = m.functions[0].function
+    if f.blocks.len() != s.frame.blocks.len() { return false }
+    let map = compiler.BirIdMap { regs: [], slots: [], types: [], defs: [f.def] }
+    for ty in s.types {
+        let j = for i in 0..m.types.len() { if m.types[i] == ty { break i.to_u32() } } else { return false }
+        map.types.push(j)
+    }
+    let fresh = relocated_frame(map,s.frame) ?? return false
+    for i in 0..fresh.blocks.len() {
+        let block = f.blocks[i]
+        if block.insts.len() != fresh.blocks[i].insts.len() { return false }
+        if block.loop_origin is .None { fresh.blocks[i].loop_origin = .None }
+        for j in 0..block.insts.len() {
+            if block.insts[j].origin is .None { fresh.blocks[i].insts[j].origin = .None }
+        }
+        if block.term is .Return { origin: .None, .. } && fresh.blocks[i].term is .Return { value, .. } {
+            fresh.blocks[i].term = .Return { value, origin: .None }
+        }
+    }
+    let linked = view_frame(m,0,m.types,[]) ?? return false
+    blood.codec.pack(fresh) == linked
+}
+
+fn LoopFrame.correspondence(s: LoopFrame, p: Program, span: blood.TextSpan) -> Option<(u64,u32)> {
+    // trace reopens the envelope, checks the selected subject and computes
+    // live slots, captures and simultaneous transfers on both loop edges.
+    // Only after frame equality can a fresh source origin identify a cut.
+    let t = trace(p,p.entry_only) ?? return .None
+    if p.views || p.module.functions.len() != 1 || !s.matches(p.module) { return .None }
+    let found: Option<(u64,u32)> = .None
+    for i in 0..t.certificate.cuts.len() {
+        let cut = t.certificate.cuts[i]
+        let .Some(id) = s.frame.blocks[cut.header.to_u64()].loop_origin else { continue }
+        if !s.at(id,span) { continue }
+        if found is .Some { return .None }
+        found = .Some((i,id))
+    }
+    found
+}

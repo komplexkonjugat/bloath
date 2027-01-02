@@ -1,0 +1,423 @@
+namespace oath.declarative
+
+priv struct Parser {
+    tokens: Vec<Token>
+    file: Script
+    i: u64 = 0
+    depth: u64 = 0
+}
+
+priv fn Parser.at(p: Parser) -> Position { p.tokens[p.i].at }
+priv fn Parser.sees(p: Parser, s: str) -> bool { p.tokens[p.i].text == s }
+priv fn Parser.eat(mut p: Parser, s: str) -> bool {
+    if !p.sees(s) { return false }
+    p.i += 1
+    true
+}
+priv fn Parser.expect(mut p: Parser, s: str) fails { Diagnostic } {
+    if !p.eat(s) { fail problem(p.at(),"syntax","expected `$s`") }
+}
+priv fn Parser.enter(mut p: Parser) fails { Diagnostic } {
+    if p.depth >= MAX_DEPTH { fail problem(p.at(),"limit","nesting limit exceeded") }
+    p.depth += 1
+}
+priv fn Parser.id(mut p: Parser) -> Token fails { Diagnostic } {
+    let t = p.tokens[p.i]
+    if t.text == "" || t.text == "_" || !starts_name(t.text.byte(0)) || reserved(t.text) {
+        fail problem(t.at,"syntax","expected a non-keyword identifier")
+    }
+    p.i += 1
+    t.clone()
+}
+priv fn Parser.fresh(mut p: Parser, mut names: Set<str>) -> Token fails { Diagnostic } {
+    let t = p.id()?
+    if !names.insert(t.text.clone()) { fail problem(t.at,"name","duplicate `${t.text}`") }
+    t
+}
+priv fn Parser.reference(mut p: Parser) -> Token fails { Diagnostic } {
+    let name = p.id()?
+    while p.sees(".") {
+        if word_method(p.tokens[p.i+1].text) is .Some { break }
+        p.i += 1
+        let next = p.id()?
+        name.text = "${name.text}.${next.text}"
+    }
+    name
+}
+fn word_method(name: str) -> Option<str> {
+    match name {
+        "wrapping_add" => .Some("+%")
+        "wrapping_sub" | "wrapping_neg" => .Some("-%")
+        "wrapping_mul" => .Some("*%")
+        "checked_add" => .Some("+")
+        "checked_sub" | "checked_neg" => .Some("-")
+        "checked_mul" => .Some("*")
+        "checked_div" => .Some("/")
+        "checked_rem" => .Some("%")
+        _ => .None
+    }
+}
+priv fn Parser.header(mut p: Parser) -> Token fails { Diagnostic } {
+    let name = p.id()?
+    if !p.eat(";") && !p.sees("") && p.at().line == name.at.line {
+        fail problem(p.at(),"syntax","expected a line break")
+    }
+    name
+}
+
+priv fn precedence(op: str) -> u64 {
+    match op {
+        "||" => 1
+        "&&" => 2
+        "==" | "!=" | "<" | "<=" | ">" | ">=" => 3
+        "|" => 4
+        "^" => 5
+        "&" => 6
+        "<<" | ">>" => 7
+        "+" | "-" | "+%" | "-%" => 8
+        "*" | "/" | "%" | "*%" => 9
+        _ => 0
+    }
+}
+
+priv fn Parser.term(mut p: Parser, move head: Token, move args: Vec<u64>, call: bool) -> u64 {
+    let t = p.tokens[p.i-1]
+    p.file.terms.push(Term { head, args, call, end: t.at.offset+t.text.len })
+    p.file.terms.len()-1
+}
+
+priv fn Parser.expression(mut p: Parser, level: u64 = 1) -> u64 fails { Diagnostic } {
+    p.enter()?
+    defer { p.depth -= 1 }
+    let t = p.tokens[p.i].clone()
+    let left = 0u64
+    if p.eat("(") {
+        left = p.expression()?
+        p.expect(")")?
+    } else if p.eat("!") || p.eat("-") || p.eat("~") {
+        let arg = p.expression(10)?
+        left = p.term(move t,[arg],false)
+    } else if (t.text is "true" | "false" | "nil") || (t.text != "" && std.text.is_ascii_digit(t.text.byte(0))) {
+        p.i += 1
+        left = p.term(move t,[],false)
+    } else {
+        let name = if p.eat("fork") || p.eat("fold") || p.eat("exists") { t.clone() } else { p.reference()? }
+        let args: Vec<u64> = []
+        let call = p.eat("(")
+        if call && !p.eat(")") {
+            loop {
+                args.push(p.expression()?)
+                if p.eat(")") { break }
+                p.expect(",")?
+            }
+        }
+        left = p.term(move name,move args,call)
+    }
+    while p.eat(".") {
+        let method = p.id()?
+        if word_method(method.text) is .None { fail problem(method.at,"syntax","unsupported expression method") }
+        p.expect("(")?
+        let args: Vec<u64> = [left]
+        if !method.text.ends_with("_neg") { args.push(p.expression()?) }
+        p.expect(")")?
+        left = p.term(move method,move args,true)
+    }
+    while precedence(p.tokens[p.i].text) >= level {
+        let op = p.tokens[p.i].clone()
+        p.i += 1
+        let right = p.expression(precedence(op.text)+1)?
+        left = p.term(move op,[left,right],false)
+    }
+    left
+}
+
+/// Parse a consumer expression into the same arena as the proof using it.
+pub fn Script.expression(mut file: Script, text: str) -> u64 fails { Diagnostic } {
+    let p = Parser { tokens: scan(text)?, file: Script { source: text.clone() } }
+    let root = p.expression()?
+    if !p.sees("") { fail problem(p.at(),"syntax","trailing expression input") }
+    let base = file.terms.len()
+    for t in mut p.file.terms { for arg in mut t.args { arg += base } }
+    file.terms.append_move(move p.file.terms)
+    base+root
+}
+
+priv fn Parser.quoted(mut p: Parser) -> Token fails { Diagnostic } {
+    let token = p.tokens[p.i]
+    if !token.text.starts_with("`") || token.text.len == 2 { fail problem(token.at,"syntax","expected a selector") }
+    p.i += 1
+    Token { at: token.at, text: token.text[1..token.text.len-1].clone().replace("``","`") }
+}
+
+priv fn Parser.site(mut p: Parser, endpoint: bool = false) -> Site fails { Diagnostic } {
+    let side = p.id()?
+    if endpoint && (side.text is "lhs" | "rhs" | "goal") {
+        return Site { side: "", kind: side.text.clone(), quoted: move side }
+    }
+    if !(side.text is "ref" | "impl") { fail problem(side.at,"syntax","expected ref or impl") }
+    p.expect(".")?
+    let kind = p.id()?
+    if !(kind.text is "loop" | "bounds" | "read" | "expr" | "call") {
+        fail problem(kind.at,"syntax","unknown site kind")
+    }
+    let quoted = p.quoted()?
+    let within: Option<str> = .None
+    if p.eat("within") { within = .Some(p.quoted()?.text) }
+    Site { side: move side.text, kind: move kind.text, quoted, within }
+}
+
+priv fn Parser.method(mut p: Parser) -> Method fails { Diagnostic } {
+    let m = Method { name: p.reference()? }
+    if p.eat("{") {
+        let seen = Set.new<str>()
+        loop {
+            let name = p.fresh(mut seen)?
+            p.expect(":")?
+            let value = p.expression()?
+            m.fields.push(Field { name, value })
+            if !p.eat(",") || p.sees("}") { break }
+        }
+        p.expect("}")?
+    }
+    m
+}
+priv fn Parser.tail(mut p: Parser, mut m: Method) fails { Diagnostic } {
+    if p.eat("using") {
+        p.expect("[")?
+        let names: Vec<Token> = []
+        if !p.sees("]") {
+            names.push(p.reference()?)
+            while p.eat(",") { names.push(p.reference()?) }
+        }
+        p.expect("]")?
+        m.using = .Some(move names)
+    }
+    if p.eat("where") {
+        p.expect("{")?
+        let seen = Set.new<str>()
+        loop {
+            let name = p.fresh(mut seen)?
+            let reason = p.reason()?
+            p.expect(";")?
+            m.overrides.push(Override { name, reason })
+            if p.eat("}") { break }
+        }
+    }
+}
+
+priv fn Parser.record(mut p: Parser, move r: Reason) -> u64 {
+    p.file.reasons.push(move r)
+    p.file.reason_spans.push((Position {},0))
+    p.file.reasons.len()-1
+}
+
+priv fn Parser.reason(mut p: Parser, by: bool = true) -> u64 fails { Diagnostic } {
+    p.enter()?
+    defer { p.depth -= 1 }
+    if by { p.expect("by")? }
+    let at = p.at()
+    let id = p.justification(at)?
+    let last = p.tokens[p.i-1]
+    p.file.reason_spans[id] = (at,last.at.offset+last.text.len)
+    id
+}
+
+priv fn Parser.justification(mut p: Parser, at: Position) -> u64 fails { Diagnostic } {
+    if p.eat("?") {
+        let text = if !p.sees(";") && p.at().offset == at.offset+1 { p.id()?.text } else { "" }
+        return p.record(.Hole(Token { at, text }))
+    }
+    if p.eat("enumerate") {
+        let name = p.id()?
+        p.expect("in")?
+        let lo = p.expression()?
+        p.expect("..")?
+        p.expect("=")?
+        let hi = p.expression()?
+        let inner = p.reason()?
+        return p.record(.Enumerate(move name,lo,hi,inner))
+    }
+    if p.eat("witness") {
+        let term = p.expression()?
+        let inner = p.reason()?
+        return p.record(.Witness(term,inner))
+    }
+    if p.sees("{") {
+        let body = p.block()?
+        return p.record(.Block(body))
+    }
+    let m = p.method()?
+    p.tail(mut m)?
+    p.record(.Apply(move m))
+}
+
+fn validate_reason(method: str, at: Position) fails { Diagnostic } {
+    let p = Parser { tokens: scan(method)?, file: Script { source: method.clone() } }
+    let reason = p.reason(false)?
+    if !p.sees("") || p.file.reason_spans[reason].1 != method.len {
+        fail problem(at,"syntax","expected exactly one reason after --by")
+    }
+}
+
+priv fn Parser.block(mut p: Parser) -> u64 fails { Diagnostic } {
+    p.enter()?
+    defer { p.depth -= 1 }
+    p.expect("{")?
+    let b = Block {}
+    let names = Set.new<str>()
+    loop {
+        if p.eat("have") {
+            let name = p.fresh(mut names)?
+            p.expect(":")?
+            let claim = p.expression()?
+            let why = p.reason()?
+            b.lines.push(.Have(move name,claim,why))
+        } else if p.eat("summarize") {
+            let site = p.site()?
+            p.expect("as")?
+            let name = p.fresh(mut names)?
+            let why = p.reason()?
+            b.lines.push(.Summary(move site,move name,why))
+        } else if p.eat("calc") {
+            let name = p.fresh(mut names)?
+            p.expect("{")?
+            p.expect("from")?
+            let start = p.expression()?
+            p.expect(";")?
+            let links: Vec<Link> = []
+            loop {
+                p.expect("==")?
+                let value = p.expression()?
+                let reason = p.reason()?
+                links.push(Link { value, reason })
+                p.expect(";")?
+                if p.eat("}") { break }
+            }
+            b.lines.push(.Calc(move name,start,move links))
+            continue
+        } else if p.eat("at") {
+            let site = p.site()?
+            let body = p.block()?
+            b.lines.push(.At(move site,body))
+            continue
+        } else if p.eat("rewrite") {
+            let m = p.method()?
+            let forward = p.eat("forward")
+            if !forward { p.expect("backward")? }
+            p.expect("at")?
+            let site = p.site(true)?
+            p.tail(mut m)?
+            let why = p.record(.Apply(move m))
+            b.lines.push(.Rewrite(why,forward,move site))
+        } else if p.eat("split") || p.eat("cases") {
+            let cond = p.expression()?
+            p.expect("{")?
+            p.expect("true")?
+            p.expect("=>")?
+            let yes = p.block()?
+            p.expect("false")?
+            p.expect("=>")?
+            let no = p.block()?
+            p.expect("}")?
+            b.lines.push(.Split(cond,yes,no))
+            break
+        } else if p.eat("induction") {
+            let name = p.id()?
+            p.expect("{")?
+            p.expect("nil")?
+            p.expect("=>")?
+            let base = p.block()?
+            p.expect("fork")?
+            p.expect("(")?
+            let x = p.id()?
+            p.expect(",")?
+            let y = p.id()?
+            p.expect(")")?
+            p.expect("=>")?
+            let step = p.block()?
+            p.expect("}")?
+            b.lines.push(.Induct(move name,move x,move y,base,step))
+            break
+        } else {
+            let finish = p.eat("finish")
+            if !finish && !p.sees("enumerate") && !p.sees("witness") {
+                fail problem(p.at(),"syntax","expected a step or closing proof")
+            }
+            let why = p.reason(finish)?
+            p.expect(";")?
+            b.lines.push(.Finish(why))
+            break
+        }
+        p.expect(";")?
+    }
+    p.expect("}")?
+    p.file.blocks.push(move b)
+    p.file.blocks.len()-1
+}
+
+priv fn Parser.params(mut p: Parser, mut names: Set<str>) -> Vec<Parameter> fails { Diagnostic } {
+    p.expect("(")?
+    let params: Vec<Parameter> = []
+    if p.eat(")") { return params }
+    loop {
+        let name = p.fresh(mut names)?
+        let sort = if p.eat(":") { p.id()?.text } else { "Tree" }
+        params.push(Parameter { name, sort })
+        if p.eat(")") { break }
+        p.expect(",")?
+    }
+    params
+}
+
+pub fn parse(source: str) -> Script fails { Diagnostic } {
+    let p = Parser { tokens: scan(source)?, file: Script { source: source.clone() } }
+    if p.eat("prelude") { p.file.prelude = .Some(resolve_prelude(p.header()?)?) }
+    let names = Set.new<str>()
+    while p.eat("import") {
+        let name = p.header()?
+        if !names.insert(name.text.clone()) { fail problem(name.at,"import","duplicate import") }
+        p.file.imports.push(move name)
+    }
+    if p.sees("") { fail problem(p.at(),"syntax","empty proof") }
+    let attachments = p.sees("attach") || p.file.prelude is .Some
+    while !p.sees("") {
+        if attachments {
+            p.expect("attach")?
+            let role = p.fresh(mut names)?
+            let body = p.block()?
+            p.file.attachments.push(Attachment { role, body })
+            continue
+        }
+        let kind = p.tokens[p.i].text.clone()
+        if !(kind is "let" | "fn" | "pred" | "lemma") {
+            fail problem(p.at(),"syntax","expected a definition or lemma")
+        }
+        p.i += 1
+        let name = p.fresh(mut names)?
+        let locals = Set.new<str>()
+        let params: Vec<Parameter> = if kind == "let" { [] } else { p.params(mut locals)? }
+        if kind == "lemma" {
+            let premises: Vec<Field> = []
+            while p.eat("requires") {
+                let label = p.fresh(mut locals)?
+                p.expect(":")?
+                let value = p.expression()?
+                p.expect(";")?
+                premises.push(Field { name: move label, value })
+            }
+            p.expect("ensures")?
+            let claim = p.expression()?
+            p.expect(";")?
+            let body = p.block()?
+            p.file.lemmas.push(Lemma { name, params, premises, claim, body })
+        } else {
+            let sort = if kind == "pred" { "bool" } else if p.eat(":") || p.eat("->") { p.id()?.text } else { "" }
+            let brace = p.eat("{")
+            if !brace { p.expect("=")? }
+            let body = p.expression()?
+            p.expect(if brace { "}" } else { ";" })?
+            p.file.definitions.push(Definition { name, params, sort, body })
+        }
+    }
+    move p.file
+}

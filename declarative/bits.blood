@@ -1,0 +1,182 @@
+/// Little-endian bit vectors. A bit is nil or fork(nil,nil). Arithmetic
+/// builds selector trees; the diagnostic evaluator never supplies a bit
+/// or a premise to a proof.
+namespace oath.declarative
+
+fn Dag.bit(mut d: Dag, set: bool) -> u32 {
+    let z = d.add(.Nil)
+    if set { d.add(.Fork(z,z)) } else { z }
+}
+
+pub fn Dag.pack(mut d: Dag, bits: Vec<u32>) -> u32 {
+    let tail = d.add(.Nil)
+    for i in 0..bits.len() { tail = d.add(.Fork(bits[bits.len()-1-i],tail)) }
+    tail
+}
+
+fn Dag.mux(mut d: Dag, bit: u32, no: u32, yes: u32) -> u32 {
+    if no == yes { no } else { d.add(.Select(bit,no,yes)) }
+}
+fn Dag.invert(mut d: Dag, b: u32) -> u32 {
+    let z = d.bit(false)
+    let o = d.bit(true)
+    d.mux(b,o,z)
+}
+fn Dag.xor_bit(mut d: Dag, x: u32, y: u32) -> u32 {
+    let inv = d.invert(y)
+    d.mux(x,y,inv)
+}
+fn Dag.any_bit(mut d: Dag, x: Vec<u32>) -> u32 {
+    let acc = d.bit(false)
+    let z = acc
+    let o = d.bit(true)
+    for b in x { if b != z { acc = d.mux(b,acc,o) } }
+    acc
+}
+
+// Only syntactically zero padding can be omitted. This keeps small
+// operands at their actual circuit width without evaluating their gates.
+fn significant(x: Vec<u32>, zero: u32) -> u64 {
+    let n = x.len()
+    while n > 1 && x[n-1] == zero { n -= 1 }
+    n
+}
+fn Dag.extend(mut d: Dag, x: Vec<u32>, n: u64, signed: bool) -> Vec<u32> {
+    let fill = if signed { x[x.len()-1] } else { d.bit(false) }
+    let out = x.clone()
+    for _ in x.len()..n { out.push(fill) }
+    out
+}
+
+// For subtraction the incoming and outgoing extra bits are borrows.
+fn Dag.sum(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
+    let out: Vec<u32> = []
+    let c = d.bit(false)
+    for i in 0..x.len() {
+        let diff = d.xor_bit(x[i],y[i])
+        out.push(d.xor_bit(diff,c))
+        c = if sub { d.mux(diff,c,y[i]) } else { d.mux(diff,x[i],c) }
+    }
+    (move out,c)
+}
+
+fn Dag.choose(mut d: Dag, b: u32, x: Vec<u32>, y: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..x.len() { out.push(d.mux(b,x[i],y[i])) }
+    out
+}
+
+fn Dag.negate(mut d: Dag, x: Vec<u32>) -> Vec<u32> {
+    let z = d.bit(false)
+    let (neg,_) = d.sum([z for _ in x],x,true)
+    neg
+}
+
+fn Dag.magnitude(mut d: Dag, x: Vec<u32>, signed: bool) -> Vec<u32> {
+    if !signed { return x.clone() }
+    let neg = d.negate(x)
+    d.choose(x[x.len()-1],x,neg)
+}
+
+// Restoring division keeps the extra high bit until after subtraction.
+pub fn Dag.divide(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sort: Sort, rem: bool) -> Vec<u32> {
+    let signed = sort.signed()
+    let n = x.len()
+    let a = d.magnitude(x,signed)
+    let b = d.magnitude(y,signed)
+    let z = d.bit(false)
+    if !signed {
+        n = std.num.max(significant(a,z),significant(b,z))
+        a.truncate(n)
+        b.truncate(n)
+    }
+    b.push(z)
+    let q = [z for _ in a]
+    let r = [z for _ in a]
+    for j in 0..n {
+        let i = n-1-j
+        let trial: Vec<u32> = [a[i]]
+        trial.append_move(move r)
+        let (diff,borrow) = d.sum(trial,b,true)
+        q[i] = d.invert(borrow)
+        r = d.choose(borrow,diff,trial)
+        r.truncate(n)
+    }
+    let out = if rem { move r } else { move q }
+    if !signed { return d.extend(out,x.len(),false) }
+    let sign = if rem { x[n-1] } else { d.xor_bit(x[n-1],y[n-1]) }
+    let neg = d.negate(out)
+    d.choose(sign,out,neg)
+}
+
+fn Dag.product(mut d: Dag, x: Vec<u32>, y: Vec<u32>, width: u64, signed: bool) -> Vec<u32> {
+    let z = d.bit(false)
+    let n = if signed { width } else { std.num.min(width,significant(x,z)+significant(y,z)) }
+    let a = d.extend(x,n,signed)
+    let b = d.extend(y,n,signed)
+    a.truncate(n)
+    b.truncate(n)
+    let out = [z for _ in a]
+    for i in 0..n {
+        if b[i] == z { continue }
+        let part = [z for _ in 0..i]
+        for j in 0..n-i { part.push(d.mux(b[i],z,a[j])) }
+        let (next,_) = d.sum(out,part,false)
+        out = move next
+    }
+    d.extend(out,width,false)
+}
+
+// Count only repeated copies of the very same sign wire as padding.
+// An a-bit and a b-bit signed operand give |xy| <= 2^(a+b-2), so
+// a+b bits suffice even when both operands are the negative minimum.
+priv fn signed_width(x: Vec<u32>) -> u64 {
+    let k = x.len()
+    while k > 1 && x[k-1] == x[k-2] { k -= 1 }
+    k
+}
+
+// A narrow signed product is representable exactly when the discarded
+// high half is a sign extension of the retained half.
+pub fn Dag.word_product(mut d: Dag, x: Vec<u32>, y: Vec<u32>, n: u64, sort: Sort, wide: bool)
+    -> (Vec<u32>,u32)
+{
+    let sign = sort.signed()
+    let high = wide && !(sign && signed_width(x) + signed_width(y) <= n)
+    let bits = d.product(x,y,if high { 2*n } else { n },sign)
+    let z = d.bit(false)
+    let o = d.bit(true)
+    let fault = z
+    if high {
+        let fill = if sign { bits[n-1] } else { z }
+        for i in n..2*n {
+            let wrong = d.xor_bit(bits[i],fill)
+            fault = d.mux(wrong,fault,o)
+        }
+        bits.truncate(n)
+    }
+    (move bits,fault)
+}
+
+fn Dag.shift(mut d: Dag, x: Vec<u32>, counts: Vec<u32>, right: bool, sort: Sort)
+    -> (Vec<u32>,u32)
+{
+    let n = x.len()
+    let fill = if right && sort.signed() { x[n-1] } else { d.bit(false) }
+    let v = x.clone()
+    let stride = 1u64
+    let high: Vec<u32> = []
+    for bit in counts {
+        if stride >= n { high.push(bit); continue }
+        let next: Vec<u32> = []
+        for i in 0..n {
+            let shifted = if right {
+                if i+stride < n { v[i+stride] } else { fill }
+            } else if i >= stride { v[i-stride] } else { fill }
+            next.push(d.mux(bit,v[i],shifted))
+        }
+        v = move next
+        stride *= 2
+    }
+    (move v,d.any_bit(high))
+}

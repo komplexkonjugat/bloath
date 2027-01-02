@@ -1,8 +1,0 @@
-import loops
-import candidates
-
-// The reference must itself finish normally throughout its domain.
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,10000000),h);
-    let ok = trial_total(n,hi);
-    rw(hi,substitute(prime_count(n),trial_run(n),trial_run(n),ok,ok))

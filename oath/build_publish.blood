@@ -254,7 +254,7 @@ priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, c: CompiledP
 }
 
 fn CompiledProject.confirm(c: CompiledProject, pr: Project, id: Option<std.sys.FileId>, compiled: Vec<str>)
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     c.native.confirm(pr,compiled,id)?
     for objects in c.builds { objects.confirm(pr)? }

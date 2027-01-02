@@ -1,30 +1,8 @@
 import Oath.BIR.Generic.CallSide
+import Oath.BIR.Generic.Reference
 
 /- The endpoint reader only crosses branches. Stop at any guard, call
    or loop cut, even if execution could reach a requires trap later. -/
-namespace Oath.BIR.Reference
-
-structure Interval where
-  lo : Nat
-  hi : Nat
-  deriving DecidableEq, Repr
-
-def Interval.inside (d : Interval) (x : Nat) := decide (d.lo ≤ x) && decide (x ≤ d.hi)
-
-structure Request where
-  reference : List Nat
-  implementation : List Nat
-  input : Ty
-  result : Ty
-  interval : Interval
-  witness : Nat
-
-open Term in
-def Interval.code (d : Interval) (a : Term) :=
-  glob 16 ⋆ lessEq (compact d.lo) a ⋆ lessEq a (compact d.hi)
-
-end Oath.BIR.Reference
-
 namespace Oath.BIR.Generic.Recursion
 open Scalar Reference
 set_option backward.match.sparseCases false

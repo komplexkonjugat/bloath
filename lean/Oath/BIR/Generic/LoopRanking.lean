@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.LoopAdequacy
+import Oath.BIR.Generic.LoopWalk
 
 /- The Progress rule of the visit library, for an arbitrary predicate on
    the complete product. The proof of a body must work even when its

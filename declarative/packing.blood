@@ -1,0 +1,99 @@
+namespace oath.declarative
+
+struct Export { unit: u64, decl: Declaration, proof: Derivation }
+
+// Until the caller is sliced, its provisional slots index all preceding
+// frames. The kernel will check the selected frame's identity and claim.
+fn Checker.grant(mut c: Checker, index: u64) -> Option<u16> {
+    if index >= c.exports.len() || index >= oath_kernel.CAP { return .None }
+    let decl = c.exports[index].decl
+    .Some(c.s.fact(decl.domain,decl.claim,.Import(index.to_u16())))
+}
+
+priv struct Group {
+    frames: Vec<u64> = []
+    deps: Vec<u64> = []
+    number: Option<u16> = .None
+}
+
+priv struct Packing {
+    groups: Vec<Group>
+    sources: Vec<u16>
+    modules: Vec<Module> = []
+    proofs: Vec<Derivation> = []
+}
+
+// Pruning can change which dependency first visits a shared unit.
+// Rebuild the kernel's postorder on the retained edges, visiting direct
+// imports in source order. Frame sources are global and one-based.
+priv fn Packing.visit(mut p: Packing, c: Checker, unit: u64, reexport: bool = false) -> Option<u16> {
+    if p.groups[unit].number is .Some(i) { return .Some(i) }
+    let m = Module { declarations: [] }
+    // The kernel needs a nonempty last module reaching every other module.
+    // For a definitions-only root, let the last import bring the other
+    // independent closures into scope without adding any proof grants.
+    if reexport {
+        for i in 0..unit {
+            if p.groups[i].frames.len() == 0 || p.groups.any(|g| g.deps.contains(i)) { continue }
+            let earlier = p.visit(c,i) ?? return .None
+            m.deps.push(earlier)
+        }
+    }
+    let expected = m.deps.len()+p.groups[unit].deps.len()
+    for dep in c.lib.units[unit].deps {
+        if !p.groups[unit].deps.contains(dep) { continue }
+        let earlier = p.visit(c,dep) ?? return .None
+        m.deps.push(earlier)
+    }
+    if m.deps.len() != expected { return .None }
+    let n = p.groups[unit].frames.len()
+    for j in 0..n {
+        let i = p.groups[unit].frames[n-1-j]
+        let decl = c.exports[i].decl.clone()
+        for source in mut decl.imports {
+            source = p.sources[source.to_u64()-1]
+            if source == 0 { return .None }
+        }
+        m.declarations.push(move decl)
+        p.proofs.push(c.exports[i].proof.clone())
+        p.sources[i] = p.proofs.len().to_u16()
+    }
+    let number = p.modules.len().to_u16()
+    p.groups[unit].number = .Some(number)
+    p.modules.push(move m)
+    .Some(number)
+}
+
+// Seed one temporary step or every declaration of the requested unit.
+// Only a unit with no proof declarations re-exports its entire library.
+// Each permit can name only a strictly earlier frame.
+fn Checker.seal(c: Checker, first: u64, format: Format) -> Artifact fails { CertFailure } {
+    let n = c.exports.len()
+    let root = c.lib.units[c.lib.units.len()-1].file
+    let reexport = first == n && root.lemmas.len() == 0 && root.attachments.len() == 0
+    if n == 0 || (first >= n && !reexport) { fail CertFailure.Seal }
+    let needed = [reexport || i >= first for i in 0..n]
+    let p = Packing { groups: [Group {} for _ in c.lib.units], sources: [0u16 for _ in 0..n] }
+    let count = 0u64
+    for j in 0..n {
+        let i = n-1-j
+        if !needed[i] { continue }
+        count += 1
+        if count > oath_kernel.FRAME_CAP { fail CertFailure.Seal }
+        let frame = c.exports[i]
+        let unit = frame.unit
+        p.groups[unit].frames.push(i)
+        for source in frame.decl.imports {
+            if source == 0 || source.to_u64() > i { fail CertFailure.Seal }
+            let k = source.to_u64()-1
+            needed[k] = true
+            let dep = c.exports[k].unit
+            if dep != unit && !p.groups[unit].deps.contains(dep) { p.groups[unit].deps.push(dep) }
+        }
+    }
+    let _ = p.visit(c,c.exports[n-1].unit,reexport) ?? fail CertFailure.Seal
+    if p.proofs.len() != count { fail CertFailure.Seal }
+    let r = c.request
+    let plan = c.d.plan(r.expected,p.modules) ?? fail CertFailure.Seal
+    plan.seal(c.d,r.actual,r.budget,p.proofs,format)?
+}

@@ -1,0 +1,87 @@
+namespace oath.declarative
+
+@derive(Copy)
+pub enum Format { OKP1, OKC1 }
+
+@derive(Eq)
+pub struct Artifact { pub statements: Vec<u8>, pub evidence: Vec<u8> }
+
+// OKP1: ASCII magic, u32 compact pin length, compact graph pin,
+// detached proof, SHA-256. Emit Codec D and also read C and fixed rows.
+priv fn encode_proof(job: oath_kernel.Job, budget: u64, proof: [u8]) -> Option<Vec<u8>> {
+    let compact = oath_kernel.pack_graph(oath_kernel.CODEC_D,budget,job.consumer_pin.view_of(),proof)
+        ?? return .None
+    let bytes = std.bytes.of_str("OKP1")
+    bytes.push_u32_le(compact.pin.len().to_u32())
+    bytes.append_move(move compact.pin)
+    bytes.append_move(move compact.proof)
+    let sum = std.crypto.sha256(bytes.view_of())
+    bytes.push_bytes(sum)
+    .Some(move bytes)
+}
+
+pub fn decode_proof(bytes: [u8], budget: u64) -> Option<oath_kernel.Streams> {
+    if bytes.len <= 40 || bytes.len > oath_kernel.BYTE_CAP+40 ||
+       bytes[..4] != std.bytes.of_str("OKP1").view_of() { return .None }
+    let split = 8+bytes.load_u32_le(4).to_u64()
+    let end = bytes.len-32
+    if split <= 8 || split >= end || bytes[end..] != std.crypto.sha256(bytes[..end]) { return .None }
+    let pin = bytes[8..split]
+    let proof = bytes[split..end]
+    match pin[0] {
+        71 => .Some(oath_kernel.Streams { pin: pin.to_vec(), proof: proof.to_vec() })
+        oath_kernel.CODEC_C | oath_kernel.CODEC_D => oath_kernel.expand_graph(budget,pin,proof)
+        _ => .None
+    }
+}
+
+fn Plan.seal(p: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
+             proofs: Vec<Derivation>, format: Format) -> Artifact fails { CertFailure } {
+    let proof = p.prove(d,actual,budget,proofs)?
+    let statements = p.statement.encode() ?? fail CertFailure.Seal
+    let job = p.statement.job() ?? fail CertFailure.Seal
+    let evidence = match format {
+        .OKP1 => encode_proof(job,budget,proof.view_of()) ?? fail CertFailure.Seal
+        .OKC1 => oath_kernel.encode_cert(job,actual,budget,proof.view_of(),[]) ?? fail CertFailure.Seal
+    }
+    Artifact { statements: move statements, evidence: move evidence }
+}
+
+priv fn checked_streams(consumer: [u8], actual: oath_kernel.Subject, budget: u64,
+                        evidence: [u8], format: Format) -> Option<oath_kernel.Streams> {
+    let s = decode_statement(consumer) ?? return .None
+    let streams = match format {
+        .OKP1 => decode_proof(evidence,budget) ?? return .None
+        .OKC1 => {
+            let job = s.job() ?? return .None
+            let cert = oath_kernel.decode_cert(evidence) ?? return .None
+            if cert.mask != 0 || cert.descriptor != (descriptor(actual) ?? return .None) ||
+               cert.pin_digest.view_of() != std.crypto.sha256(job.consumer_pin.view_of()) { return .None }
+            oath_kernel.expand_graph(budget,cert.compact.pin.view_of(),cert.compact.proof.view_of()) ?? return .None
+        }
+    }
+    if !s.accepts(actual,budget,streams.pin.view_of(),streams.proof.view_of()) { return .None }
+    .Some(move streams)
+}
+
+/// The caller must supply its own pinned OKS1 and current subject. A
+/// checksum or a successful decode alone never grants a positive verdict.
+pub fn replay_pinned(consumer: [u8], actual: oath_kernel.Subject, budget: u64,
+                      evidence: [u8], format: Format) -> bool {
+    checked_streams(consumer,actual,budget,evidence,format) is .Some
+}
+
+pub fn replay_bill(consumer: [u8], actual: oath_kernel.Subject, evidence: [u8], format: Format) -> Option<Bill> {
+    let streams = checked_streams(consumer,actual,oath_kernel.WORK_CAP,evidence,format) ?? return .None
+    let charge = bill(streams,oath_kernel.WORK_CAP) ?? return .None
+    charge.oks = consumer.len
+    if format is .OKC1 { charge.okc = evidence.len } else { charge.okp = evidence.len }
+    .Some(charge)
+}
+
+pub fn Statement.replay(s: Statement, actual: oath_kernel.Subject, budget: u64,
+                        artifact: Artifact, format: Format) -> bool {
+    let consumer = s.encode() ?? return false
+    consumer == artifact.statements &&
+        replay_pinned(consumer.view_of(),actual,budget,artifact.evidence.view_of(),format)
+}

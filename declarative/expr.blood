@@ -1,0 +1,292 @@
+namespace oath.declarative
+
+@derive(Copy, Eq)
+pub enum Sort { Tree, Bool, Nat, Int, Word(u64,bool) }
+
+pub fn sort_of(s: str) -> Option<Sort> {
+    match s {
+        "Tree" | "tree" => .Some(.Tree)
+        "bool" => .Some(.Bool)
+        "Nat" | "nat" => .Some(.Nat)
+        "Int" | "int" => .Some(.Int)
+        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" => {
+            let w = s[1..].clone().parse_u64() ?? return .None
+            .Some(.Word(w,s.byte(0) == 'i'))
+        }
+        _ => .None
+    }
+}
+
+fn Sort.name(s: Sort) -> str {
+    match s {
+        .Tree => "Tree"
+        .Bool => "bool"
+        .Nat => "Nat"
+        .Int => "Int"
+        .Word(n,sign) => if sign { "i$n" } else { "u$n" }
+    }
+}
+fn Sort.signed(s: Sort) -> bool { s == .Int || s is .Word(_,true) }
+
+@derive(Copy)
+pub struct Operands { pub sort: Sort, pub lhs: u32, pub rhs: u32 }
+
+/// For bool, value denotes Holds(P). Definedness is independent of the
+/// truth of the proposition, even under negation and short circuiting.
+pub struct Value {
+    pub sort: Sort
+    pub value: u32
+    pub defined: u32
+    pub bits: Vec<u32> = []
+    pub operands: Option<Operands> = .None
+}
+pub struct Binding { pub name: str, pub data: Value, pub variable: Option<u16> = .None, packed_bool: bool = false }
+
+fn type_error(at: Position, message: str) -> Diagnostic { problem(at,"E_TYPE",message) }
+fn limit(at: Position) -> Diagnostic { problem(at,"method.limit","expression exceeds the supported arithmetic bound") }
+
+fn Dag.conjoin(mut d: Dag, a: u32, b: u32) -> u32 {
+    let top = d.add(.Top)
+    if a == top { b } else if b == top || a == b { a } else { d.add(.Both(a,b)) }
+}
+fn Dag.neg(mut d: Dag, p: u32) -> u32 {
+    let no = d.add(.Bottom)
+    d.add(.Implies(p,no))
+}
+pub fn Dag.holds(mut d: Dag, p: Value) -> u32 {
+    if p.sort != .Bool { return INVALID }
+    d.conjoin(p.defined,p.value)
+}
+
+fn Dag.scalar(mut d: Dag, sort: Sort, move bits: Vec<u32>, defined: u32) -> Value {
+    let value = d.pack(bits)
+    Value { sort, value, bits, defined }
+}
+
+pub fn Dag.variable(mut d: Dag, name: str, sort: Sort, i: u16) -> Binding fails { Diagnostic } {
+    if i >= 62 { fail limit(Position {}) }
+    let raw = d.add(.Var(i))
+    let top = d.add(.Top)
+    let z = d.bit(false)
+    let o = d.bit(true)
+    let data = Value { sort, value: raw, defined: top }
+    if sort is .Word(width,_) {
+        if !(width is 8 | 16 | 32 | 64) { fail type_error(Position {},"unsupported word width") }
+        let bits: Vec<u32> = []
+        let tail = raw
+        for _ in 0..width {
+            let bit = d.add(.Left(tail))
+            bits.push(d.mux(bit,z,o))
+            tail = d.add(.Right(tail))
+        }
+        data = d.scalar(sort,move bits,top)
+    } else if sort == .Bool {
+        let bit = d.mux(raw,z,o)
+        data.value = d.add(.Equal(bit,o))
+        data.bits.push(bit)
+    } else if sort == .Nat {
+        data.value = d.plus_nat(raw,z)
+    } else if sort == .Int {
+        let pos = d.add(.Left(raw))
+        let neg = d.add(.Right(raw))
+        let a = d.plus_nat(pos,z)
+        let b = d.plus_nat(neg,z)
+        data.value = d.add(.Fork(a,b))
+    }
+    Binding { name: name.clone(), data, variable: .Some(i) }
+}
+
+fn binding(env: Vec<Binding>, name: str) -> Option<Binding> {
+    for i in 0..env.len() {
+        let b = env[env.len()-1-i]
+        if b.name == name { return .Some(b.clone()) }
+    }
+    .None
+}
+
+fn numeral(t: Token) -> (u64,Option<Sort>) fails { Diagnostic } {
+    let text = t.text
+    let base = if text.starts_with("0x") || text.starts_with("0X") { 16u64 }
+        else if text.starts_with("0b") { 2u64 } else { 10u64 }
+    let i = if base == 10 { 0u64 } else { 2u64 }
+    let n = 0u64
+    let digit = false
+    let bad = type_error(t.at,"invalid integer literal")
+    while i < text.len {
+        let c = text.byte(i)
+        if c == 'i' || c == 'u' { break }
+        i += 1
+        if c == '_' {
+            if !digit { fail bad }
+            digit = false
+            continue
+        }
+        let v = if c >= '0' && c <= '9' { c-'0' }
+            else if c >= 'a' && c <= 'f' { c-'a'+10 }
+            else if c >= 'A' && c <= 'F' { c-'A'+10 } else { fail bad }
+        if v.to_u64() >= base { fail bad }
+        if n > (std.u64.MAX-v.to_u64())/base { fail limit(t.at) }
+        n = n*base+v.to_u64()
+        digit = true
+    }
+    if !digit { fail bad }
+    if i == text.len { return (n,.None) }
+    let sort = sort_of(text[i..]) ?? fail bad
+    if !(sort is .Word) { fail bad }
+    (n,.Some(sort))
+}
+
+fn Dag.literal(mut d: Dag, n: u64, sort: Sort, negative: bool, at: Position) -> Value fails { Diagnostic } {
+    let w = 1u64
+    while w < 64 && n >> w != 0 { w += 1 }
+    if sort == .Int { w += 1 }
+    let bad = type_error(at,"literal does not fit its sort")
+    if negative && !sort.signed() { fail bad }
+    if sort is .Word(width,signed) {
+        let sign = 1u64 << (width-1)
+        if signed && (n > sign || (n == sign && !negative)) { fail bad }
+        if w > width { fail bad }
+        w = width
+    } else if !(sort is .Nat | .Int) { fail bad }
+    let bits: Vec<u32> = []
+    let value = if negative { 0u64.wrapping_sub(n) } else { n }
+    for i in 0..w {
+        let bit = if i < 64 { ((value >> i) & 1) != 0 } else { negative && n != 0 }
+        bits.push(d.bit(bit))
+    }
+    let top = d.add(.Top)
+    d.scalar(sort,move bits,top)
+}
+
+priv fn Dag.logic(mut d: Dag, op: str, a: Value, b: Value) -> Value {
+    let guard = if op == "&&" { a.value } else { d.neg(a.value) }
+    let top = d.add(.Top)
+    let right = if b.defined == top { top } else { d.add(.Implies(guard,b.defined)) }
+    let defined = d.conjoin(a.defined,right)
+    let value = if op == "&&" { d.add(.Both(a.value,b.value)) } else { d.add(.Either(a.value,b.value)) }
+    Value { sort: .Bool, value, defined }
+}
+
+fn Dag.compare(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fails { Diagnostic } {
+    let sort = a.sort
+    if a.sort != b.sort {
+        if a.sort is .Word(x,false) && b.sort is .Word(y,false) {
+            sort = .Word(std.num.max(x,y),false)
+        } else { fail type_error(at,"comparison requires compatible sorts") }
+    }
+    if sort == .Nat && (a.bits.len() == 0 || b.bits.len() == 0) { return d.natural(op,a,b,at)? }
+    if sort == .Int && (a.bits.len() == 0 || b.bits.len() == 0) { return d.integer(op,a,b,at)? }
+    let sign = sort.signed()
+    let defined = d.conjoin(a.defined,b.defined)
+    let lhs = a.value
+    let rhs = b.value
+    let value = INVALID
+    if sort == .Bool {
+        if !(op is "==" | "!=") { fail type_error(at,"booleans are unordered") }
+        let p = d.add(.Implies(lhs,rhs))
+        let q = d.add(.Implies(rhs,lhs))
+        value = d.add(.Both(p,q))
+    } else if a.bits.len() > 0 && b.bits.len() > 0 {
+        let n = std.num.max(a.bits.len(),b.bits.len())
+        let x = d.extend(a.bits,n,sign)
+        let y = d.extend(b.bits,n,sign)
+        lhs = d.pack(x)
+        rhs = d.pack(y)
+        if !(op is "==" | "!=") {
+            if sign { x[n-1] = d.invert(x[n-1]); y[n-1] = d.invert(y[n-1]) }
+            let (_,borrow) = if op is "<" | ">=" { d.sum(x,y,true) } else { d.sum(y,x,true) }
+            let want = d.bit(op is "<" | ">")
+            value = d.add(.Equal(borrow,want))
+        }
+    } else if !(op is "==" | "!=") {
+        if sort == .Tree { fail type_error(at,"trees are unordered") }
+        fail limit(at)
+    }
+    if value == INVALID { value = d.add(.Equal(lhs,rhs)) }
+    if op == "!=" { value = d.neg(value) }
+    Value { sort: .Bool, value, defined, operands: .Some(Operands { sort, lhs, rhs }) }
+}
+
+fn Dag.binary(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fails { Diagnostic } {
+    let bad = type_error(at,"incompatible operands; use an explicit lift")
+    if op is "==" | "!=" | "<" | ">" | "<=" | ">=" { return d.compare(op,a,b,at)? }
+    if op is "&&" | "||" {
+        if a.sort != .Bool || b.sort != .Bool { fail bad }
+        return d.logic(op,a,b)
+    }
+    let sort = a.sort
+    let sign = sort.signed()
+    let machine = sort is .Word
+    let wrapping = op is "+%" | "-%" | "*%"
+    let shift = op is "<<" | ">>"
+    if shift {
+        if !machine { fail bad }
+        if b.sort != sort {
+            if !(sort is .Word(_,false)) || !(b.sort is .Word(_,false)) ||
+                b.bits.len() > a.bits.len() { fail bad }
+        }
+    } else if sort != b.sort || (sort is .Bool | .Tree) { fail bad }
+    if !machine && (wrapping || (op is "&" | "|" | "^")) { fail bad }
+    if a.bits.len() == 0 || b.bits.len() == 0 {
+        if sort == .Nat { return d.natural(op,a,b,at)? }
+        if sort == .Int { return d.integer(op,a,b,at)? }
+        fail limit(at)
+    }
+    let n = if shift { a.bits.len() } else { std.num.max(a.bits.len(),b.bits.len()) }
+    if !machine && (op is "+" | "-") { n += 1 }
+    // The exact quotient of the most negative signed word and -1
+    // needs one extra bit after lifting. Only machine division traps.
+    if sort == .Int && op == "/" { n += 1 }
+    if !machine && op == "*" { n = a.bits.len()+b.bits.len() }
+    if n > 128 { fail limit(at) }
+    let x = d.extend(a.bits,n,sign)
+    let y = if shift { b.bits.clone() } else { d.extend(b.bits,n,sign) }
+    let z = d.bit(false)
+    let o = d.bit(true)
+    let defined = d.conjoin(a.defined,b.defined)
+    let fault = z
+    let bits: Vec<u32> = []
+    if op is "+" | "-" | "+%" | "-%" {
+        let sub = op is "-" | "-%"
+        let (sum,carry) = d.sum(x,y,sub)
+        if !wrapping && machine && sign {
+            let opposite = d.xor_bit(x[n-1],y[n-1])
+            let changed = d.xor_bit(x[n-1],sum[n-1])
+            fault = if sub { d.mux(opposite,z,changed) } else { d.mux(opposite,changed,z) }
+        } else if !wrapping && !sign && (machine || sub) { fault = carry }
+        bits = move sum
+    } else if op is "*" | "*%" {
+        let (product,overflow) = d.word_product(x,y,n,sort,machine && !wrapping)
+        bits = move product
+        fault = overflow
+    } else if op is "/" | "%" {
+        let nz = d.any_bit(y)
+        fault = d.invert(nz)
+        if sign && machine {
+            let low = d.any_bit(x.view_of()[..n-1].to_vec())
+            let min = d.mux(low,x[n-1],z)
+            let overflow = min
+            for bit in y { overflow = d.mux(bit,z,overflow) }
+            fault = d.mux(overflow,fault,o)
+        }
+        bits = d.divide(x,y,sort,op == "%")
+    } else if shift {
+        let (result,high) = d.shift(x,y,op == ">>",sort)
+        bits = move result
+        fault = high
+    } else {
+        for i in 0..n {
+            match op {
+                "&" => bits.push(d.mux(x[i],z,y[i]))
+                "|" => bits.push(d.mux(x[i],y[i],o))
+                "^" => bits.push(d.xor_bit(x[i],y[i]))
+                _ => fail bad
+            }
+        }
+    }
+    if fault != z {
+        let safe = d.add(.Equal(fault,z))
+        defined = d.conjoin(defined,safe)
+    }
+    d.scalar(sort,move bits,defined)
+}

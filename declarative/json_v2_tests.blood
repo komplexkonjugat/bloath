@@ -1,0 +1,195 @@
+namespace oath.declarative
+
+test "native utilization holes and rigid misses show ranked hints and instantiated conclusions" provide { std.sys.SystemFs } {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    for name in ["logic","addition","order"] {
+        r.sources.installed.push(Source { name: name.clone(), text: std.sys.Fs.read_text("math/$name.proof")? })
+    }
+    let file = sample("import order
+        lemma elapsed(slot,busy,total) requires h: order.Le(busy,total);
+        ensures order.Le(busy,fork(nil,busy)); {
+            have open: order.Le(busy,fork(nil,busy)) by ?;
+            have wrong: order.Le(busy,fork(nil,busy)) by h;
+            finish by order.le_refl { a: total };
+        }")
+    let s = check(file,r)?
+    s.suggest("busy.proof",file,r.sources)
+    let rows = std.json.Value.parse(s.json_v2())?.get("targets")?.at(0)?.get("goals")?
+    let start = rows.len()-3
+    for i in start..rows.len() {
+        let result = rows.at(i)?.get("result")?
+        let hints = result.get("hints")?
+        assert hints.len() > 0 && hints.len() <= 3 && (hints.at(0)?.as_str() ?? "").starts_with("order.le_next ")
+        if i == start { assert result.get("status")?.as_str() == .Some("hole"); continue }
+        assert result.get("code")?.as_str() == .Some("match.rigid")
+        let actual = if i == start+1 { "order.Le(busy, total)" } else { "order.Le(total, total)" }
+        assert result.get("diff")?.as_str() == .Some("expected: order.Le(busy, fork(nil, busy))\nactual: $actual")
+    }
+}
+
+test "native utilization probes obey the hypotheses and report the exact failing calc input" {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    let file = sample("lemma busy(x: u8) requires live: x != 0; ensures x == x; {
+        have positive: x != 0 by live;
+        calc percent { from x; == 0u8 by compute; }
+        finish by refl;
+    }")
+    let s = check(file,r)?
+    assert s.verdict == .Unknown && s.goals[0].status == .Proved
+    assert s.goals[1].witness is .Some(.LocalExecution { actual: "1", expected: "0" })
+    assert s.goals[1].words == [1u64] && s.goals[1].attempts == 2 && s.goals[1].admitted == 1
+    assert s.goals[2].blocked == [s.goals[1].id.clone()] && s.goals[3].status == .Proved
+}
+
+test "native utilization exposes stable reason positions and isolated single-step probes" {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    let src = sample("lemma busy(x) ensures left(x) == left(x); {
+    have spare: 1u8 == 1 by ?;
+    finish by ?answer;
+}")
+    let s = check(src,r)?
+    let id = "busy.proof:3:15"
+    assert s.goals[1].id == id
+    let input = Source { name: "busy.proof", text: src.text.clone() }
+    let text = s.probe(input,id,"refl")?
+    assert text == src.text.replace("?answer","refl")
+    assert (try s.probe(input,id,"refl; finish by refl")) is .Err
+    let revised = check(sample(text),r)?
+    let wire = std.json.Value.parse(revised.json_v2())?.get("targets")?.at(0)?
+    assert wire.get("goals_proved")?.as_u64() == .Some(1) && wire.get("goals_total")?.as_u64() == .Some(2)
+    assert wire.get("unused_hints")?.len() == 1 && wire.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert wire.get("goals")?.at(0)?.get("blame_layer")?.as_str() == .Some("script_error")
+    r.focus = .Some(id.clone())
+    let probe = check(sample(text),r)?
+    let doc = std.json.Value.parse(probe.json_v2(Display { op: "try" }))?
+    assert doc.get("targets")?.at(0)?.get("verdict")?.is_null() && doc.get("exit")?.as_u64() == .Some(0)
+    assert probe.verdict == .Unknown && probe.goals[1].obligation_key == s.goals[1].obligation_key
+}
+
+test "utilization focus and explanation distinguish nested facts from induction branches in either order" {
+    let r = utilization()
+    let id = "utilization/keep/@nil/finish"
+    r.focus = .Some(id.clone())
+    for (local,base,status) in [("?open_hole","refl","proved"),("refl","?open_hole","hole")] {
+        let text = "lemma keep(p: Tree) ensures p == p; {
+            have initial: 1u8 == 1 by { finish by $local; };
+            induction p { nil => { finish by $base; } fork(a,b) => { finish by refl; } }
+        }"
+        for name in ["nil","fork"] {
+            assert (try check(sample(text.replace("have initial:", "have $name:")),r)) is .Err(Diagnostic { code: "syntax" })
+        }
+        let s = check(sample(text),r)?
+        assert s.goals[0].id == "utilization/keep/initial/finish" && s.goals[2].id == id
+        let focused = std.json.Value.parse(s.json_v2())?
+        let exit = if status == "proved" { 0u64 } else { 2u64 }
+        assert focused.get("exit")?.as_u64() == .Some(exit)
+        let explanation = std.json.Value.parse(s.json_v2(Display { op: "explain" }))?
+        let goals = explanation.get("targets")?.at(0)?.get("goals")?
+        let step = goals.at(goals.len()-1)?
+        assert step.get("id")?.as_str() == .Some(id.clone())
+        assert step.get("result")?.get("status")?.as_str() == .Some(status.clone())
+        // Recreate the old ambiguous lookup directly in a public snapshot.
+        s.goals[0].id = id.clone()
+        s.rules[0].owner = id.clone()
+        assert std.json.Value.parse(s.json_v2())?.get("exit")?.as_u64() == .Some(2)
+        assert s.unique_goal(id) is .None
+    }
+}
+
+test "utilization JSON distinguishes local witnesses, limits, blocked goals and checked jobs" {
+    let r = utilization()
+    let file = sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {
+        have wrong: 64 <= (8 + 1) * 7 by word;
+        have large: nat(18446744073709551615u64) + 1 == 0 by word;
+        have outside: 64 <= math.pow2(64) by word;
+        have pending: 2u8 * 100 / 4 == 50 by ?percent;
+        have blocked: 2u8 * 100 / 4 == 50 by pending;
+        finish by compute;
+    }")
+    let s = check(file,r)?
+    let wire = s.json_v2()
+    assert wire == check(file,r)?.json_v2() && !wire.contains("REFUTED")
+    let doc = std.json.Value.parse(wire)?
+    assert doc.get("v")?.as_u64() == .Some(2) && doc.get("exit")?.as_u64() == .Some(2)
+    let target = doc.get("targets")?.at(0)?
+    assert target.get("verdict")?.as_str() == .Some("UNKNOWN") && target.get("counterexample")?.is_null()
+    let goals = target.get("goals")?
+    let w = goals.at(0)?.get("witness")?
+    assert goals.at(0)?.get("result")?.get("status")?.as_str() == .Some("falsified")
+    assert w.get("kind")?.as_str() == .Some("closed_expression")
+    assert w.get("lhs")?.as_str() == .Some("64") && w.get("rhs")?.as_str() == .Some("63")
+    assert goals.at(1)?.get("witness")?.get("lhs")?.as_str() == .Some("18446744073709551616")
+    assert goals.at(2)?.get("result")?.get("code")?.as_str() == .Some("method.limit")
+    assert goals.at(2)?.get("witness")?.is_null() && goals.at(2)?.get("blocked")?.len() == 0
+    let hole = goals.at(3)?
+    assert hole.get("result")?.get("name")?.as_str() == .Some("percent")
+    assert goals.at(4)?.get("blocked")?.at(0)? == hole.get("id")?
+    let g = goals.at(5)?
+    let proof = g.get("result")?
+    let job = target.get("jobs")?.at(0)?
+    assert proof.get("status")?.as_str() == .Some("proved") && proof.get("certificate")? == job.get("certificate")?
+    assert job.get("total")? == proof.get("bill")? && target.get("jobs")?.len() == 1
+    assert (proof.get("bill")?.get("ticks")?.as_u64() ?? 0) > 0
+    assert (g.get("search")?.get("ticks")?.as_u64() ?? 0) > 0
+    r.focus = .Some(s.goals[5].id.clone())
+    let slice = check(file,r)?
+    let detail = std.json.Value.parse(slice.json_v2(Display { op: "explain" }))?
+    let rule = detail.get("targets")?.at(0)?.get("rules")?.at(0)?
+    assert rule.get("certificate")? == proof.get("certificate")?
+    assert rule.get("rows")?.at(0)?.at(3)? == proof.get("bill")?.get("rows")?
+    let focus = std.json.Value.parse(slice.json_v2())?
+    let picked = focus.get("targets")?.at(0)?
+    assert focus.get("exit")?.as_u64() == .Some(0) && picked.get("verdict")?.is_null()
+    assert picked.get("goals")?.len() == 1 && picked.get("goals")?.at(0)? == g
+    r.focus = .Some(s.goals[4].id.clone())
+    let open = std.json.Value.parse(check(file,r)?.json_v2())?
+    assert open.get("exit")?.as_u64() == .Some(2) && open.get("changed")?.len() == 2
+    assert open.get("targets")?.at(0)?.get("verdict")?.is_null()
+}
+
+test "utilization JSON names statements independently of methods and binds the final evidence" {
+    let r = utilization()
+    r.format = .OKC1
+    let file = "lemma idle(p: Tree) ensures left(p) == left(p); { finish by refl; }"
+    let a = check(sample(file),r)?
+    let b = check(sample(file.replace("refl","auto")),r)?
+    let c = check(sample(file.replace("left","right")),r)?
+    let g = a.goals[0]
+    assert g.id == b.goals[0].id && g.id == c.goals[0].id
+    assert g.obligation_key == b.goals[0].obligation_key && g.obligation_key != c.goals[0].obligation_key
+    assert g.attempt != b.goals[0].attempt && g.attempt.len == 64 && g.obligation_key.len == 64
+    let .Proved(out) = a.verdict else { fail std.Malformed { at: 2 } }
+    let doc = std.json.Value.parse(a.json_v2())?
+    let t = doc.get("targets")?.at(0)?
+    assert t.get("verdict")?.as_str() == .Some("PROVED") && t.get("jobs")?.len() == 2
+    let job = t.get("jobs")?.at(1)?
+    assert job.get("total")?.get("okc")?.as_u64() == .Some(out.evidence.len())
+    assert job.get("certificate")?.as_str() == .Some(digest(out.evidence.view_of()))
+    r.actual.original.push(0)
+    let changed = check(sample(file),r)?
+    assert changed.verdict == .Unknown && changed.goals[0].attempt != g.attempt
+    assert changed.goals[0].bill is .None && changed.goals[0].certificate is .None
+}
+
+test "utilization JSON witness tags are closed and preserve the original word text" {
+    let values: Vec<(str,str)> = [("elapsed","18446744073709551615")]
+    let witnesses: Vec<Witness> = [
+        .ClosedExpression { lhs: "64", rhs: "63" },
+        .LocalExecution { inputs: values.clone(), expected: "None", actual: "Some(50)" },
+        .Transition { before: values.clone(), transition: ["elapsed -= 1"], after: [("elapsed","0")], reachable: .None },
+        .SummaryTrace { site: "busy * 100", trace: ["multiply","divide"] },
+        .ConsumerReplay { format: "OCV1", digest: digest("utilization"), replay: ["utilization"] },
+        .Model { assignments: values.clone() }
+    ]
+    let tags = ["closed_expression","local_execution","transition","summary_trace","consumer_replay","model"]
+    let doc = std.json.Value.parse(std.json.encode(witnesses))?
+    for i in 0..witnesses.len() { assert doc.at(i)?.get("kind")?.as_str() == .Some(tags[i].clone()) }
+    assert doc.at(2)?.get("reachable")?.is_null()
+    assert doc.at(2)?.get("before")?.at(0)?.at(1)?.as_str() == .Some("18446744073709551615")
+    assert (try std.json.decode<Witness>("{\"kind\":\"other\"}")) is .Err
+    assert (try std.json.decode<Witness>(
+        "{\"kind\":\"closed_expression\",\"lhs\":\"0\",\"rhs\":\"1\",\"extra\":1}")) is .Err
+}

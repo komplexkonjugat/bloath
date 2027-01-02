@@ -1,0 +1,284 @@
+namespace oath_native_math
+
+priv struct SortingModule {
+    name: str
+    definitions: str
+    laws: str
+    extra_defs: u64 = 0
+    extra_laws: u64 = 0
+    closure: str
+    export: bool = false
+}
+
+priv fn batch_c() -> Vec<SortingModule> {
+    [
+        SortingModule { name: "carry", definitions: "carry collapse", laws: "carry_observation",
+            extra_defs: 1, extra_laws: 5, closure: "carry" },
+        SortingModule { name: "merge", definitions: "merge",
+            laws: "merge_left merge_right merge_chain merge_sorted observe_left observe_right merge_bucket",
+            extra_defs: 29, extra_laws: 74, closure: "merge" },
+        SortingModule { name: "unique", definitions: "Agree",
+            laws: "head_minimal heads_equal cancel_head agree_empty ordered_ext stable_unique",
+            extra_defs: 5, extra_laws: 26, closure: "merge unique" },
+        SortingModule { name: "insertion", definitions: "insert insertion_sort",
+            laws: "insert_front insert_later insert_single single_sorted insert_sorted insertion_sorted
+                   insert_stable insertion_stable",
+            extra_laws: 2, closure: "merge insertion" },
+        // The native proof language reserves `finish`.
+        SortingModule { name: "mergesort",
+            definitions: "Run blank leaf vacant_run combine_runs push_run finish_runs runs merge_sort observe_run",
+            laws: "merge_sort_sorted push_bucket merge_sort_stable",
+            extra_defs: 4, extra_laws: 17, closure: "merge carry mergesort", export: true },
+        SortingModule { name: "permutation", definitions: "Rules Permutation total count",
+            laws: "insert_permutation insertion_permutation permutation_length swap_sum permutation_total
+                   permutation_count insertion_length",
+            extra_defs: 3, extra_laws: 8, closure: "merge insertion permutation", export: true },
+        SortingModule { name: "sorting", definitions: "Sized insertion_sized merge_sized",
+            laws: "sort_equivalent merge_sort_permutation merge_sort_length insertion_count merge_sort_count",
+            extra_laws: 4, closure: "merge insertion permutation carry mergesort unique sorting", export: true },
+        SortingModule { name: "ties", definitions: "flat_key payloads",
+            laws: "tie_boundary tie_insertion tie_carry", extra_laws: 1,
+            closure: "merge insertion permutation carry mergesort unique sorting ties" },
+        SortingModule { name: "counter_sorts",
+            definitions: "value_key twins set_insert set_sort copies multiplicity late_insert late_sort
+                          reversed late_bucket insertion_ties fabricate injected lose_run lost_length
+                          merge_length right_first wrong_run merge_ties",
+            laws: "actual_multiplicity refute_multiplicity actual_insertion_ties refute_insertion_ties
+                   actual_injected refute_injected fabrication_is_sorted fabrication_keeps_length
+                   fabrication_is_no_permutation actual_merge_length refute_merge_length
+                   actual_merge_ties refute_merge_ties",
+            extra_defs: 2, closure: "merge insertion permutation carry mergesort unique sorting ties counter_sorts",
+            export: true }
+    ]
+}
+
+priv fn sorting_sources(names: Vec<str>) -> oath.declarative.Sources needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let sources = oath.declarative.Sources {}
+    for name in names {
+        let text = std.sys.Fs.read_text("math/$name.proof")?
+        sources.project.push(oath.declarative.Source { name: name.clone(), text })
+    }
+    move sources
+}
+
+priv fn sorting_subject(lib: oath.declarative.Library) -> oath_kernel.Subject {
+    let root = lib.units[lib.units.len()-1]
+    let linked: Vec<Vec<u8>> = []
+    for u in lib.units {
+        let entry = std.bytes.of_str(u.name)
+        entry.push_bytes(std.crypto.sha256(u.file.source))
+        linked.push(move entry)
+    }
+    let source = std.bytes.of_str(root.file.source)
+    oath_kernel.Subject {
+        target: .SourceFragment, entry: std.bytes.of_str(root.name), linked,
+        original: source.clone(), edits: [], candidate: source.clone(), released: move source,
+        domain: [], observation: [], external_policy: []
+    }
+}
+
+priv fn sorting_closed(result: oath.declarative.Snapshot, roots: Vec<str>) -> bool {
+    result.verdict is .Proved && result.roots == roots && result.goals.len() >= roots.len() &&
+        result.goals.all(|g| g.status == .Proved && g.hole is .None && g.blocked.len() == 0 &&
+            g.certificate is .Some && g.bill is .Some(b) && b.rows > 0 && b.ticks > 0)
+}
+
+// Require rejection both before and after repairing the transport
+// checksum. Only the latter reaches the inner certificate checks.
+priv fn sorting_replays(pin: [u8], actual: oath_kernel.Subject, ticks: u64,
+                        bytes: Vec<u8>, format: oath.declarative.Format) -> bool {
+    if ticks == 0 || bytes.len() <= 33 ||
+       !oath.declarative.replay_pinned(pin,actual,ticks,bytes.view_of(),format) ||
+       oath.declarative.replay_pinned(pin,actual,ticks-1,bytes.view_of(),format) { return false }
+    let bad = bytes.clone()
+    bad[bad.len()-33] ^= 1
+    if oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),format) { return false }
+    bad.truncate(bad.len()-32)
+    let sum = std.crypto.sha256(bad.view_of())
+    bad.push_bytes(sum)
+    !oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),format)
+}
+
+priv fn sorting_base() -> str {
+    "addition foundations logic order sequences"
+}
+
+test "sorting declaration and export totals" provide { std.sys.SystemFs } {
+    let batch = batch_c()
+    assert batch.len() == 9
+    let definitions = 0u64
+    let laws = 0u64
+    let declarations = 0u64
+    let exports = 0u64
+    for name in std.text.split_whitespace(sorting_base()) {
+        let root = inventory_file(name)?
+        declarations += root.lemmas.len()
+    }
+    for spec in batch {
+        let root = inventory_file(spec.name)?
+        definitions += std.text.split_whitespace(spec.definitions).len()
+        laws += std.text.split_whitespace(spec.laws).len()
+        declarations += root.lemmas.len()
+        if spec.export { exports += 1 }
+    }
+    assert definitions == 44 && laws == 53 && exports == 4 && declarations == 281
+}
+
+// Grant packing retains only the reachable imported declarations. Check
+// each source, including the five foundations, as a root in its own right
+// so every frame is submitted to a fresh kernel job. OATH_NATIVE_MATH_OUT
+// retains the four export triples for the independent replay executable.
+priv fn replay_batch_c(target: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-native-sorting")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let base = sorting_base()
+    let names = std.text.split_whitespace(base)
+    let offset = names.len()
+    let batch = batch_c()
+    assert batch.len() == 9
+    for spec in batch { names.push(spec.name.clone()) }
+    let sources = sorting_sources(names)?
+    let i = module_index(names,target)?
+    let file = sources.project[i]
+    let lib = sources.load(file)?
+    let root = lib.units[lib.units.len()-1].file
+    let export = false
+    if i >= offset {
+        let spec = batch[i-offset]
+        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace("$base ${spec.closure}")
+        let defs = [d.name.text.clone() for d in root.definitions]
+        let lemmas = [l.name.text.clone() for l in root.lemmas]
+        let expected = std.text.split_whitespace(spec.definitions)
+        let required = std.text.split_whitespace(spec.laws)
+        assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
+        assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
+        export = spec.export
+    }
+    let roots: Vec<str> = []
+    for u in lib.units {
+        assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+        for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+    }
+    let actual = sorting_subject(lib)
+    let request = oath.declarative.Request { expected: actual.clone(), actual: actual.clone(), sources: sources.clone() }
+    let result = oath.declarative.check(file,request)?
+    for g in result.goals {
+        if g.status == .Proved || g.blocked.len() > 0 { continue }
+        std.sys.Stdio.write_err_bytes("${g.file}:${g.at.line}:${g.at.column} ${g.id} ${g.code}: ${g.detail}\n")?
+    }
+    assert sorting_closed(result,roots)
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
+    let bill = result.bill ?? fail std.Malformed { at: i }
+    let ticks = bill.ticks
+    let pin = a.statements.view_of()
+    assert pin[..6] == [79u8,75,83,1,78,1]
+    let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
+    assert statement.expected == actual && statement.modules.len() > 0 && statement.modules.len() <= lib.units.len()
+    let packed = 0u64
+    for m in statement.modules {
+        assert m.frames.all(|f| f.grants.all(|g| g.source != 0))
+        packed += m.frames.len()
+    }
+    assert statement.modules[statement.modules.len()-1].frames.len() == root.lemmas.len()
+    assert root.lemmas.len() > 0 && packed <= roots.len()
+    let job = statement.job() ?? fail std.Malformed { at: i }
+    let streams = oath.declarative.decode_proof(a.evidence.view_of(),ticks) ?? fail std.Malformed { at: i }
+    assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+        |_leaf| false) == .Accepted([])
+    std.sys.Stdio.write_err_bytes("${file.name}: ${roots.len()} roots, ${result.goals.len()} goals, $packed frames, ${bill.rows} rows, $ticks ticks\n")?
+    if !export { return }
+    request.format = .OKC1
+    let standalone = oath.declarative.check(file,request)?
+    assert sorting_closed(standalone,roots) && standalone.bill is .Some(cost) && cost.ticks == ticks
+    let .Proved(c) = standalone.verdict else { fail std.Malformed { at: i } }
+    assert c.statements == a.statements && c.evidence.view_of()[..4] == std.bytes.of_str("OKC1").view_of()
+    let path = "$dir/${file.name}"
+    std.sys.Fs.write_atomic("$path.oks",pin)?
+    std.sys.Fs.write_atomic("$path.okp",a.evidence.view_of())?
+    std.sys.Fs.write_atomic("$path.okc",c.evidence.view_of())?
+    let other = std.sys.Fs.read("$path.oks")?
+    assert other == a.statements
+    other[other.len()-33] ^= 1
+    for format in [oath.declarative.Format.OKP1,oath.declarative.Format.OKC1] {
+        let ext = if format is .OKP1 { "okp" } else { "okc" }
+        let body = std.sys.Fs.read("$path.$ext")?
+        assert sorting_replays(pin,actual,ticks,body,format)
+        assert !oath.declarative.replay_pinned(other.view_of(),actual,ticks,body.view_of(),format)
+    }
+}
+
+@timeout(secs: 180)
+test "batch C import addition.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("addition")?
+}
+
+@timeout(secs: 180)
+test "batch C import foundations.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("foundations")?
+}
+
+@timeout(secs: 180)
+test "batch C import logic.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("logic")?
+}
+
+@timeout(secs: 180)
+test "batch C import order.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("order")?
+}
+
+@timeout(secs: 180)
+test "batch C import sequences.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("sequences")?
+}
+
+@timeout(secs: 180)
+test "replay carry.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("carry")?
+}
+
+@timeout(secs: 180)
+test "replay merge.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("merge")?
+}
+
+@timeout(secs: 180)
+test "replay unique.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("unique")?
+}
+
+@timeout(secs: 180)
+test "replay insertion.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("insertion")?
+}
+
+@timeout(secs: 180)
+test "replay mergesort.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("mergesort")?
+}
+
+@timeout(secs: 180)
+test "replay permutation.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("permutation")?
+}
+
+@timeout(secs: 180)
+test "replay sorting.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("sorting")?
+}
+
+@timeout(secs: 180)
+test "replay ties.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("ties")?
+}
+
+@timeout(secs: 180)
+test "replay counter_sorts.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_c("counter_sorts")?
+}

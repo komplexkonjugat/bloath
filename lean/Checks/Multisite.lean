@@ -1,7 +1,7 @@
 import Oath.BIR.Generic.Enum
 import Oath.BIR.Generic.Project
 import Checks.Translator
-import Checks.Runner
+import Checks.Support
 
 /- Run the packet machine itself on fixed v33 controls. This observer
    follows only deterministic ticks; stopping early, hitting an open
