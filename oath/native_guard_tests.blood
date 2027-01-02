@@ -18,8 +18,13 @@ test "native guards check narrow signed absolute values and reject overflow" pro
         let p = boundary_program(checked,name)?
         let q = boundary_program(original,name)?
         let a = boundary_receipt(p,q,"abs_$ty")?
+        let high = hi.parse_u64() ?? fail std.Malformed { at: 0 }
+        assert boundary_eval(p,[.Bits(high+2)])? == .Ok(high)
+        assert boundary_eval(p,[.Bits(high+1)])? == .Err(.RequiresViolation)
         for bad in [checked.replace(domain,""),"$header { x + 1 }","$header { x - 1 }"] {
             let broken = boundary_program(bad,name)?
+            let arg = if bad.contains("x + 1") { high } else { high+1 }
+            assert boundary_eval(broken,[.Bits(arg)])? == .Err(.IntegerOverflow)
             refuse_boundary(broken,broken,a)?
             refuse_goal(.Contract(move broken),a)?
         }
@@ -40,7 +45,10 @@ test "native guards preserve signed low halves through wrapping multiplication a
     let shifted = "$header { ((a << 16) >> 16) * ((b << 16) >> 16) }"
     let q = boundary_program(shifted,name)?
     let a = boundary_receipt(p,q,"mulbb")?
+    assert boundary_eval(p,[.Bits(0x8000),.Bits(0x8000)])? == .Ok(0x40000000)
+    assert boundary_eval(q,[.Bits(0x8000),.Bits(0x8000)])? == .Ok(0x40000000)
     let overflow = boundary_program("${header.replace("@overflow(wrap)","")} { a * b }",name)?
+    assert boundary_eval(overflow,[.Bits(0x80000000),.Bits(2)])? == .Err(.IntegerOverflow)
     refuse_goal(.Contract(overflow.clone()),a)?
     refuse_boundary(overflow,overflow,a)?
 }
@@ -63,8 +71,15 @@ test "native guards enforce signed division and remainder preconditions" provide
         let p = boundary_program("$header requires $nz requires $safe $body",name)?
         let q = boundary_program("$header requires !(b == 0 || (a == $min && b == -1)) $body",name)?
         let a = boundary_receipt(p,q,label)?
+        let expected = if op == "/" { std.u64.MAX-1 } else { std.u64.MAX }
+        assert boundary_eval(p,[.Bits(std.u64.MAX-6),.Bits(3)])? == .Ok(expected)
         for clause in [nz.clone(),safe.clone()] {
             let broken = boundary_program("$header requires $clause $body",name)?
+            if clause == nz {
+                assert boundary_eval(broken,[.Bits(1u64 << 63),.Bits(std.u64.MAX)])? == .Err(.IntegerOverflow)
+            } else {
+                assert boundary_eval(broken,[.Bits(7),.Bits(0)])? == .Err(.DivisionByZero)
+            }
             refuse_goal(.Contract(broken.clone()),a)?
             refuse_boundary(broken,broken,a)?
         }

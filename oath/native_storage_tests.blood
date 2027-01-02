@@ -96,6 +96,9 @@ test "native storage checks UTF-8 boundaries before slicing a string" provide {
     let q = boundary_program("$header $domain { end }",name)?
     let a = boundary_receipt(p,q,"str_prefix")?
     let bad = boundary_program("$header requires end < single.len() $body",name)?
+    assert boundary_eval(p,[.Str { s: "é!" },.Bits(2)])? == .Ok(2)
+    assert boundary_eval(p,[.Str { s: "é!" },.Bits(1)])? == .Err(.RequiresViolation)
+    assert boundary_eval(bad,[.Str { s: "é!" },.Bits(1)])? == .Err(.Utf8Boundary)
     refuse_goal(.Contract(move bad),a)?
 }
 

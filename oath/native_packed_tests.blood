@@ -27,11 +27,20 @@ test "native packed compares unaligned standard loads to checked byte assembly i
         let le = "{ std.bytes.load_u${width}_le(data, at) }"
         let p = boundary_program("$header $domain $le",name)?
         let q = boundary_program("$header $domain $be",name)?
+        let bytes: Vec<u8> = [0xff,1,2,3,4,5,6,7,0x80]
+        bytes.truncate(n+1)
+        let exact = Option.Some(bytes.clone())
+        let little = 0x8007060504030201u64 & maximum(width)
+        let big = 0x0102030405060780u64 >> (64-width)
+        assert boundary_eval(p,[.Bits(1)],exact)? == .Ok(little)
+        assert boundary_eval(q,[.Bits(1)],exact)? == .Ok(big)
         let a = boundary_receipt(p,boundary_program("$header $domain { ${assembled(n,"le")} }",name)?,"le$width")?
         let _ = boundary_receipt(q,boundary_program("$header $domain { ${assembled(n,"be")} }",name)?,"be$width")?
         refuse_boundary(p,q,a)?
         let short = "requires data.len() >= $n && at <= data.len() - ${n-1}"
         let truncated = boundary_program("$header $short $le",name)?
+        bytes.truncate(n)
+        assert boundary_eval(truncated,[.Bits(1)],.Some(move bytes))? == .Err(.BoundsCheck)
         refuse_boundary(truncated,truncated,a)?
         refuse_goal(.Contract(move truncated),a)?
     }

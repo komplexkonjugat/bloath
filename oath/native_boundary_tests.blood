@@ -25,6 +25,28 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     goal_receipt(g,name)?
 }
 
+// Exercise the exact selected image with Blood's interpreter as a
+// separate check on the lowering. An evaluator gap is never a trap.
+priv fn boundary_eval(p: Program, args: Vec<blood.eval.Val>, bytes: Option<Vec<u8>> = .None)
+    -> Result<u64,compiler.BirTrapKind> fails { blood.eval.Gap }
+{
+    let heap = blood.eval.heap_new()
+    let inputs: Vec<blood.eval.Val> = []
+    if bytes is .Some(data) {
+        let buf = blood.eval.heap_put(mut heap,.Bytes { bytes: data.clone() })
+        inputs.push(blood.eval.heap_view(mut heap,buf,0,data.len())?)
+    }
+    inputs.append_move(args.clone())
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 2048 } }
+    try {
+        let out = blood.eval.eval_run(p.module,0,inputs,mut heap,move how)?
+        .Ok(blood.eval.eval_bits(out.value)?)
+    } catch {
+        blood.eval.Trap { kind, .. } => .Err(kind)
+        _ => ?
+    }
+}
+
 priv fn goal_receipt(g: NativeGoal, name: str, looped: bool = false) -> oath.declarative.Artifact
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
 {
