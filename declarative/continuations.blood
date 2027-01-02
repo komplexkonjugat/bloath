@@ -1,0 +1,108 @@
+/// Project one field through a concrete sequence of continuation choices.
+/// A conditional whose arms have equal projections needs no path split.
+namespace oath.declarative
+
+priv fn Dag.field(mut d: Dag, left: bool, value: u32) -> u32 {
+    d.add(if left { .Left(value) } else { .Right(value) })
+}
+
+priv fn Checker.field_law(mut c: Checker, left: bool) -> Option<u16> {
+    let bit = c.d.add(.Var(10))
+    let x = c.d.add(.Var(11))
+    let y = c.d.add(.Var(12))
+    let choice = c.d.add(.Select(bit,x,y))
+    let a = c.d.field(left,choice)
+    let low = c.d.field(left,x)
+    let high = c.d.field(left,y)
+    let b = c.d.add(.Select(bit,low,high))
+    let law = c.d.add(.Equal(a,b))
+    c.constructors(law,10)
+}
+
+fn Checker.constant_choice(mut c: Checker) -> Option<u16> {
+    let bit = c.d.add(.Var(10))
+    let x = c.d.add(.Var(11))
+    let choice = c.d.add(.Select(bit,x,x))
+    let law = c.d.add(.Equal(choice,x))
+    c.constructors(law,10)
+}
+
+// Unfold the precise progress body. The two projections selecting the
+// flag and the stopping value are computations on the current cell.
+priv fn Checker.transition_step(mut c: Checker, fold: u32) -> Option<u16> {
+    let top = c.d.add(.Top)
+    let step = c.uncons(fold) ?? return .None
+    let choice = c.node(c.conclusion(step).b)
+    if choice.op != 5 { return .None }
+    let x = c.d.add(.Var(63))
+    let guard = c.reduce(top,choice.a)
+    let stop = c.reduce(top,choice.b)
+    let guard_body = c.d.add(.Select(x,choice.b,choice.c))
+    let arm = c.d.add(.Select(c.conclusion(guard).b,x,choice.c))
+    let a = c.lift_eq(guard,guard_body)
+    let b = c.lift_eq(stop,arm)
+    let change = c.trans(a,b)
+    let result = c.trans(step,change)
+    if result == 65535 { .None } else { .Some(result) }
+}
+
+// Work backwards, retaining the empty fold's actual missing-exit value.
+// Only an earlier stopping branch can make that value unreachable.
+fn Checker.progress_field(mut c: Checker, fold: u32, left: bool) -> Option<u16> {
+    let f = c.node(fold)
+    if f.op != 6 || c.d.progress(f.a) != fold { return .None }
+    let top = c.d.add(.Top)
+    let var = c.d.add(.Var(63))
+    let projection = c.d.field(left,var)
+    let project = c.field_law(left) ?? return .None
+    let same = c.constant_choice() ?? return .None
+    let stack: Vec<u32> = []
+    let trace = f.a
+    while c.node(trace).op == 2 {
+        if stack.len() >= oath_kernel.CAP { return .None }
+        stack.push(c.d.progress(trace))
+        trace = c.node(trace).b
+    }
+    let end = c.d.progress(trace)
+    let empty = c.reduce(top,end)
+    let tail = c.component_eq(empty,left)
+    while stack.len() != 0 {
+        let id = stack.pop() ?? return .None
+        if !c.s.enter() { return .None }
+        c.s.depth -= 1
+        let p = c.transition_step(id) ?? return .None
+        let n = c.node(c.conclusion(p).b)
+        if c.node(n.a).op is 0 | 2 {
+            let step = c.reduce(top,c.conclusion(p).b)
+            let here = c.trans(p,step)
+            if c.node(n.a).op == 0 { tail = c.component_eq(here,left) }
+            else {
+                let more = c.lift_eq(here,projection)
+                tail = c.trans(more,tail)
+            }
+        } else {
+            let q = c.lift_eq(p,projection)
+            let law = c.specialize(project,10,n.a)
+            law = c.specialize(law,11,n.b)
+            law = c.specialize(law,12,n.c)
+            let no = c.d.field(left,n.b)
+            let low = c.reduce(top,no)
+            let a = c.conclusion(low).b
+            let b = c.conclusion(tail).b
+            let first = c.d.add(.Select(n.a,no,var))
+            let second = c.d.add(.Select(n.a,var,b))
+            let next = c.lift_eq(tail,first)
+            let stop = c.lift_eq(low,second)
+            let both = c.trans(next,stop)
+            let expand = c.trans(q,law)
+            tail = c.trans(expand,both)
+            if a == b {
+                let at = c.specialize(same,10,n.a)
+                let close = c.specialize(at,11,a)
+                tail = c.trans(tail,close)
+            }
+        }
+        if tail == 65535 { return .None }
+    }
+    .Some(tail)
+}
