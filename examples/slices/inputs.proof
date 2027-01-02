@@ -1,0 +1,38 @@
+import order
+import iteration
+import unsigned
+import capacity
+import sequences
+import run
+
+let one = run.yes;
+let two = fork(nil,one);
+let three = fork(nil,two);
+let tie = fork(one,fork(one,nil));
+let a = fork(one,fork(three,nil));
+let b = fork(one,fork(two,nil));
+let sample = fork(two,fork(one,fork(two,nil)));
+fn word(slot,x) = order.le(x,capacity.capacity(slot,iteration.thirty_two));
+fn length(slot,xs) = order.le(sequences.length(xs),capacity.capacity(slot,iteration.u64_bits));
+pred Key(slot,xs,key) = length(slot,xs) == nil && word(slot,key) == nil;
+
+lemma small(slot,inner,x) requires h: unsigned.Fits(slot,two,x);
+ensures word(slot,x) == nil; {
+    finish by unsigned.wider {w:two,v:iteration.thirty_two};
+}
+lemma short(slot,inner,xs) requires h: unsigned.Fits(slot,two,sequences.length(xs));
+ensures length(slot,xs) == nil; {
+    finish by unsigned.wider {w:two,v:iteration.u64_bits,x:sequences.length(xs)};
+}
+lemma pair(slot,inner) ensures Key(slot,tie,one) && word(slot,sequences.length(tie)) == nil; {
+    rewrite short {xs:tie} forward at goal;
+    rewrite small {x:one} forward at goal;
+    rewrite small {x:sequences.length(tie)} forward at goal;
+    finish by compute;
+}
+lemma words(slot,inner) ensures word(slot,one) == nil && word(slot,two) == nil && word(slot,three) == nil; {
+    rewrite small {x:one} forward at goal;
+    rewrite small {x:two} forward at goal;
+    rewrite small {x:three} forward at goal;
+    finish by compute;
+}

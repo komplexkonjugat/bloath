@@ -1,101 +1,234 @@
-import spec
+import prefix
+import order
+import addition
+import capacity
+import iteration
+import sequences
+import run
+import product
 
-// Each visit consumes one word. Hits so far plus the count of the
-// unexamined suffix is constant. The inequalities justify both increments.
-def Cursor -> Type { And(Nat,Nat) }
-def Remaining(xs: List<Nat>, s: Cursor) -> Nat {
-    length(Nat,drop(Nat,fst(s),xs))
-}
-def Counting(xs: List<Nat>, key: Nat, s: Cursor) -> Type {
-    let i = fst(s);
-    let hits = snd(s);
-    And(Le(hits,i),And(Le(i,length(Nat,xs)),hits + CountLT(drop(Nat,i,xs),key) == CountLT(xs,key)))
-}
-def CountResult(xs: List<Nat>, key: Nat, r: Nat) -> Type {
-    And(Le(r,Size(xs,key)),Holds(Always(xs,key)) -> r == CountLT(xs,key))
+// Count all hits, independently of order. An empty comparison
+// residual increments the count and a nonempty one skips this cell.
+fn inc(n) = fork(nil,n);
+fn add_hit(c,n) = select(c,inc(n),n);
+fn CountLT(slot,xs,key) = fold(xs,nil,t,add_hit(order.lt(left(left(t)),key),right(right(t))));
+fn FitsCount(slot,xs) = order.le(sequences.length(xs),capacity.capacity(slot,iteration.thirty_two));
+fn Cursor(i,hits) = fork(i,hits);
+fn Remaining(xs,s) = sequences.length(prefix.drop(left(s),xs));
+fn total(slot,xs,key,i,hits) = addition.add(hits,CountLT(slot,prefix.drop(i,xs),key));
+pred Counting(slot,xs,key,s) = order.Le(right(s),left(s)) && order.Le(left(s),sequences.length(xs)) &&
+    total(slot,xs,key,left(s),right(s)) == CountLT(slot,xs,key);
+pred CountResult(slot,xs,key,r) = order.Le(r,sequences.length(xs)) && sequences.length(r) == CountLT(slot,xs,key);
+pred Returns(slot,xs,key,t) = run.normal(t) == run.yes && CountResult(slot,xs,key,run.value(t));
+
+lemma pop_word(slot,i,xs) requires h: order.Lt(i,sequences.length(xs));
+ensures prefix.drop(i,xs) == fork(prefix.read32(xs,i),prefix.drop(inc(i),xs)); { finish by prefix.readable; }
+lemma drop_all(slot,xs) ensures prefix.drop(sequences.length(xs),xs) == nil; {
+    rewrite iteration.canonical_index {n:xs,i:xs} forward at lhs;
+    finish by order.le_refl {a:xs};
 }
 
-theorem pop_word(i: Nat) -> forall(xs: List<Nat>) -> Lt(i,length(Nat,xs)) ->
-    drop(Nat,i,xs) == Link(Nat,read32(xs,i),drop(Nat,Succ(i),xs)) {
-    induction i {
-        Zero => fn(xs) => induction xs {
-            Empty => fn(h) => void(Empty(Nat) == Link(Nat,0,Empty(Nat)),h)
-            Link(_,_,_) => fn(_) => refl
+lemma count_head(slot,inner,x,r,key)
+ensures CountLT(slot,fork(x,r),key) == add_hit(order.lt(x,key),CountLT(slot,r,key)); {
+    have a: left(left(fork(fork(x,r),fork(CountLT(slot,x,key),CountLT(slot,r,key))))) == x by compute;
+    have b: right(right(fork(fork(x,r),fork(CountLT(slot,x,key),CountLT(slot,r,key))))) == CountLT(slot,r,key) by compute;
+    calc step {
+        from CountLT(slot,fork(x,r),key);
+        == add_hit(order.lt(left(left(fork(fork(x,r),fork(CountLT(slot,x,key),CountLT(slot,r,key))))),key),
+            right(right(fork(fork(x,r),fork(CountLT(slot,x,key),CountLT(slot,r,key)))))) by compute;
+        == add_hit(order.lt(x,key),CountLT(slot,r,key)) by congr using [a,b];
+    }
+    finish by step;
+}
+
+lemma finish_count(slot,inner,xs,key,s) requires inv: Counting(slot,xs,key,s);
+requires stop: order.Le(sequences.length(xs),left(s));
+ensures Returns(slot,xs,key,run.returned(right(s))); {
+    have bound: order.Le(right(s),sequences.length(xs)) by
+        order.le_trans {a:right(s),b:left(s),c:sequences.length(xs)};
+    have end: prefix.drop(left(s),xs) == nil by order.le_trans {a:xs,b:sequences.length(xs),c:left(s)}
+        where { ab by order.le_add {a:xs,b:nil}; };
+    have zero: CountLT(slot,nil,key) == nil by compute;
+    have eq: total(slot,xs,key,left(s),right(s)) == CountLT(slot,xs,key) by logic;
+    have count: sequences.length(right(s)) == CountLT(slot,xs,key) by {
+        rewrite eq backward at rhs;
+        rewrite end forward at rhs;
+        rewrite zero forward at rhs;
+        finish by refl;
+    };
+    have value: run.value(run.returned(right(s))) == right(s) by compute;
+    rewrite value forward at goal;
+    finish by congr using [bound,count];
+}
+
+fn test(xs,key,i) = order.lt(prefix.read32(xs,i),key);
+fn next(xs,key,s) = Cursor(inc(left(s)),add_hit(test(xs,key,left(s)),right(s)));
+fn fits(slot,n) = run.neg(order.le(n,capacity.capacity(slot,iteration.thirty_two)));
+fn next_index(slot,i,hits,more) = run.guard(fits(slot,inc(i)),product.apply(more,Cursor(inc(i),hits),nil));
+fn test_word(slot,xs,key,s,more) = select(test(xs,key,left(s)),
+    run.guard(fits(slot,inc(right(s))),next_index(slot,left(s),inc(right(s)),more)),
+    next_index(slot,left(s),right(s),more));
+fn count_step(slot,xs,key,s,more) = select(order.lt(left(s),sequences.length(xs)),
+    select(order.lt(left(s),sequences.length(xs)),test_word(slot,xs,key,s,more),run.fault),run.returned(right(s)));
+
+lemma move_hit(slot,c,h,r)
+ensures addition.add(add_hit(c,h),r) == addition.add(h,add_hit(c,r)); {
+    induction c {
+        nil => {
+            have a: add_hit(c,r) == inc(r) by compute;
+            rewrite a forward at rhs;
+            rewrite addition.add_succ {a:h,b:r} forward at rhs;
+            finish by compute;
         }
-        Succ(j,ih) => fn(xs) => induction xs {
-            Empty => fn(h) => void(drop(Nat,Succ(j),Empty(Nat)) ==
-                Link(Nat,read32(Empty(Nat),Succ(j)),drop(Nat,Succ(Succ(j)),Empty(Nat))),h)
-            Link(_,ys,_) => ih(ys)
+        fork(x,k) => {
+            have a: add_hit(c,r) == r by compute;
+            rewrite a forward at rhs;
+            finish by compute;
         }
     }
 }
-theorem drop_all(xs: List<Nat>) -> drop(Nat,length(Nat,xs),xs) == Empty(Nat) {
-    induction xs { Empty => refl Link(_,_,ih) => ih }
-}
-theorem finish_count(xs: List<Nat>, key: Nat, s: Cursor, inv: Counting(xs,key,s),
-                     stop: Fails(lt(fst(s),length(Nat,xs)))) ->
-    Returns(CountResult(xs,key),returned(snd(s))) {
-    let i = fst(s);
-    let hits = snd(s);
-    let n = length(Nat,xs);
-    let done = le_antisym(i,n,fst(snd(inv)),not_lt(i,n,stop));
-    let empty = trans(cong(fn(j: Nat) => drop(Nat,j,xs),done),drop_all(xs));
-    let zero = cong(fn(ys: List<Nat>) => CountLT(ys,key),empty);
-    let total = trans(cong(add(hits),zero),add_zero(hits));
-    pair(refl,pair(le_trans(hits,i,n,fst(inv),fst(snd(inv))),fn(_) => trans(symm(total),snd(snd(inv)))))
+
+lemma bump_le(slot,c,h) ensures order.Le(add_hit(c,h),inc(h)); {
+    induction c {
+        nil => {
+            have a: add_hit(c,h) == inc(h) by compute;
+            rewrite a forward at lhs;
+            finish by order.le_refl {a:inc(h)};
+        }
+        fork(x,k) => {
+            have a: add_hit(c,h) == h by compute;
+            rewrite a forward at lhs;
+            finish by order.le_next {a:h};
+        }
+    }
 }
 
-def next_index(i: Nat, hits: Nat, more: Cursor -> machine.Run) -> machine.Run {
-    guard(le(i+1,capacity(32)),more(pair(i+1,hits)))
-}
-def test_word(xs: List<Nat>, key: Nat, s: Cursor, more: Cursor -> machine.Run) -> machine.Run {
-    let i = fst(s);
-    let hits = snd(s);
-    branch(lt(read32(xs,i),key),guard(le(hits+1,capacity(32)),next_index(i,hits+1,more)),next_index(i,hits,more))
-}
-def count_step(xs: List<Nat>, key: Nat, s: Cursor, more: Cursor -> machine.Run) -> machine.Run {
-    let test = lt(fst(s),length(Nat,xs));
-    branch(test,guard(test,test_word(xs,key,s,more)),returned(snd(s)))
+lemma monotone(slot,i,h) requires a: order.Le(h,i); ensures order.Le(inc(h),inc(i)); {
+    rewrite order.drop_heads {a:h,b:i,x:nil,y:nil} forward at lhs;
+    finish by a;
 }
 
-theorem consume(xs: List<Nat>, key: Nat, fit: Holds(FitsCount(xs,key)), s: Cursor,
-                more: Cursor -> machine.Run, inv: Counting(xs,key,s),
-                resume: Resume(Cursor,Counting(xs,key),Remaining(xs),CountResult(xs,key),s,more),
-                go: Lt(fst(s),length(Nat,xs))) -> Returns(CountResult(xs,key),test_word(xs,key,s,more)) {
-    let i = fst(s);
-    let hits = snd(s);
-    let n = length(Nat,xs);
-    let x = read32(xs,i);
-    let ys = drop(Nat,i+1,xs);
-    let p = fn(v: Nat) => lt(v,key);
-    let head: drop(Nat,i,xs) == Link(Nat,x,ys) = rw(add_one(i),pop_word(i,xs,go));
-    let fewer = cong(length(Nat),head);
-    let decrease: Lt(length(Nat,ys),length(Nat,drop(Nat,i,xs))) =
-        rw(fewer,le_refl(Succ(length(Nat,ys))));
-    let eq = trans(symm(cong(fn(zs: List<Nat>) => hits + CountLT(zs,key),head)),snd(snd(inv)));
-    let next = increment(i,n,go);
-    let safe = le_trans(i+1,n,capacity(32),next,fit);
-    let bound = plus_mono(hits,1,i,1,fst(inv),refl);
-    let P = CountResult(xs,key);
-    let continue: forall(k: Nat) -> Le(k,i+1) -> k + CountLT(ys,key) == CountLT(xs,key) ->
-            Returns(P,next_index(i,k,more)) =
-        fn(k,b,total) => visit_guard(P,le(i+1,capacity(32)),more(pair(i+1,k)),safe,
-            resume(pair(i+1,k),pair(b,pair(next,total)),decrease));
-    visit_branch(P,p(x),guard(le(hits+1,capacity(32)),next_index(i,hits+1,more)),next_index(i,hits,more),
-        fn(yes) => visit_guard(P,le(hits+1,capacity(32)),next_index(i,hits+1,more),
-            le_trans(hits+1,i+1,capacity(32),bound,safe),
-            continue(hits+1,bound,trans(add_assoc(hits,1,CountLT(ys,key)),
-                trans(cong(add(hits),symm(cong(length(Nat),keep(Nat,p,x,ys,yes)))),eq)))),
-        fn(no) => continue(hits,le_trans(hits,i,i+1,fst(inv),le_add(i,1)),
-            trans(cong(add(hits),symm(cong(length(Nat),skip(Nat,p,x,ys,no)))),eq)))
+lemma advance(slot,inner,xs,key,s) requires inv: Counting(slot,xs,key,s);
+requires go: order.Lt(left(s),sequences.length(xs));
+ensures Counting(slot,xs,key,next(xs,key,s)) && order.Lt(Remaining(xs,next(xs,key,s)),Remaining(xs,s)); {
+    have a: left(next(xs,key,s)) == inc(left(s)) by compute;
+    have b: right(next(xs,key,s)) == add_hit(test(xs,key,left(s)),right(s)) by compute;
+    have words: prefix.drop(left(s),xs) == fork(prefix.read32(xs,left(s)),prefix.drop(inc(left(s)),xs))
+        by pop_word {i:left(s)};
+    have bound: order.Le(add_hit(test(xs,key,left(s)),right(s)),inc(left(s))) by
+        order.le_trans {a:add_hit(test(xs,key,left(s)),right(s)),b:inc(right(s)),c:inc(left(s))} where {
+            ab by bump_le {c:test(xs,key,left(s)),h:right(s)};
+            bc by monotone {i:left(s),h:right(s)};
+        };
+    have eq: total(slot,xs,key,left(s),right(s)) == CountLT(slot,xs,key) by logic;
+    have same: total(slot,xs,key,inc(left(s)),add_hit(test(xs,key,left(s)),right(s))) == CountLT(slot,xs,key) by {
+        rewrite eq backward at rhs;
+        rewrite words forward at rhs;
+        rewrite count_head {x:prefix.read32(xs,left(s)),r:prefix.drop(inc(left(s)),xs)} forward at rhs;
+        finish by move_hit {c:test(xs,key,left(s)),h:right(s),r:CountLT(slot,prefix.drop(inc(left(s)),xs),key)};
+    };
+    have less: order.Lt(sequences.length(prefix.drop(inc(left(s)),xs)),Remaining(xs,s)) by {
+        have dec: Remaining(xs,s) == inc(sequences.length(prefix.drop(inc(left(s)),xs))) by {
+            rewrite words forward at lhs;
+            finish by compute;
+        };
+        rewrite dec forward at lhs;
+        finish by order.le_refl {a:inc(sequences.length(prefix.drop(inc(left(s)),xs)))};
+    };
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by congr using [bound,go,same,less];
 }
-theorem count_progress(xs: List<Nat>, key: Nat, fit: Holds(FitsCount(xs,key))) ->
-    Progress(Cursor,Counting(xs,key),Remaining(xs),CountResult(xs,key),count_step(xs,key)) {
-    fn(s,more,inv,resume) =>
-    let P = CountResult(xs,key);
-    let test = lt(fst(s),length(Nat,xs));
-    let body = test_word(xs,key,s,more);
-    visit_branch(P,test,guard(test,body),returned(snd(s)),
-        fn(go) => visit_guard(P,test,body,go,consume(xs,key,fit,s,more,inv,resume,go)),
-        fn(stop) => finish_count(xs,key,s,inv,stop))
+
+lemma lookup(slot,inner,outer,c,i,h,more)
+ensures select(c,product.apply(more,Cursor(inc(i),inc(h)),nil),product.apply(more,Cursor(inc(i),h),nil)) ==
+    product.apply(more,Cursor(inc(i),add_hit(c,h)),nil); {
+    induction c {
+        nil => {
+            have a: add_hit(c,h) == inc(h) by compute;
+            rewrite a forward at rhs;
+            finish by compute;
+        }
+        fork(x,k) => {
+            have a: add_hit(c,h) == h by compute;
+            rewrite a forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma read_word(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+requires fit: FitsCount(slot,xs) == nil; requires go: order.Lt(left(s),sequences.length(xs));
+ensures test_word(slot,xs,key,s,more) == product.apply(more,next(xs,key,s),nil); {
+    have safe: order.Le(inc(left(s)),capacity.capacity(slot,iteration.thirty_two)) by
+        order.le_trans {a:inc(left(s)),b:sequences.length(xs),c:capacity.capacity(slot,iteration.thirty_two)};
+    have hits: order.Le(inc(right(s)),capacity.capacity(slot,iteration.thirty_two)) by
+        order.le_trans {a:inc(right(s)),b:inc(left(s)),c:capacity.capacity(slot,iteration.thirty_two)}
+            where { ab by monotone {h:right(s),i:left(s)}; };
+    have x: next_index(slot,left(s),inc(right(s)),more) == product.apply(more,Cursor(inc(left(s)),inc(right(s))),nil)
+        by { rewrite safe forward at lhs; finish by compute; };
+    have y: next_index(slot,left(s),right(s),more) == product.apply(more,Cursor(inc(left(s)),right(s)),nil)
+        by { rewrite safe forward at lhs; finish by compute; };
+    have z: run.guard(fits(slot,inc(right(s))),next_index(slot,left(s),inc(right(s)),more)) ==
+        next_index(slot,left(s),inc(right(s)),more) by {
+        rewrite hits forward at lhs;
+        rewrite x forward at goal;
+        finish by compute;
+    };
+    rewrite z forward at lhs;
+    rewrite x forward at lhs;
+    rewrite y forward at lhs;
+    rewrite lookup {c:test(xs,key,left(s)),i:left(s),h:right(s)} forward at lhs;
+    finish by compute;
+}
+
+// Restrict the continuation to a smaller suffix satisfying Counting.
+// The same obligation covers both the hit and skip branches.
+fn issue(slot,xs,key,s,t) = iteration.all(order.le(right(t),left(t)),
+    iteration.all(order.le(left(t),sequences.length(xs)),
+    iteration.all(run.neg(prefix.same(total(slot,xs,key,left(t),right(t)),CountLT(slot,xs,key))),
+        order.lt(Remaining(xs,t),Remaining(xs,s)))));
+pred Resume(slot,xs,key,s,more,t) = prefix.Resume(issue(slot,xs,key,s,t),product.apply(more,t,nil),
+    sequences.length(xs),CountLT(slot,xs,key));
+lemma ready(slot,inner,xs,key,s,t)
+requires child: Counting(slot,xs,key,t) && order.Lt(Remaining(xs,t),Remaining(xs,s));
+ensures issue(slot,xs,key,s,t) == nil; {
+    have a: order.Le(right(t),left(t)) by logic;
+    have b: order.Le(left(t),sequences.length(xs)) by logic;
+    have c: total(slot,xs,key,left(t),right(t)) == CountLT(slot,xs,key) by logic;
+    have d: order.Lt(Remaining(xs,t),Remaining(xs,s)) by logic;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    rewrite d forward at lhs;
+    rewrite order.le_refl {a:CountLT(slot,xs,key)} forward at lhs;
+    finish by compute;
+}
+lemma consume(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+requires fit: FitsCount(slot,xs) == nil; requires go: order.Lt(left(s),sequences.length(xs));
+requires resume: Resume(slot,xs,key,s,more,next(xs,key,s));
+ensures Returns(slot,xs,key,test_word(slot,xs,key,s,more)); {
+    rewrite read_word forward at goal;
+    finish by prefix.resume_at {c:issue(slot,xs,key,s,next(xs,key,s)),t:product.apply(more,next(xs,key,s),nil),
+        b:sequences.length(xs),v:CountLT(slot,xs,key)} where {
+        ready by ready {t:next(xs,key,s)} where { child by advance; };
+    };
+}
+lemma count_progress(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+requires fit: FitsCount(slot,xs) == nil; requires go: order.Lt(left(s),sequences.length(xs));
+requires resume: Resume(slot,xs,key,s,more,next(xs,key,s));
+ensures Returns(slot,xs,key,count_step(slot,xs,key,s,more)); {
+    have eq: count_step(slot,xs,key,s,more) == test_word(slot,xs,key,s,more) by {
+        rewrite go forward at lhs;
+        finish by compute;
+    };
+    rewrite eq forward at goal;
+    finish by consume;
+}
+
+lemma done(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+requires stop: order.Le(sequences.length(xs),left(s)); ensures Returns(slot,xs,key,count_step(slot,xs,key,s,more)); {
+    rewrite order.fail_lt {a:left(s),b:sequences.length(xs),x:select(order.lt(left(s),sequences.length(xs)),
+        test_word(slot,xs,key,s,more),run.fault),y:run.returned(right(s))} forward at goal;
+    finish by finish_count;
 }
