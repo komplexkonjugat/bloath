@@ -3,6 +3,7 @@
 /// all simultaneous transfers and the step ancestry when reducing a loop.
 namespace oath
 
+@derive(Copy)
 struct VisitReader { pos: u64 = 0 }
 
 fn VisitReader.take(mut r: VisitReader, t: Trace) -> Event fails { Problem } {
@@ -38,6 +39,12 @@ fn VisitReader.arithmetic(mut r: VisitReader, t: Trace, op: compiler.BirBinOp, x
     }
     if (!inferred && blood.codec.pack(actual) != blood.codec.pack(op)) || a != x { fail bad }
     (v,y)
+}
+
+fn VisitReader.increment(mut r: VisitReader, t: Trace, value: u64, stride: u64) -> u64 fails { Problem } {
+    let (result,amount) = r.arithmetic(t,.IntAddChecked,value)?
+    if !t.constant(amount,stride) { fail Problem { why: "unexpected loop stride" } }
+    result
 }
 
 fn VisitReader.edge(mut r: VisitReader, t: Trace, step: u64, size: u64, enter: bool = false)

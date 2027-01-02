@@ -1,7 +1,6 @@
 import run
 import iteration
 import order
-import addition
 import product
 import words
 

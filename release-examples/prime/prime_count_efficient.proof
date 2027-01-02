@@ -1,17 +1,43 @@
-import agreement
+import odd_loop
 import candidates
 import counting
+import bounds
+import packed_rows
+import coordinates
+import odd_count
+import strike
+
+attach increment { finish by bounds.increment_ok; }
+attach square { finish by bounds.square_ok; }
+attach advance {
+    finish by bounds.decreases {j:bounds.inc(i)} where { step by bounds.next_lt; };
+}
+attach divisor {
+    rewrite bounds.drop {x:nil,y:bounds.inc(bounds.nat(i))} forward at lhs;
+    finish by bounds.zero_le {x:bounds.inc(bounds.nat(i))};
+}
+attach row_start { finish by packed_rows.first_multiple; }
+attach row_step { finish by packed_rows.next_at {h:nil}; }
+attach row_odd { finish by packed_rows.multiple_odd; }
+attach candidate_odd { finish by packed_rows.odd_at_ok; }
+attach candidate_step { finish by packed_rows.odd_at_next {h:nil}; }
+attach offset { finish by coordinates.pos_ok; }
+attach address { finish by coordinates.addr_ok; }
+attach advance_odd { finish by odd_count.next_odd_ok; }
+attach stride { finish by odd_count.stride_safe; }
+attach progress { finish by strike.stride_up; }
+attach transfer { finish by strike.row_transition {h:nil}; }
 
 // Use the separate trial and packed visit counts. Each side must
 // terminate before removing its outer input check.
 attach entry {
     have same: counting.EqualRuns(candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),
-        agreement.compiled(slot,inner,outer,frame,depth,index,n,agreement.read_op,agreement.write_op,
-            counting.packed_visits(slot,n))) by agreement.agreement {
-        other:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n))
-    } where { ok by candidates.trial_total; };
+        odd_loop.packed_run(slot,inner,outer,frame,depth,index,n,counting.packed_visits(slot,n)))
+        by counting.compare {
+            a:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),
+            b:odd_loop.packed_run(slot,inner,outer,frame,depth,index,n,counting.packed_visits(slot,n))
+        } where { x by candidates.trial_total; y by odd_loop.packed_total; };
     finish by counting.remove_guards {i:counting.trial_visits(n),j:counting.packed_visits(slot,n),
         a:candidates.trial_body(slot,inner,outer,n,counting.trial_visits(n)),
-        b:agreement.body(slot,inner,outer,frame,depth,index,n,agreement.read_op,agreement.write_op,
-            counting.packed_visits(slot,n))};
+        b:odd_loop.packed_body(slot,inner,outer,frame,depth,index,n,counting.packed_visits(slot,n))};
 }

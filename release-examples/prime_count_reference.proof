@@ -2,6 +2,16 @@ import bounds
 import counting
 import candidates
 
+attach increment { finish by bounds.increment_ok; }
+attach square { finish by bounds.square_ok; }
+attach advance {
+    finish by bounds.decreases {j:bounds.inc(i)} where { step by bounds.next_lt; };
+}
+attach divisor {
+    rewrite bounds.drop {x:nil,y:bounds.inc(bounds.nat(i))} forward at lhs;
+    finish by bounds.zero_le {x:bounds.inc(bounds.nat(i))};
+}
+
 // EqualRuns requires both normal returns, even for the reference itself.
 attach entry {
     have ok: counting.Finite(slot,inner,outer,frame,n,

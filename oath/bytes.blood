@@ -1,4 +1,4 @@
-/// Fixed word arrays are private values in a single Report frame. Their
+/// Fixed word arrays are private values in a single entry frame. Their
 /// length comes from the type table. Every symbolic update produces a new
 /// array value, so earlier loads and sibling branch frames keep their view.
 namespace oath
@@ -29,9 +29,9 @@ priv fn owns_arrays(m: compiler.BirModule) -> bool {
         row.function.reg_types.any(|ty| array_length(m,ty) is .Some))
 }
 
-priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
+priv fn check_owned(image: WireImage, size: u64, library: bool) fails { Problem } {
     let m = image.wire.module
-    let bad = Problem { why: "expected one plain Report frame with local fixed arrays" }
+    let bad = Problem { why: "expected one plain entry frame with local fixed arrays" }
     if m.functions.len() != 1 || m.entry != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
        m.uses_arena || m.uses_process || m.consts.len() != 0 || m.baked.len() != 0 || m.types.len() > 8 ||
        m.structs.len() != 0 || m.enums.len() != 0 || !compact_size(size) { fail bad }
@@ -44,7 +44,8 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
         } else { let _ = width(m,i.to_u32())? }
         for j in 0..i { if m.types[i] == m.types[j] { fail bad } }
     }
-    if image.frames.len() != 1 || image.wire.entry_abi != .Report || image.wire.arena_capacity_bytes != 0 { fail bad }
+    let abi = if library { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
+    if image.frames.len() != 1 || image.wire.entry_abi != abi || image.wire.arena_capacity_bytes != 0 { fail bad }
     let fx = image.frames[0].effects
     if fx.loans != 0 || !plain_effects(f,fx) || f.blocks.len() > 64 ||
         f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > (if flags { 8 } else { 2 }) ||

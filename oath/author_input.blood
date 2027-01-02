@@ -87,7 +87,7 @@ fn starter(job: oath.declarative.Linked, view: oath.declarative.Display) -> str 
     for site in view.sites { out.push("// ${site.replace("\n","\n// ")}\n") }
     for (role,_) in job.checks {
         for param in role.params { out.push("// ${param.name.text}: ${param.sort}\n") }
-        out.push("// ${role.claim}\nattach ${role.name} { finish by ?${role.name}; }\n")
+        out.push("// ${role.claim.replace("\n","\n// ")}\nattach ${role.name} { finish by ?${role.name}; }\n")
     }
     out.push("attach ${job.role.name} {\n")
     for i in 0..job.role.sites.len() {
@@ -95,7 +95,7 @@ fn starter(job: oath.declarative.Linked, view: oath.declarative.Display) -> str 
         let quote = site.quoted.text.replace("`","``")
         out.push("    summarize ${site.side}.${site.kind} `$quote` as loop$i by ?summary$i;\n")
     }
-    out.push("    // ${job.role.claim}\n    finish by ?entry;\n}\n")
+    out.push("    // ${job.role.claim.replace("\n","\n    // ")}\n    finish by ?entry;\n}\n")
     let _ = oath.declarative.parse(out)?
     out
 }

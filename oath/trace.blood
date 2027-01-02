@@ -365,7 +365,7 @@ fn trace(p: Program, machine_words: bool = false) -> Trace fails { Problem } {
     if p.entry_only && !machine_words { fail Problem { why: "unsupported non-scalar reference comparison" } }
     if !compact_size(p.module.bytes.len()) { fail Problem { why: "oversized compact BIR" } }
     let image = report_image(p)?
-    if !p.views && owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }
+    if !p.views && owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len(),p.entry_only)? }
     if !machine_words && image.wire.module.types.any(|ty| ty is .Scalar { scalar: .I8 | .I16 | .I32 }) {
         fail Problem { why: "unsupported BIR type; expected (), bool, u8/u16/u32/u64 or i64" }
     }
