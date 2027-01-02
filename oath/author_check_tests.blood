@@ -1,0 +1,50 @@
+namespace oath
+
+@timeout(secs: 120)
+test "native check leaves unmarked packages and global flags to Blood until verification is selected" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-stock-check")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/ordinary"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write_atomic("$root/package.blood","Package { name: \"ordinary\" }\n")?
+    let file = "$root/main.blood"
+    let marked = "$MODS { mods & settings.CTRL }
+        pub fn main() -> u8 { carbon_mods(3).to_u8() }"
+    let ordinary = marked.replace("@oath ","")
+    std.sys.Fs.write_atomic(file,ordinary)?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    std.sys.in_dir(mut cmd,root)
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_CACHE_DIR=$dir/cache","BLOOD_DB=$dir/db"])
+    let cases: Vec<Vec<str>> = [["check"],["check","--all-errors"],["--db","$dir/other","check","."]]
+    for args in cases {
+        cmd.args = args.clone()
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 0 } && out.stdout.trim() == "ok: check"
+    }
+    assert std.sys.Fs.exists("$dir/other")?
+    cmd.args = ["check","--json"]
+    let checked = std.sys.Process.run_status(cmd)?
+    let doc = std.json.Value.parse(checked.stdout)?
+    assert checked.status is .Code { code: 0 } && doc.get("stage")?.as_str() == .Some("check")
+    assert doc.get("ok")?.as_bool() == .Some(true)
+    cmd.args = ["check","--native"]
+    assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 }
+    cmd.args = ["check"]
+    std.sys.Fs.write_atomic(file,ordinary.replace("carbon_mods(3).to_u8()","\"not_a_u8\""))?
+    let bad = std.sys.Process.run_status(cmd)?
+    assert bad.status is .Code { code: 1 } && bad.stderr.contains("type_mismatch")
+    std.sys.Fs.write_atomic(file,marked.replace("@oath","@oath(0)"))?
+    let malformed = std.sys.Process.run_status(cmd)?
+    assert malformed.status is .Code { code: 1 } && malformed.stderr.contains("write @oath without arguments")
+    std.sys.Fs.write_atomic(file,marked)?
+    cmd.args = ["--json","check","."]
+    let native = std.sys.Process.run_status(cmd)?
+    assert native.status is .Code { code: 0 }
+    assert std.json.Value.parse(native.stdout)?.get("targets")?.at(0)?.get("verdict")?.as_str() == .Some("PROVED")
+    std.sys.Fs.write_atomic(file,ordinary)?
+    std.sys.Fs.write_atomic("$root/oath.lock","invalid")?
+    assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 }
+}

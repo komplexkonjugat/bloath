@@ -647,16 +647,22 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
-    // Blood permits global format flags before check. Keep those requests
-    // on exactly the same consumer as `check PATH --json`.
-    if args.len() > 0 && args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check" {
-        let prefix: Vec<str> = ["check"]
+    // Keep the original argument order for Blood. The verification parsers
+    // expect the verb first, including when a global flag precedes it.
+    if args.len() > 0 && (args[0] == "check" ||
+       args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check") {
+        let check: Vec<str> = ["check"]
         let verb = false
         for arg in args {
             if !verb && arg == "check" { verb = true; continue }
-            prefix.push(arg.clone())
+            check.push(arg.clone())
         }
-        args = move prefix
+        if author_route(check) {
+            if author_command(check) is .Some(code) { return code }
+        } else if check_command(check) is .Some(code) {
+            return code
+        }
+        return blood.drive.cli_entry(args)
     }
     if args.len() >= 3 && args[0] == "diagnose" && args[1] == "--json-version" && args[2] == "1" {
         let request: Vec<str> = ["diagnose"]
@@ -668,10 +674,6 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
-    if args.len() > 0 && args[0] == "check" {
-        if check_command(args) is .Some(code) { return code }
-        return blood.drive.cli_entry(args)
-    }
     if args.len() > 0 && args[0] == "equiv" { return equiv_command(args) }
     if version_request(args) {
         std.sys.Stdio.write_out(version(args.len() == 2)) ?? return 2

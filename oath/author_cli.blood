@@ -31,6 +31,7 @@ struct AuthorRequest {
     evidence: Option<str> = .None
     deterministic: bool = false
     search_limit: u64 = oath_kernel.WORK_CAP
+    implicit_check: bool = false
     safety: bool = false
     costs: bool = false
     dump: bool = false
@@ -60,6 +61,16 @@ fn author_route(args: Vec<str>) -> bool {
 
 fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
     if !author_route(args) { return .None }
+    // Let Blood account for global flag operands. Only a stock invocation
+    // with at most one path can leave the choice of checker to discovery.
+    if args[0] == "check" && (try blood.drive.parse_args(args,"",.Compact)) is .Ok(inv) &&
+       inv.cmd is .Check { names } && names.len() <= 1 {
+        let path = names.get_cloned(0) ?? "."
+        if path != "" && !path.ends_with(".proof") && !path.ends_with(".oath") &&
+           (std.path.file_name_in(std.path.host_flavor(),path) ?? "") != "oath.lock" {
+            return .Some(AuthorRequest { op: "check", path, implicit_check: true, json: inv.format is .Json })
+        }
+    }
     let r = AuthorRequest { op: args[0].clone() }
     let flags = Set.new<str>()
     let paths: Vec<str> = []
@@ -193,22 +204,23 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
     AuthorReport { text, code }
 }
 
-fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
+fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
     if r.op == "emit" {
         let dir = blood.drive_core.scratch_work_dir("bloath-emit") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let tool = Compiler.open(dir)?
-        return r.emit(mut tool,dir)?
+        return .Some(r.emit(mut tool,dir)?)
     }
     let requests = r.requests()?
-    if requests.len() > 1 { return r.batch(requests) }
+    if requests.len() == 0 { return .None }
+    if requests.len() > 1 { return .Some(r.batch(requests)) }
     let one = requests[0]
     let a = one.input()?
-    if one.counter { return one.consumer_replay(a)? }
+    if one.counter { return .Some(one.consumer_replay(a)?) }
     let (s,view) = one.evaluate(move a)?
-    one.report(s,view)
+    .Some(one.report(s,view))
 }
 
 fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declarative.Snapshot,oath.declarative.Display)
@@ -276,7 +288,7 @@ pub fn author_command(args: Vec<str>) -> Option<u8>
         std.sys.Stdio.write_err_bytes("UNKNOWN  invalid arguments for ${args[0]}\n$AUTHOR_USAGE") ?? ()
         return .Some(2)
     }
-    let out = try { r.run()? } catch {
+    let out = try { r.run()? ?? return .None } catch {
         Problem { why } => r.failure(author_error("reconstruct",why))
         oath.declarative.Diagnostic { at, code, message } => r.failure(oath.declarative.Diagnostic { at, code, message })
     }
