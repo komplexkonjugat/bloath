@@ -23,6 +23,7 @@ struct ProofRequest {
     json: bool = false
     budget: u64 = oath_kernel.WORK_CAP
     pinned: bool = false
+    budget_set: bool = false
 }
 
 fn request(raw: Vec<str>) -> Option<ProofRequest> {
@@ -51,10 +52,12 @@ fn request(raw: Vec<str>) -> Option<ProofRequest> {
                 r.out = move out
             }
             "--budget" => {
-                if action == "goals" || r.budget != oath_kernel.WORK_CAP || i == raw.len() { return .None }
+                if action == "goals" || r.budget_set || i == raw.len() { return .None }
+                r.budget_set = true
                 let text = raw[i]
                 i += 1
                 if text == "0" { r.pinned = true; continue }
+                if action == "check" { return .None }
                 let n = text.parse_u64() ?? return .None
                 if n == 0 || n > oath_kernel.WORK_CAP { return .None }
                 r.budget = n
@@ -204,7 +207,8 @@ fn reject_text(r: ProofRequest, d: oath.declarative.Diagnostic) -> str {
 fn first_open(s: oath.declarative.Snapshot) -> oath.declarative.Diagnostic {
     for g in s.goals {
         if g.status != .Proved {
-            return oath.declarative.Diagnostic { at: g.at, code: g.code.clone(),
+            let code = if g.code == "" { status_name(g.status) } else { g.code.clone() }
+            return oath.declarative.Diagnostic { at: g.at, code,
                 message: "${g.need} ${g.detail}".trim() }
         }
     }
@@ -268,10 +272,17 @@ fn replay_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath
         fail problem("replay.refused","invalid consumer statements")
     let actual = law_subject_of(s.expected) ??
         fail problem("replay.refused","statement is not a closed native law")
+    // Enforce an explicit budget first: a small N must never pay the full
+    // WORK_CAP replay before refusing the certificate.
+    if !r.pinned && !oath.declarative.replay_pinned(statements.view_of(),actual,r.budget,
+                                                    evidence.view_of(),format) {
+        fail problem("replay.refused","fresh kernel replay refused the certificate at budget ${r.budget}")
+    }
     let bill = oath.declarative.replay_bill(statements.view_of(),actual,evidence.view_of(),format) ??
         fail problem("replay.refused","fresh kernel replay refused the certificate")
     let budget = if r.pinned { bill.ticks } else { r.budget }
-    if !oath.declarative.replay_pinned(statements.view_of(),actual,budget,evidence.view_of(),format) {
+    if r.pinned && !oath.declarative.replay_pinned(statements.view_of(),actual,budget,
+                                                   evidence.view_of(),format) {
         fail problem("replay.refused","fresh kernel replay refused the certificate at budget $budget")
     }
     let report = Report { verdict: "REPLAYED", action: "replay", file: r.file.clone(),
