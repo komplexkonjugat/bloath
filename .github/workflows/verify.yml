@@ -237,6 +237,6 @@ jobs:
           # Pin the complete native statement, including equal_runs and the admission witness.
           pin=d78c8f01772888b74a557fdab4fce305a2f1bfa5d3f7609b740efa6ffe18c5f9
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --native-okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
+            --okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --native-okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"
+            --okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"
