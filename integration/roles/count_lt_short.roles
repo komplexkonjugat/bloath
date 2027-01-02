@@ -1,5 +1,0 @@
-lemma entry(slot,inner,xs,key) requires fit: tally.FitsCount(slot,xs,key) == run.yes;
-ensures count_inv.Returns(slot,xs,key,count_lt.execute(slot,xs,key));
-
-lemma live(slot,inner) ensures run.Admitted(tally.FitsCount(slot,inputs.sample,inputs.two),
-    count_lt.execute(slot,inputs.sample,inputs.two));

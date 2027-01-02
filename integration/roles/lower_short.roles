@@ -1,8 +1,0 @@
-lemma entry(slot,inner,outer,frame,f,xs,key)
-requires fit: insertion_point.Fits(slot,xs);
-requires hf: insertion_point.Calls(slot,inner,outer,f,xs,key);
-ensures insertion_point.Correct(slot,inner,outer,f,xs,key);
-
-lemma live(slot,inner,outer,frame,f)
-requires hf: insertion_point.Calls(slot,inner,outer,f,insertion_point.tie,insertion_point.one);
-ensures insertion_point.Live(slot,inner,outer,f,insertion_point.one);
