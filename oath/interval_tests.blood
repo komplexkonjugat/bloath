@@ -1,56 +1,56 @@
 namespace oath
 
-priv fn interval_example() -> (str,PinnedComparison)
+priv fn interval_change(pinned: bool, old: str, new: str)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
-    fails { Problem, std.sys.IoError, std.Malformed }
+    fails { Problem, std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
 {
+    let temp = std.r#test.TempDir.with_prefix("oath-interval")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    let tool = test_compiler(root)?
     let dir = "release-examples/border"
-    let edge = std.sys.Fs.read_text("$dir/edges.blood")?
     let frame = std.sys.Fs.read_text("$dir/frame.blood")?
-    let reference = boundary_program(edge,"tiles.edges")?
-    let candidate = boundary_program(frame,"tiles.frame")?
-    let report = compile(edge,"tiles.edges")?
-    (frame,PinnedComparison { reference, candidate, oath_hash: admit_pin(report,.Some(5))?.signature().oath_hash })
-}
-
-priv fn interval_changes(frame: str, linked: PinnedComparison, pinned: bool)
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
-    fails { Problem, oath.declarative.Diagnostic }
-{
-    let file = if pinned { "release-examples/border/tiles.frame.proof" } else { "release-examples/border/frame.proof" }
-    let goal = if pinned { NativeGoal.Pinned(linked.clone()) } else { NativeGoal.Contract(linked.candidate.clone()) }
+    let candidate = tool.native_selected(frame,"$root/frame","tiles.frame",.Typed)?
+    let file = if pinned { "$dir/tiles.frame.proof" } else { "$dir/frame.proof" }
+    let goal = if pinned {
+        let edge = std.sys.Fs.read_text("$dir/edges.blood")?
+        let reference = tool.native_selected(edge,"$root/edges","tiles.edges",.Typed)?
+        let report = tool.native_selected(edge,"$root/pin","tiles.edges",.Report)?
+        let oath_hash = admit_pin(report,.Some(5))?.signature().oath_hash
+        NativeGoal.Pinned(PinnedComparison { reference, candidate, oath_hash })
+    } else { NativeGoal.Contract(move candidate) }
     let proof = visit_proof(goal,file)?
     let source = goal.lower()?
     let text = native_text(file)?
     let sources = oath.math.native_sources(file,text,false)?.sources
     let attachment = NativeAttachment { path: file, text, sources }
-    for (old,new) in [("side * side","side * n"),("n * n","n * side"),("1_000_000","999_999"),
-                      ("4 * (n + 1)","4 * (n + 2)")] {
-        let other = linked.clone()
-        other.candidate = boundary_program(frame.replace(old,new),"tiles.frame")?
-        let changed = if pinned { NativeGoal.Pinned(move other) } else { NativeGoal.Contract(move other.candidate) }
-        assert changed.replay(proof.artifact,proof.format) == .Unknown
-        assert (try changed.authorize_native(.Some(attachment.clone()))) is .Err
-        // Even with the original descriptor, the changed return equation,
-        // guard or postcondition must disagree with the old public claim.
-        if pinned && old == "1_000_000" {
-            let .Pinned(pair) = changed else { fail Problem { why: "missing comparison" } }
-            assert (try signed_interval(pair.reference,pair.candidate,true)) is .Err
-            continue
-        }
-        let job = changed.lower()?
-        job.subject = source.subject.clone()
-        let s = job.statement() ?? fail Problem { why: "missing changed statement" }
-        assert !s.linked(proof.artifact.statements.view_of())
+    let other = tool.native_selected(frame.replace(old,new),"$root/change","tiles.frame",.Typed)?
+    let changed = if goal is .Pinned(pair) {
+        let update = pair.clone()
+        update.candidate = move other
+        NativeGoal.Pinned(move update)
+    } else { NativeGoal.Contract(move other) }
+    assert changed.replay(proof.artifact,proof.format) == .Unknown
+    assert (try changed.authorize_native(.Some(move attachment))) is .Err
+    // Even with the original descriptor, the changed return equation,
+    // guard or postcondition must disagree with the old public claim.
+    if pinned && old == "1_000_000" {
+        let .Pinned(pair) = changed else { fail Problem { why: "missing comparison" } }
+        assert (try signed_interval(pair.reference,pair.candidate,true)) is .Err
+        return
     }
+    let job = changed.lower()?
+    job.subject = source.subject.clone()
+    let s = job.statement() ?? fail Problem { why: "missing changed statement" }
+    assert !s.linked(proof.artifact.statements.view_of())
 }
 
 @timeout(secs: 120)
-test "linked interval arithmetic binds every square, the domain and the return" provide {
+test "linked interval arithmetic validates the subtraction edit" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    let (frame,linked) = interval_example()?
-    let candidate = linked.candidate
+    let frame = std.sys.Fs.read_text("release-examples/border/frame.blood")?
+    let candidate = boundary_program(frame,"tiles.frame")?
     let site = opt_site("0.7.13") ?? fail Problem { why: "invalid subtraction site" }
     let tx = opt_transaction(candidate,OptOptions { sites: [site] })?
     assert tx.edits.len() == 1 && tx.edits[0].operation.before == "IntSubChecked" &&
@@ -59,14 +59,69 @@ test "linked interval arithmetic binds every square, the domain and the return" 
     let changed = tx.candidate.clone()
     changed[tx.edits[0].spans[0].start] = 27
     assert (try validate_batch(candidate.module.bytes.view_of(),changed.view_of(),tx.requests)) is .Err
-    interval_changes(frame,linked,false)?
 }
 
 @timeout(secs: 120)
-test "linked interval arithmetic checks the reference and the candidate postcondition" provide {
+test "linked interval arithmetic checks the reference contract" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    let (frame,linked) = interval_example()?
-    let _ = visit_proof(.Contract(linked.reference.clone()),"release-examples/border/edges.proof")?
-    interval_changes(frame,linked,true)?
+    let edge = std.sys.Fs.read_text("release-examples/border/edges.blood")?
+    let reference = boundary_program(edge,"tiles.edges")?
+    let _ = visit_proof(.Contract(move reference),"release-examples/border/edges.proof")?
+}
+
+@timeout(secs: 120)
+test "interval contract binds the outer square" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(false,"side * side","side * n")?
+}
+
+@timeout(secs: 120)
+test "interval contract binds the inner square" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(false,"n * n","n * side")?
+}
+
+@timeout(secs: 120)
+test "interval contract binds the upper limit" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(false,"1_000_000","999_999")?
+}
+
+@timeout(secs: 120)
+test "interval contract binds the postcondition" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(false,"4 * (n + 1)","4 * (n + 2)")?
+}
+
+@timeout(secs: 120)
+test "pinned interval binds the outer square" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(true,"side * side","side * n")?
+}
+
+@timeout(secs: 120)
+test "pinned interval binds the inner square" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(true,"n * n","n * side")?
+}
+
+@timeout(secs: 120)
+test "pinned interval binds the upper limit" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(true,"1_000_000","999_999")?
+}
+
+@timeout(secs: 120)
+test "pinned interval binds the candidate postcondition" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    interval_change(true,"4 * (n + 1)","4 * (n + 2)")?
 }
