@@ -132,9 +132,9 @@ also requires validation of the proposed change.
 | `UNKNOWN` | Reconstruction or proof failed, a limit was reached, or the request is unsupported. |
 | `CONDITIONAL` | A needed assumption remains. Treat the result as insufficient for an unconditional change. |
 
-Use **Evidence** only for the union `Admitted | Refused | Unknown`. Refer to
-a particular portable proof as a **certificate** and a particular reproduced
-violation as a **counterexample**. A refused certificate supplies no
+Use **Evidence** only for the union of **certificates** (`.okp` or `.okc`)
+and **counterexamples** (`.ocv`), as in fields such as `evidence_id` that
+can refer to either kind of artifact. A refused certificate supplies no
 counterexample. In a [native goal report](PROOFS.md#inspect-proof-costs),
 even a locally falsified expression may have unknown reachability.
 
