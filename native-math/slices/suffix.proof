@@ -90,7 +90,7 @@ ensures Returns(slot,a,b,run.returned(i)); {
 lemma join(slot,inner,a,b,j,v) requires fresh: Matched(slot,a,b,j);
 ensures Matched(slot,a,b,j) && nil == nil && v == v; { finish by logic; }
 
-lemma compare_words(slot,inner,outer,frame,a,b,i,more)
+lemma advance(slot,inner,outer,frame,a,b,i,more)
 requires fit: logic.Holds(prefix.FitsIndex(slot,a,b)); requires inv: Matched(slot,a,b,i);
 requires ha: order.Lt(i,sequences.length(a)); requires hb: order.Lt(i,sequences.length(b));
 requires same: equal(a,b,i) == run.yes;
@@ -119,6 +119,39 @@ ensures Matched(slot,a,b,inc(i)) && order.Lt(rest(slot,a,b,inc(i)),rest(slot,a,b
     rewrite next forward at goal;
     have fresh: Matched(slot,a,b,inc(i)) by extend;
     finish by join {j:inc(i),v:product.apply(more,inc(i),nil)};
+}
+
+fn issue(slot,a,b,i,j) = iteration.all(order.le(j,prefix.Shorter(a,b)),
+    iteration.all(run.neg(prefix.same(addition.add(j,rest(slot,a,b,j)),prefix.common(slot,a,b))),
+        order.lt(rest(slot,a,b,j),rest(slot,a,b,i))));
+pred Resume(slot,a,b,i,more,j) = prefix.Resume(issue(slot,a,b,i,j),product.apply(more,j,nil),
+    prefix.Shorter(a,b),prefix.FirstDiff(slot,a,b));
+lemma continued(slot,inner,outer,frame,a,b,i,more)
+requires step: Matched(slot,a,b,inc(i)) && order.Lt(rest(slot,a,b,inc(i)),rest(slot,a,b,i)) &&
+    compare_at(slot,a,b,i,more) == product.apply(more,inc(i),nil);
+requires resume: Resume(slot,a,b,i,more,inc(i));
+ensures Returns(slot,a,b,compare_at(slot,a,b,i,more)); {
+    have bound: order.Le(inc(i),prefix.Shorter(a,b)) by logic;
+    have eq: addition.add(inc(i),rest(slot,a,b,inc(i))) == prefix.common(slot,a,b) by logic;
+    have dec: order.Lt(rest(slot,a,b,inc(i)),rest(slot,a,b,i)) by logic;
+    have next: compare_at(slot,a,b,i,more) == product.apply(more,inc(i),nil) by logic;
+    have ready: issue(slot,a,b,i,inc(i)) == nil by {
+        rewrite bound forward at lhs;
+        rewrite eq forward at lhs;
+        rewrite dec forward at lhs;
+        rewrite order.le_refl {a:prefix.common(slot,a,b)} forward at lhs;
+        finish by compute;
+    };
+    rewrite next forward at goal;
+    finish by prefix.resume_at {c:issue(slot,a,b,i,inc(i)),t:product.apply(more,inc(i),nil),
+        b:prefix.Shorter(a,b),v:prefix.FirstDiff(slot,a,b)};
+}
+lemma compare_words(slot,inner,outer,frame,a,b,i,more)
+requires fit: logic.Holds(prefix.FitsIndex(slot,a,b)); requires inv: Matched(slot,a,b,i);
+requires ha: order.Lt(i,sequences.length(a)); requires hb: order.Lt(i,sequences.length(b));
+requires same: equal(a,b,i) == run.yes; requires resume: Resume(slot,a,b,i,more,inc(i));
+ensures Returns(slot,a,b,compare_at(slot,a,b,i,more)); {
+    finish by continued where { step by advance; };
 }
 
 lemma mismatch(slot,inner,outer,frame,a,b,i,more) requires inv: Matched(slot,a,b,i);

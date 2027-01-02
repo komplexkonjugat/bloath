@@ -108,7 +108,7 @@ lemma monotone(slot,i,h) requires a: order.Le(h,i); ensures order.Le(inc(h),inc(
     finish by a;
 }
 
-lemma consume(slot,inner,xs,key,s) requires inv: Counting(slot,xs,key,s);
+lemma advance(slot,inner,xs,key,s) requires inv: Counting(slot,xs,key,s);
 requires go: order.Lt(left(s),sequences.length(xs));
 ensures Counting(slot,xs,key,next(xs,key,s)) && order.Lt(Remaining(xs,next(xs,key,s)),Remaining(xs,s)); {
     have a: left(next(xs,key,s)) == inc(left(s)) by compute;
@@ -157,9 +157,9 @@ ensures select(c,product.apply(more,Cursor(inc(i),inc(h)),nil),product.apply(mor
     }
 }
 
-lemma count_progress(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+lemma read_word(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
 requires fit: FitsCount(slot,xs) == nil; requires go: order.Lt(left(s),sequences.length(xs));
-ensures count_step(slot,xs,key,s,more) == product.apply(more,next(xs,key,s),nil); {
+ensures test_word(slot,xs,key,s,more) == product.apply(more,next(xs,key,s),nil); {
     have safe: order.Le(inc(left(s)),capacity.capacity(slot,iteration.thirty_two)) by
         order.le_trans {a:inc(left(s)),b:sequences.length(xs),c:capacity.capacity(slot,iteration.thirty_two)};
     have hits: order.Le(inc(right(s)),capacity.capacity(slot,iteration.thirty_two)) by
@@ -175,12 +175,55 @@ ensures count_step(slot,xs,key,s,more) == product.apply(more,next(xs,key,s),nil)
         rewrite x forward at goal;
         finish by compute;
     };
-    rewrite go forward at lhs;
     rewrite z forward at lhs;
     rewrite x forward at lhs;
     rewrite y forward at lhs;
     rewrite lookup {c:test(xs,key,left(s)),i:left(s),h:right(s)} forward at lhs;
     finish by compute;
+}
+
+// Restrict the continuation to a smaller suffix satisfying Counting.
+// The same obligation covers both the hit and skip branches.
+fn issue(slot,xs,key,s,t) = iteration.all(order.le(right(t),left(t)),
+    iteration.all(order.le(left(t),sequences.length(xs)),
+    iteration.all(run.neg(prefix.same(total(slot,xs,key,left(t),right(t)),CountLT(slot,xs,key))),
+        order.lt(Remaining(xs,t),Remaining(xs,s)))));
+pred Resume(slot,xs,key,s,more,t) = prefix.Resume(issue(slot,xs,key,s,t),product.apply(more,t,nil),
+    sequences.length(xs),CountLT(slot,xs,key));
+lemma ready(slot,inner,xs,key,s,t)
+requires child: Counting(slot,xs,key,t) && order.Lt(Remaining(xs,t),Remaining(xs,s));
+ensures issue(slot,xs,key,s,t) == nil; {
+    have a: order.Le(right(t),left(t)) by logic;
+    have b: order.Le(left(t),sequences.length(xs)) by logic;
+    have c: total(slot,xs,key,left(t),right(t)) == CountLT(slot,xs,key) by logic;
+    have d: order.Lt(Remaining(xs,t),Remaining(xs,s)) by logic;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    rewrite d forward at lhs;
+    rewrite order.le_refl {a:CountLT(slot,xs,key)} forward at lhs;
+    finish by compute;
+}
+lemma consume(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+requires fit: FitsCount(slot,xs) == nil; requires go: order.Lt(left(s),sequences.length(xs));
+requires resume: Resume(slot,xs,key,s,more,next(xs,key,s));
+ensures Returns(slot,xs,key,test_word(slot,xs,key,s,more)); {
+    rewrite read_word forward at goal;
+    finish by prefix.resume_at {c:issue(slot,xs,key,s,next(xs,key,s)),t:product.apply(more,next(xs,key,s),nil),
+        b:sequences.length(xs),v:CountLT(slot,xs,key)} where {
+        ready by ready {t:next(xs,key,s)} where { child by advance; };
+    };
+}
+lemma count_progress(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);
+requires fit: FitsCount(slot,xs) == nil; requires go: order.Lt(left(s),sequences.length(xs));
+requires resume: Resume(slot,xs,key,s,more,next(xs,key,s));
+ensures Returns(slot,xs,key,count_step(slot,xs,key,s,more)); {
+    have eq: count_step(slot,xs,key,s,more) == test_word(slot,xs,key,s,more) by {
+        rewrite go forward at lhs;
+        finish by compute;
+    };
+    rewrite eq forward at goal;
+    finish by consume;
 }
 
 lemma done(slot,inner,outer,frame,xs,key,s,more) requires inv: Counting(slot,xs,key,s);

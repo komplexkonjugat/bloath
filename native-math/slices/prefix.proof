@@ -22,6 +22,29 @@ fn Always(a,b) = run.yes;
 fn FirstDiff(slot,a,b) = common(slot,a,b);
 fn drop(i,xs) = order.le(xs,i);
 fn read32(xs,i) = left(drop(i,xs));
+
+// A caller may use the result at a child only after re-establishing
+// its invariant and proving a strict decrease. Hide all three fields
+// when the child is ineligible.
+fn observed(t,b) = fork(run.normal(t),fork(order.le(run.value(t),b),sequences.length(run.value(t))));
+fn required(v) = fork(run.yes,fork(nil,v));
+pred Resume(c,t,b,v) = select(c,observed(t,b),required(v)) == required(v);
+lemma resume_at(slot,c,t,b,v) requires ready: c == nil; requires resume: Resume(c,t,b,v);
+ensures run.normal(t) == run.yes && (order.Le(run.value(t),b) && sequences.length(run.value(t)) == v); {
+    have eq: observed(t,b) == required(v) by {
+        rewrite resume backward at rhs;
+        rewrite ready forward at rhs;
+        finish by compute;
+    };
+    have a: left(observed(t,b)) == run.normal(t) by compute;
+    have d: left(right(observed(t,b))) == order.le(run.value(t),b) by compute;
+    have e: right(right(observed(t,b))) == sequences.length(run.value(t)) by compute;
+    have normal: run.normal(t) == run.yes by { rewrite a backward at lhs; rewrite eq forward at lhs; finish by compute; };
+    have bound: order.Le(run.value(t),b) by { rewrite d backward at lhs; rewrite eq forward at lhs; finish by compute; };
+    have value: sequences.length(run.value(t)) == v by { rewrite e backward at lhs; rewrite eq forward at lhs; finish by compute; };
+    finish by congr using [normal,bound,value];
+}
+
 lemma readable(slot,i,xs) requires h: order.Lt(i,sequences.length(xs));
 ensures drop(i,xs) == fork(read32(xs,i),drop(fork(nil,i),xs)); {
     have ok: order.Lt(i,xs) by {
