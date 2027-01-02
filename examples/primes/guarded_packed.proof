@@ -1,5 +1,18 @@
-import loops
-import guarded_runs
+import guard
+import candidates
+import odd_loop
+import bounds
 
-attach entry := fn(n,h) =>
-    rw(same_refl(625000),guarded_agreement(n,both_right(le(0,n),le(n,4294967295),h)))
+// The two loops have independent clocks. Only the u32 guard and the
+// immediate return above the limit are common to both executions.
+attach entry {
+    finish by guard.dispatch {
+        a:candidates.trial_body(slot,inner,outer,n,guard.trial(n)),
+        b:odd_loop.packed_body(slot,inner,outer,frame,depth,index,n,guard.packed(slot,n))
+    } where {
+        left_ok by candidates.trial_body_ok {k:guard.trial(n)} where { enough by bounds.le_refl {a:guard.trial(n)}; };
+        right_ok by odd_loop.packed_body_ok {k:guard.packed(slot,n)} where {
+            enough by bounds.le_refl {a:guard.packed(slot,n)};
+        };
+    };
+}
