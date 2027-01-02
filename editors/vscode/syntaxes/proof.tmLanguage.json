@@ -1,38 +1,48 @@
 {
   "name": "Bloath Proof",
-  "scopeName": "source.oath-proof",
+  "scopeName": "source.bloath-proof",
   "fileTypes": ["proof"],
   "patterns": [
-    { "name": "comment.line.double-slash.oath-proof", "match": "//.*$" },
-    { "name": "string.quoted.other.selector.oath-proof", "begin": "`", "end": "`",
-      "patterns": [{ "name": "constant.character.escape.oath-proof", "match": "``" }],
-      "applyEndPatternLast": true },
+    { "name": "comment.line.double-slash.bloath-proof", "match": "//.*$" },
+    { "name": "string.quoted.other.selector.bloath-proof", "begin": "`", "end": "`(?!`)",
+      "patterns": [{ "name": "constant.character.escape.bloath-proof", "match": "``" }] },
     { "match": "\\b(prelude|import)\\b(?:\\s+([A-Za-z_][A-Za-z_0-9]*))?",
       "captures": {
-        "1": { "name": "keyword.control.import.oath-proof" },
-        "2": { "name": "entity.name.namespace.oath-proof" }
+        "1": { "name": "keyword.control.import.bloath-proof" },
+        "2": { "name": "entity.name.namespace.bloath-proof" }
       } },
     { "match": "\\b(let|fn|pred|lemma)\\b(?:\\s+([A-Za-z_][A-Za-z_0-9]*))?",
       "captures": {
-        "1": { "name": "keyword.declaration.oath-proof" },
-        "2": { "name": "entity.name.function.oath-proof" }
+        "1": { "name": "keyword.declaration.bloath-proof" },
+        "2": { "name": "entity.name.function.bloath-proof" }
       } },
     { "match": "\\b(attach)\\b(?:\\s+([A-Za-z_][A-Za-z_0-9]*))?",
       "captures": {
-        "1": { "name": "keyword.declaration.oath-proof" },
-        "2": { "name": "support.variable.role.oath-proof" }
+        "1": { "name": "keyword.declaration.bloath-proof" },
+        "2": { "name": "support.variable.role.bloath-proof" }
       } },
-    { "name": "keyword.control.oath-proof", "match": "\\b(?:requires|ensures|have|calc|from|at|rewrite|forward|backward|split|cases|induction|witness|summarize|as|finish|enumerate|in|by|using|where|within)\\b" },
-    { "name": "constant.language.oath-proof", "match": "\\b(?:nil|fork|true|false)\\b" },
-    { "name": "support.function.builtin.oath-proof", "match": "\\b(?:fold|exists|select|left|right|fst|snd|nat|int|Def|Holds)\\b" },
-    { "name": "support.type.oath-proof", "match": "\\b(?:Tree|tree|Nat|Int|bool|[ui](?:8|16|32|64))\\b" },
-    { "name": "support.function.method.oath-proof", "match": "\\b(?:refl|compute|congr|symm|trans|exact|assumption|logic|auto|reduce|decide|word|bv|simp|normalize|obvious)\\b" },
-    { "name": "constant.other.placeholder.hole.oath-proof", "match": "\\?(?:[A-Za-z_][A-Za-z_0-9]*)?" },
-    { "name": "constant.numeric.oath-proof", "match": "\\b(?:0[xX][0-9A-Fa-f_]+|0b[01_]+|[0-9][0-9_]*)(?:[ui](?:8|16|32|64))?\\b" },
-    { "name": "entity.name.namespace.oath-proof", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\.)" },
-    { "name": "entity.name.function.call.oath-proof", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
-    { "name": "variable.other.oath-proof", "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b" },
-    { "name": "keyword.operator.oath-proof", "match": "=>|->|==|!=|<=|>=|&&|\\|\\||<<|>>|\\.\\.=|[-+*]%|[-+*/%~!=<>^&|]" },
-    { "name": "punctuation.separator.oath-proof", "match": "[(){}\\[\\].,:;]" }
+    { "match": "\\b(at)\\s+(lhs|rhs|goal)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.bloath-proof" },
+        "2": { "name": "variable.language.bloath-proof" }
+      } },
+    { "match": "\\b(ref|impl)\\s*(\\.)\\s*(loop|bounds|read|expr|call)\\b",
+      "captures": {
+        "1": { "name": "variable.language.bloath-proof" },
+        "2": { "name": "punctuation.separator.bloath-proof" },
+        "3": { "name": "variable.other.property.bloath-proof" }
+      } },
+    { "name": "keyword.control.bloath-proof", "match": "\\b(?:requires|ensures|have|calc|from|at|rewrite|forward|backward|split|cases|induction|witness|summarize|as|finish|enumerate|in|by|using|where|within)\\b" },
+    { "name": "constant.language.bloath-proof", "match": "\\b(?:nil|fork|true|false)\\b" },
+    { "name": "support.function.builtin.bloath-proof", "match": "\\b(?:fold|exists|select|left|right|fst|snd|nat|int|Def|Holds|math\\.(?:pow2|capacity|narrow)|wrapping_add|wrapping_sub|wrapping_mul|wrapping_neg|checked_add|checked_sub|checked_mul|checked_div|checked_rem|checked_neg)\\b(?=\\s*\\()" },
+    { "name": "support.type.bloath-proof", "match": "\\b(?:Tree|tree|Nat|nat|Int|int|bool|[ui](?:8|16|32|64))\\b" },
+    { "name": "support.function.method.bloath-proof", "match": "\\b(?:refl|compute|congr|symm|trans|exact|assumption|logic|auto|reduce|decide|word|bv|simp|normalize|obvious|recurrence|scan|shift_count|halve_count|lanes|midpoint|exits|columns|thresholds)\\b(?!\\s*[.(])" },
+    { "name": "constant.other.placeholder.hole.bloath-proof", "match": "\\?(?:[A-Za-z_][A-Za-z_0-9]*)?" },
+    { "name": "constant.numeric.bloath-proof", "match": "\\b(?:0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0b[01](?:_?[01])*|[0-9](?:_?[0-9])*)(?:[ui](?:8|16|32|64))?\\b" },
+    { "name": "entity.name.namespace.bloath-proof", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\.(?!\\.))" },
+    { "name": "entity.name.function.call.bloath-proof", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
+    { "name": "variable.other.bloath-proof", "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b" },
+    { "name": "keyword.operator.bloath-proof", "match": "=>|->|==|!=|<=|>=|&&|\\|\\||<<|>>|\\.\\.=?|[-+*]%|[-+*/%~!=<>^&|]" },
+    { "name": "punctuation.separator.bloath-proof", "match": "[(){}\\[\\].,:;]" }
   ]
 }

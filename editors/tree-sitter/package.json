@@ -1,0 +1,19 @@
+{
+  "name": "tree-sitter-bloath-proof",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for declarative Bloath proofs",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/komplexkonjugat/bloath.git",
+    "directory": "editors/tree-sitter"
+  },
+  "files": ["grammar.js", "tree-sitter.json", "queries", "src"],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.26.9"
+  }
+}

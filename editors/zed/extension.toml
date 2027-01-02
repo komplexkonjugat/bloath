@@ -1,0 +1,10 @@
+id = "bloath-proof"
+name = "Bloath Proof"
+description = "Syntax highlighting, indentation and outline for Bloath proofs"
+version = "0.1.0"
+schema_version = 1
+authors = ["komplexkonjugat"]
+repository = "https://github.com/komplexkonjugat/bloath"
+
+# prepare.mjs adds the local grammar repository and its exact revision
+# to the development extension, alongside a copy of languages/.
