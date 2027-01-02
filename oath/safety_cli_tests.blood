@@ -1,9 +1,9 @@
 namespace oath
 
 priv fn safety_cli(file: str, name: str, plan: Option<str> = .None) -> std.sys.Output
-    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
 {
-    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    let cmd = std.sys.command(test_bloath()?)
     // These local guard inventories include unmarked functions. Inspect
     // them explicitly; production prove requires an @oath or pinned root.
     cmd.args = ["goals",file.clone(),"demo.$name","--safety","--json"]
@@ -63,7 +63,7 @@ test "only returning straight-line word helpers supply a replayable safety plan"
     }
     // Keep the marked caller reachable from the executable root.
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", entry: \"demo.main\" }")?
-    let build = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    let build = std.sys.command(test_bloath()?)
     std.sys.in_dir(mut build,dir)
     build.args = ["build","--explain","-o","run"]
     let result = std.sys.Process.run_status(build)?

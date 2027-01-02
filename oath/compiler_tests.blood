@@ -1,5 +1,11 @@
 namespace oath
 
+// Out-of-tree builds can supply the exact binary under test. Keep the
+// checkout build as the default for the ordinary verification workflow.
+fn test_bloath() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.resolve(std.sys.Env.var("BLOATH_TEST_BIN") ?? "build/bin/bloath")?
+}
+
 /// Native test runners are separate binaries with no sysroot of their own.
 /// Load the seed compiler's library for these fixtures only.
 fn test_compiler(db: str) -> Compiler needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
