@@ -1,9 +1,9 @@
-# Writing native proofs in Bloath 0.10.0
+# Writing native proofs in Bloath 2027.1.0
 
 A `.proof` file either proves reusable lemmas or supplies an argument for
 roles chosen by the consumer. Start directly with declarations or an
 attachment. There is no version header. For an older file, see
-[Migrating from 0.9 to 0.10](#migrating-from-09-to-010).
+[Migrating from 0.9 to 2027.1.0](#migrating-from-09-to-202710).
 
 ## Short attachments
 
@@ -204,14 +204,14 @@ and source text between backticks. A doubled backtick escapes a backtick.
 An optional `within` selector narrows the source context. Each mode supplies
 its own sites; parsing a selector does not create one.
 
-### Migrating from 0.9 to 0.10
+### Migrating from 0.9 to 2027.1.0
 
-Bloath makes **no backwards-compatibility guarantees across 0.x releases**.
-Replace each old `.proof` file in full with headerless 0.10.0 syntax.
+Bloath 2027.1.0 accepts only the native proof language.
+Replace each old `.proof` file in full with headerless 2027.1.0 syntax.
 Run `bloath scaffold PATH FUNCTION` to see the roles and sites for the
 current code. Keep the same reviewed inputs and prove each goal again.
 
-| 0.9 | 0.10.0 |
+| 0.9 | 2027.1.0 |
 |---|---|
 | `proof 1;` | Remove the header. Start with an import, declaration or attachment. |
 | `attach entry := fn(...) =>` | `attach entry { ... }` uses the parameters of the selected function. |
@@ -233,7 +233,7 @@ attach entry := fn(v,h) =>
     rw(fit,symm(p),by_bv(stride_loop(64,v,6,7,9,1,fit,refl,refl,refl,refl)))
 ```
 
-**After (0.10.0):** name the loop in the
+**After (2027.1.0):** name the loop in the
 [reference](../release-examples/ecosystem/varint_len/reference.blood) and
 use its summary to check the [replacement](../release-examples/ecosystem/varint_len/varint_len.blood).
 Save the entire file below as `length.proof`:

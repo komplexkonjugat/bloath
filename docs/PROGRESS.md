@@ -1,4 +1,4 @@
-# Bloath 0.9.1: verification report
+# Bloath 2027.1.0: verification report
 
 For a supported export, [final-binary Replay](#final-binary-replay) checks
 the translation from selected Blood source through compiled instructions
@@ -22,7 +22,21 @@ Linked results bind the compiler image and standard library. A Blood
 reference's oath hash includes the compiled BIR. If it changes, review
 the reference again before updating the pin.
 
-## What changed in 0.9.1
+## What changed in 2027.1.0
+
+- **Native proofs.** The command line, attachments and the [62 installed
+  modules](../math/) share one headerless `.proof` language. See the
+  [migration guide](PROOFS.md#migrating-from-09-to-202710) for loop
+  summaries, named method arguments and step-level diagnostics.
+- **Release versions.** The first release for a Blood pin has three
+  components. Subsequent Bloath revisions on that pin add `.1`, `.2`
+  and so on. `bloath --version` reports the Blood version separately.
+- **Offline verification.** The [distribution](../integration/build.blood)
+  supplies `OKS1` statements and both `OKP1` and `OKC1` certificates.
+  The [Lean array suite](../lean/Checks/Arrays.lean) uses existing BIR
+  files when available and otherwise runs `bloath emit` on the examples.
+
+### Blood 0.0.30 compatibility
 
 - **Blood 0.0.30.** Set `toolchain: "0.0.30"` in `workspace.blood` or the standalone
   `package.blood`. [Proof commands](../oath/compiler_tests.blood) require
@@ -53,7 +67,7 @@ the reference again before updating the pin.
 ### Release contents and verification boundaries
 
 - **Pure-Blood `bloath-e2ev` and optional Lean reference checker.**
-  The default release archive (`bloath-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`)
+  The default release archive (`bloath-2027.1.0-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`)
   is 100% pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
   runtime or library dependency. Pure-Blood `bloath-e2ev` separates two modes:
   ground replay (`--native-ground|--wasm-ground`, invoked by
@@ -75,7 +89,7 @@ the reference again before updating the pin.
   first (binding, never falling back), then sibling `bloath-e2ev`, sibling
   `oath-replay`, `PATH` `bloath-e2ev`, and `PATH` `oath-replay`. The optional
   Lean reference checker ships separately as
-  `bloath-lean-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz` containing
+  `bloath-lean-2027.1.0-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz` containing
   `bin/oath-replay`, `LICENSE` and `README.md`, for multi-argument word-entry
   ground replay (`scalar`, `control`, `numeric`, and Wasm `aggregate`
   profiles) and standalone Lean checks. For Blood 0.0.30,
@@ -88,11 +102,8 @@ the reference again before updating the pin.
   `oath_kernel` has 620 lines of code in seven files, with no dependencies.
   It uses `OKS1`/`OKP1`/`OKC1` envelopes, Compact Codecs C and D, cross-goal
   DAG sharing and a single proof graph format for `bloath proof`.
-  All 10 math corpus roots (`foundations`, `addition`, `order`, `unsigned`,
-  `loops`, `words`, `invariants`, `radix`, `mersenne`, `combined`) and all 5
-  real ecosystem examples (`varint_len`, `ilog`, `slots_of`, `value_size`,
-  `frame_samples`) are lowered and checked byte-identically on Blood and Lean
-  (`kernel/tests/Corpus.lean`).
+  The [offline guide](OFFLINE.md) describes how to check the native
+  statements with both Blood and the independent Lean implementation.
 - **Seven structured zero-`.proof` cuts.**
   Synthesizes and replays compact shared-column proof graphs without `.proof`
   attachments across the 475 normalized equivalence classes and slice gates
@@ -491,7 +502,14 @@ and execution controls.
 
 ## Tested
 
-### Local 0.9.1 verification (Blood 0.0.30)
+### 2027.1.0 verification requirements (Blood 0.0.30)
+
+The [verification driver](../integration/verify.blood) requires at least
+**534 native unit tests** and **189 native integration tests**, or **723**
+in the combined run. The pure `e2ev` suite runs separately on both engines.
+Skipped, refused and cached verdicts do not satisfy these checks.
+
+### Historical baseline: local 0.9.1 verification (Blood 0.0.30)
 
 These are local results on Linux x86-64 with Clang and LLD 21.1.8 and
 Lean 4.37.1. See [benchmarks](BENCHMARKS.md) for the compiler image,
@@ -695,24 +713,23 @@ OATH_REPLAY="$PWD/lean/.lake/build/bin/oath-replay" \
 For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
-results from the archive. The three checksum lists in the local 0.9.1
-archive cover **157 distinct files and 28,413,834 bytes**. The first
-two lists share the `unsigned`, `index` and `examples` pairs, so their
-six files count twice in the rows below.
+results from the archive. The 2027.1.0 distribution includes 35 examples.
+Each has a statement and both certificate formats. The nine linked
+examples also have a BIR file.
 
-| List under `proofs/` | Contents | Files | Bytes |
-|---|---|---:|---:|
-| [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical module pairs | 36 | 6,148,355 |
-| [GRAPHS.sha256](../integration/graphs.sha256) | 10 mathematical graph pairs | 20 | 5,117,228 |
-| `LINKED.sha256` | 31 linked pairs, 3 OCV2 and 4 OCV3 Counterexamples, 38 BIR files | 107 | 18,726,665 |
+| List under `proofs/` | Contents | Files |
+|---|---|---:|
+| [SHA256SUMS](../integration/proofs.sha256) | 19 mathematical examples | 57 |
+| [GRAPHS.sha256](../integration/graphs.sha256) | 7 mathematical graphs | 21 |
+| `LINKED.sha256` | 9 linked examples with BIR | 36 |
 
 ### Build history and Replay
 
 The default Linux archive is
-`bloath-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`, which ships
+`bloath-2027.1.0-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`, which ships
 pure-Blood `bin/bloath` and `bin/bloath-e2ev` with no Lean dependency.
 The optional Lean reference checker ships separately as
-`bloath-lean-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`.
+`bloath-lean-2027.1.0-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`.
 Verify each `.sha256` file before extraction. To package `bloath-lean` from
 a source checkout with the pinned Lean toolchain:
 
@@ -727,11 +744,10 @@ checker instead of sibling `bloath-e2ev`. To identify a specific build,
 compare the archive and executable digests and the `compiler_image` and
 `std_store` fields in its JSON reports.
 
-All 50 distinct mathematical files match the pinned checksums. The 31 linked
-statement and Certificate pairs and seven Counterexamples bind this
-build's program identities. The [first-true scan](BRIDGE.md#one-bounded-loop)
-uses the loop library and relocated first-hit lemmas. Its Certificate
-occupies 214,956 bytes in the [local build](BENCHMARKS.md).
+The mathematical checksums are fixed in the repository. The build
+generates the linked checksums from the selected compiler image and
+standard library. For a worked example, see the
+[first-true scan](BRIDGE.md#one-bounded-loop).
 
 Keep the [executable and sealed standard library](../oath/compiler.blood#L68-L109)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)
@@ -750,18 +766,14 @@ are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 
 ## Roadmap
 
-- **0.10.0:** Redesigned declarative `.proof` language and interactive
-  proof-feedback protocol (Blood-native expressions, proof holes,
-  step-level failure diagnostics and incremental goal checking compiling
-  to the unchanged 620-line kernel; exact scope TBD pending research).
-- **0.11.0:** Algebraic data types, byte views, `char` and three outcomes
+- Algebraic data types, byte views, `char` and three outcomes
   for `fails` (return, failure or trap). Extend typed `pin` and equivalence
   to multiple arguments and compound signatures, and automate path-sensitive
   guard and control-flow proofs.
-- **0.12.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut`
+- Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut`
   borrowing, checked callee summaries and automatic equivalence tactics
   that require no `.proof` file.
-- **0.13.0:** Contract summaries for `std`, collection contracts, concrete
+- Contract summaries for `std`, collection contracts, concrete
   generics and closures.
-- **0.14.0:** First-order algebraic effects (`needs`/`provide`) and scoped
+- First-order algebraic effects (`needs`/`provide`) and scoped
   `CONDITIONAL` verification at FFI and OS boundaries.

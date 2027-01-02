@@ -1,9 +1,15 @@
-# Bloath 0.9.1: benchmarks
+# Bloath 2027.1.0: benchmarks
 
-The **0.9.1** measurements below use **Blood 0.0.30**
+For **2027.1.0**, build the distribution and run the [benchmark and
+Replay checks](../integration/verify.blood) with `blood run integration/verify.blood -- --bench`.
+Record the compiler image from `bloath --version --json` with each run.
+The [native library](../math/) and its proof graphs have changed since
+the previous release.
+
+The tables below preserve the **0.9.1 historical baseline** on **Blood 0.0.30**
 (`c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`, BIR v33, `oath_kernel` with
 `OKC1/D`). See the [verification report](PROGRESS.md#tested) for the
-results of the local release checks.
+scope of those local checks. Measurements for 2027.1.0 are pending.
 
 ## Local 0.9.1 module and replay measurements
 

@@ -1,6 +1,6 @@
 # Local Vim & Neovim support for `.proof`
 
-The Vim 8+ and Neovim package recognizes headerless `0.10.0` `.proof`
+The Vim 8+ and Neovim package recognizes headerless `2027.1.0` `.proof`
 files. It sets `//` comments and highlights declarations, qualified names,
 proof steps, selectors in backticks, and holes such as `?` and `?bound`.
 See the [parser](../../declarative/parser.blood) for the syntax.
