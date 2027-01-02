@@ -23,15 +23,21 @@ struct Report {
     translation: Option<TranslationReport> = .None
 }
 
+fn Report.exit_code(r: Report) -> u8 {
+    if r.verdict == "PROVED" { 0u8 } else { 2u8 }
+}
+
 fn Report.output(r: Report, json: bool) -> AuthorReport {
-    let code = if r.verdict == "PROVED" { 0u8 } else { 2u8 }
-    if json { return AuthorReport { text: "${std.json.encode(r)}\n", code } }
+    AuthorReport { text: if json { "${std.json.encode(r)}\n" } else { r.render() }, code: r.exit_code() }
+}
+
+fn Report.render(r: Report) -> str {
     let text = "${r.verdict}  ${r.target}\n"
     if r.reason != "" { text.push("  ${r.reason}\n") }
     if r.safety is .Some(s) { text.push(s.render(r.file)) }
     if r.optimization is .Some(o) { text.push(o.render()) }
     if r.translation is .Some(t) { text.push(t.render()) }
-    AuthorReport { text, code }
+    text
 }
 
 fn AuthorRequest.release_check(r: AuthorRequest, a: AuthorInput) -> AuthorReport

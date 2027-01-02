@@ -275,9 +275,12 @@ fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
     }
     let requests = r.requests()?
     if requests.len() == 0 { return .None }
+    if r.safety && (r.op == "goals" || r.bounds.len() != 0) {
+        if requests.len() > 1 { return .Some(r.safety_batch(requests)) }
+        return .Some(requests[0].safety_review()?.output(r.json))
+    }
     if requests.len() > 1 { return .Some(r.batch(requests)) }
     let one = requests[0]
-    if one.safety && (one.op == "goals" || one.bounds.len() != 0) { return .Some(one.safety_review()?) }
     let a = one.input()?
     if one.counter { return .Some(one.consumer_replay(a)?) }
     if one.ground.len() != 0 || one.optimization.explain { return .Some(one.release_check(a)?) }

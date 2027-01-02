@@ -516,7 +516,24 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: AuthorRequest
     .Some(move report)
 }
 
-fn AuthorRequest.safety_review(opt: AuthorRequest) -> AuthorReport
+fn AuthorRequest.safety_batch(opt: AuthorRequest, requests: Vec<AuthorRequest>) -> AuthorReport
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let rows: Vec<Report> = []
+    let result = AuthorReport { text: "", code: 0 }
+    for item in requests {
+        let row = try { item.safety_review()? } catch {
+            Problem { why } => Report { file: item.path.clone(), target: item.function.clone(), mode: "safety", reason: why }
+        }
+        result.code = std.num.max(result.code,row.exit_code())
+        if opt.json { rows.push(move row) }
+        else { result.text.push(row.render()) }
+    }
+    if opt.json { result.text = "${std.json.encode(rows)}\n" }
+    result
+}
+
+fn AuthorRequest.safety_review(opt: AuthorRequest) -> Report
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let bad = Problem { why: "select one function for safety inspection" }
@@ -534,18 +551,18 @@ fn AuthorRequest.safety_review(opt: AuthorRequest) -> AuthorReport
     let pin: Option<str> = if baseline is .Some(b) { .Some(b.admitted.signature().oath_hash) } else { .None }
     if opt.expected is .Some && opt.expected != pin { fail bad }
     if input.multi_package && blood.check.provide_entry_name(target.name) &&
-       inspect_open_unit(tool,input,"$dir/unit",opt,target,.EntryUnit) is .Some(r) { return r.output(opt.json) }
+       inspect_open_unit(tool,input,"$dir/unit",opt,target,.EntryUnit) is .Some(r) { return r }
     let batch = try { tool.prepare(input,"$dir/db",targets)? } catch {
         Problem { why } => {
             if input.needs_services.contains(target.name) &&
-               inspect_open_unit(tool,input,"$dir/service",opt,target,.ServiceUnit) is .Some(r) { return r.output(opt.json) }
+               inspect_open_unit(tool,input,"$dir/service",opt,target,.ServiceUnit) is .Some(r) { return r }
             fail Problem { why }
         }
     }
     defer batch.read.cs.close()
     let r = inspect_safety(tool,mut batch,input,opt,target)?
     r.oath_hash = pin ?? ""
-    r.output(opt.json)
+    r
 }
 
 priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: AuthorRequest, target: Target)
