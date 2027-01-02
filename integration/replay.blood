@@ -5,98 +5,88 @@ struct Error { reason: str }
 const EXE: str = "build/bin/bloath"
 const PROOFS: str = "build/bin/proofs"
 
+const EXPORTS: [str; 5] = ["frame_samples","ilog","slots_of","value_size","varint_len"]
+
 fn example(name: str) -> (str,str,str) {
-    if name == "first" {
-        return ("examples/first.blood","first","attach entry {
-    summarize impl.loop `while i < 8 && !xs[i]` as visit by recurrence;
-    finish by scan using [visit];
-}\n")
-    }
-    if name == "singleton" { return ("examples/midpoint.blood","contract","attach entry { finish by exits; }\n") }
-    ("examples/midpoint.blood","midpoint","attach entry { finish by midpoint; }\n")
+    let target = if name == "varint_len" { "example.pb_varint_len" } else { "example.$name" }
+    let mode = if name is "varint_len" | "ilog" { "u64" } else { "typed" }
+    ("release-examples/ecosystem/$name",target,mode)
 }
 
-// Public goal names are stable paths. Resolve each live source location
-// through the same map for the roots, dependencies and blocked goals.
-priv fn edges(ref: std.json.Value, actual: std.json.Value, paths: Map<str,str>) -> bool fails { std.NotFound } {
-    if !ref.is_array() || !actual.is_array() || ref.len() != actual.len() { return false }
-    for i in 0..ref.len() {
-        let id = actual.at(i)?.as_str() ?? return false
-        let path = paths.get_cloned(id) ?? return false
-        if ref.at(i)?.as_str() != .Some(path) { return false }
+// Pin the mathematical claims and dependency order independently of
+// source locations. Each loop has four premises and one summary.
+fn valid_goals(name: str, target: std.json.Value) -> bool fails { std.NotFound } {
+    let (_,function,mode) = example(name)
+    if target.get("name")?.as_str() != .Some(function.clone()) ||
+       target.get("mode")?.as_str() != .Some("reference") || target.get("pinned")?.as_bool() != .Some(true) ||
+       target.get("oath_hash")?.len() != 64 || target.get("plan")?.len() != 64 ||
+       target.get("verdict")?.as_str() != .Some("PROVED") || target.get("residual")?.len() != 0 ||
+       !target.get("counterexample")?.is_null() { return false }
+    let (param,ty,rule) = match name {
+        "varint_len" => ("v","u64","lanes")
+        "ilog" => ("value","u64","lanes")
+        "frame_samples" => ("toc","u8","exits")
+        "slots_of" => ("n","u64","thresholds")
+        "value_size" => ("format","u64","columns")
+        _ => return false
     }
-    true
-}
-
-fn same_goals(reference: std.json.Value, actual: std.json.Value) -> bool fails { std.NotFound } {
-    for key in ["v","op","scope","exit"] { if reference.get(key)? != actual.get(key)? { return false } }
-    if reference.get("targets")?.len() != 1 || actual.get("targets")?.len() != 1 { return false }
-    let ref = reference.get("targets")?.at(0)?
-    let target = actual.get("targets")?.at(0)?
-    for key in ["name","mode","residual","verdict","counterexample"] {
-        if ref.get(key)? != target.get(key)? { return false }
+    let expected: Vec<(str,str,str)> = []
+    if mode == "u64" {
+        let varint = name == "varint_len"
+        let label = if varint { "length" } else { "count" }
+        expected.push(("$label/covered","64 <= math.pow2(6)","word"))
+        expected.push(("$label/shift",if varint { "7 < 64" } else { "1 < 64" },"word"))
+        expected.push(("$label/end",if varint { "64 <= (9 + 1) * 7" } else { "64 <= 64 * 1" },"word"))
+        expected.push(("$label/safe",if varint { "1 + 9 <= 64" } else { "0 + 64 <= 64" },"word"))
+        let site = if varint { "while x >= 128u64" } else { "while v > 0" }
+        expected.push((label.clone(),"base and step of $site","shift_count"))
+        expected.push(("finish","normal return with the same shift count",rule.clone()))
+    } else {
+        expected.push(("finish","equal exits and owner state, valid outputs; only an outer requires rejection may trap",rule.clone()))
     }
     let goals = target.get("goals")?
-    let expected = ref.get("goals")?
-    if goals.len() == 0 || goals.len() != expected.len() { return false }
-    let paths = Map.new<str,str>()
+    if goals.len() != expected.len() || target.get("goals_total")?.as_u64() != .Some(expected.len()) ||
+       target.get("goals_proved")?.as_u64() != .Some(expected.len()) { return false }
+    let ids: Vec<str> = []
     for i in 0..goals.len() {
         let row = goals.at(i)?
         let id = row.get("id")?.as_str() ?? return false
-        let path = row.get("path")?.as_str() ?? return false
-        if id == "" || paths.contains(id) || expected.at(i)?.get("id")?.as_str() != .Some(path.clone()) { return false }
-        paths.insert(id.clone(),path.clone())
+        let (suffix,need,via) = expected[i]
+        let result = row.get("result")?
+        if id == "" || ids.contains(id) || row.get("path")?.as_str() != .Some("$function/entry/$suffix") ||
+           row.get("need")?.as_str() != .Some(need.clone()) || result.get("via")?.as_str() != .Some(via.clone()) ||
+           std.json.encode(row.get("vars")?) != "[[\"$param\",\"$ty\"]]" || !row.get("witness")?.is_null() ||
+           std.json.encode(row.get("given")?) != "[]" || std.json.encode(row.get("blocked")?) != "[]" ||
+           result.len() != 4 || result.get("status")?.as_str() != .Some("proved") || result.get("certificate")?.len() != 64 ||
+           (result.get("bill")?.get("ticks")?.as_u64() ?? 0) == 0 { return false }
+        let deps = row.get("deps")?
+        let n = if i == 4 { 4u64 } else if i == 5 { 1u64 } else { 0u64 }
+        if !deps.is_array() || deps.len() != n { return false }
+        for j in 0..n {
+            if deps.at(j)?.as_str() != .Some(ids[if i == 5 { 4u64 } else { j }].clone()) { return false }
+        }
+        ids.push(id.clone())
     }
-    if !edges(ref.get("roots")?,target.get("roots")?,paths)? { return false }
-    for i in 0..goals.len() {
-        let a = expected.at(i)?
-        let b = goals.at(i)?
-        for field in ["given","need","witness"] {
-            if a.get(field)? != b.get(field)? { return false }
-        }
-        for field in ["deps","blocked"] { if !edges(a.get(field)?,b.get(field)?,paths)? { return false } }
-        if a.get("vars")? != b.get("vars")? {
-            // The open example documents the two lowered Tree binders.
-            // Also pin their source names and types, in parameter order.
-            if target.get("name")?.as_str() != .Some("example.singleton") ||
-               std.json.encode(a.get("vars")?) != "[[\"arg0\",\"Tree\"],[\"arg1\",\"Tree\"]]" ||
-               std.json.encode(b.get("vars")?) != "[[\"lo\",\"u8\"],[\"hi\",\"u8\"]]" { return false }
-        }
-        let x = a.get("result")?
-        let y = b.get("result")?
-        if x.get("status")? != y.get("status")? { return false }
-        if x.get("status")?.as_str() == .Some("proved") {
-            if y.len() != 4 || x.get("via")? != y.get("via")? || y.get("certificate")?.len() != 64 ||
-               (y.get("bill")?.get("ticks")?.as_u64() ?? 0) == 0 { return false }
-        } else {
-            if target.get("name")?.as_str() != .Some("example.singleton") || x.len() != y.len() { return false }
-            for key in ["phase","code","detail","missing","diff"] { if x.get(key)? != y.get(key)? { return false } }
-            let hints = y.get("hints")?
-            if x.get("hints")? != hints && !(x.get("hints")?.len() == 0 && hints.len() == 1 &&
-                hints.at(0)?.as_str() == .Some("exits")) { return false }
-        }
-    }
-    true
+    let roots = target.get("roots")?
+    roots.len() == 1 && roots.at(0)?.as_str() == .Some(ids[ids.len()-1].clone())
 }
 
 fn compare_goals(name: str, dir: str) -> std.json.Value needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
 {
-    let (src,mode,text) = example(name)
-    let proof = "$dir/$name.proof"
-    std.sys.Fs.write_atomic(proof,text)?
+    let (src,function,mode) = example(name)
     let cmd = std.sys.command(EXE)
-    cmd.args = ["check",src,"example.$name","--mode",mode,"--proof",proof,"--json"]
+    cmd.args = ["check",src,function,"--mode",mode,"--budget","0","--json"]
     let out = std.sys.Process.run_status(cmd)?
-    let ref = std.sys.Fs.read_text("docs/goals/$name.txt") ?? fail Error { reason: "missing $name projection" }
-    let reference = std.json.Value.parse(ref)?
     let actual = std.json.Value.parse(out.stdout)?
-    let code = if name == "singleton" { 2u8 } else { 0u8 }
-    if out.status != (std.sys.Exit.Code { code }) || !same_goals(reference,actual)? {
+    if !(out.status is .Code { code: 0 }) || actual.get("v")?.as_u64() != .Some(2) ||
+       actual.get("op")?.as_str() != .Some("check") || actual.get("scope")?.as_str() != .Some("full") ||
+       actual.get("exit")?.as_u64() != .Some(0) ||
+       actual.get("targets")?.len() != 1 || !valid_goals(name,actual.get("targets")?.at(0)?)? {
         fail Error { reason: "$name: changed goal report" }
     }
-    std.sys.Fs.make_dir_all("build/goals")?
-    std.sys.Fs.write_atomic("build/goals/$name.txt",out.stdout)?
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_atomic("$dir/$name.txt",out.stdout)?
     actual.get("targets")?.at(0)?
 }
 
@@ -107,9 +97,11 @@ struct Sample { name: str, mode: str, oks_sha256: str, work: Work, wall_ns: u64,
 
 fn limit(name: str) -> Work fails { Error } {
     match name {
-        "midpoint" => Work { rows: 18000, ticks: 19000, oks: 11000, okp: 135000 }
-        "midpoint_u32" => Work { rows: 50000, ticks: 52000, oks: 21000, okp: 405000 }
-        "first" => Work { rows: 3200, ticks: 3500, oks: 8000, okp: 22000 }
+        "frame_samples" => Work { rows: 18500, ticks: 19500, oks: 16000, okp: 142000 }
+        "ilog" => Work { rows: 142000, ticks: 151000, oks: 149000, okp: 1054000 }
+        "slots_of" => Work { rows: 158000, ticks: 183000, oks: 398000, okp: 1226000 }
+        "value_size" => Work { rows: 29500, ticks: 30000, oks: 11000, okp: 217000 }
+        "varint_len" => Work { rows: 37000, ticks: 40000, oks: 49000, okp: 270000 }
         "index" => Work { rows: 190000, ticks: 950000, oks: 990000, okp: 1300000 }
         _ => fail Error { reason: "unexpected benchmark $name" }
     }
@@ -129,13 +121,25 @@ priv fn hash(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 
 priv fn verify(name: str, output: str) -> Work needs { std.sys.Fs } fails { Error, std.sys.IoError, std.json.Bad, std.NotFound } {
     let r = std.json.Value.parse(output)?
+    let bad = Error { reason: "$name: unexpected target receipt" }
+    if r.get("v")?.as_u64() != .Some(2) || r.get("op")?.as_str() != .Some("replay") ||
+       r.get("scope")?.as_str() != .Some("full") || r.get("exit")?.as_u64() != .Some(0) ||
+       r.get("targets")?.len() != 1 { fail bad }
     let target = r.get("targets")?.at(0)?
     let jobs = target.get("jobs")?
-    let bad = Error { reason: "$name: unexpected target receipt" }
-    if jobs.len() == 0 || target.get("verdict")?.as_str() != .Some("PROVED") ||
+    let goals = target.get("goals_total")?.as_u64() ?? 0
+    if jobs.len() == 0 || target.get("verdict")?.as_str() != .Some("PROVED") || target.get("residual")?.len() != 0 ||
+       goals == 0 || target.get("goals_proved")?.as_u64() != .Some(goals) ||
        target.get("plan")?.as_str() != .Some(hash("$PROOFS/$name.oks")?) { fail bad }
+    if name == "index" {
+        if target.get("name")?.as_str() != .Some("index") || target.get("mode")?.as_str() != .Some("law") { fail bad }
+    } else {
+        let (_,function,_) = example(name)
+        if target.get("name")?.as_str() != .Some(function) || target.get("mode")?.as_str() != .Some("reference") ||
+           target.get("pinned")?.as_bool() != .Some(true) || target.get("oath_hash")?.len() != 64 { fail bad }
+    }
     let job = jobs.at(jobs.len()-1)?
-    if job.get("role")?.as_str() != .Some("target") ||
+    if job.get("role")?.as_str() != .Some("target") || job.get("format")?.as_str() != .Some("OKP1/D") ||
        job.get("certificate")?.as_str() != .Some(hash("$PROOFS/$name.okp")?) { fail bad }
     let b = job.get("total")?
     let w = Work { rows: b.get("rows")?.as_u64() ?? 0, ticks: b.get("ticks")?.as_u64() ?? 0,
@@ -172,15 +176,17 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     defer { std.sys.Fs.remove_tree(dir) ?? () }
     let raw = ""
     let table = "| Module | Replay | Wall ns | Peak RSS B | Rows | Ticks | OKS1 B | OKP1 B |\n|---|---|---:|---:|---:|---:|---:|---:|\n"
-    let _ = compare_goals("singleton",dir)?
-    for name in ["midpoint","midpoint_u32","first","index"] {
+    let names = [name.clone() for name in EXPORTS]
+    names.push("index")
+    for name in names {
         let cmd = std.sys.command(EXE)
         cmd.env = .Some(["PATH=/nonexistent","TMPDIR=${std.sys.Fs.resolve(dir)?}"])
         if name == "index" { cmd.args = ["replay","math/index.proof","$PROOFS/index.okp"] }
         else {
-            let checked = compare_goals(name,dir)?
-            let (src,mode,_) = example(name)
-            cmd.args = ["replay",src,"example.$name","$PROOFS/$name.okp","--mode",mode]
+            let checked = compare_goals(name,"build/goals")?
+            let (src,function,mode) = example(name)
+            let pin = checked.get("oath_hash")?.as_str() ?? fail Error { reason: "$name: missing oath hash" }
+            cmd.args = ["replay",src,function,"$PROOFS/$name.okp","--mode",mode,"--expect-oath",pin.clone()]
             if checked.get("plan")?.as_str() != .Some(hash("$PROOFS/$name.oks")?) {
                 fail Error { reason: "$name: fresh Check differs from archive" }
             }

@@ -19,18 +19,18 @@ priv fn replay_exact(pin: [u8], proof: [u8], format: oath.declarative.Format, ti
 }
 
 @timeout(secs: 240)
-test "double closes all 3260 native goals and both encodings bind the reviewed statement" provide {
+test "foundations closes all 60 goals and both encodings bind the reviewed statement" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let tmp = std.r#test.TempDir.with_prefix("oath-double")?
+    let tmp = std.r#test.TempDir.with_prefix("oath-foundations")?
     defer std.r#test.TempDir.close_quiet(move tmp)
     let dir = tmp.path()
     let exe = installed()?
-    let src = "examples/oaths/double.proof"
-    let reviewed = "e42ae87b34472f70be6cb74211d7fa02e0d38332ab0e13041c7f6d3b83fe33e7"
+    let src = "math/foundations.proof"
+    let reviewed = "e1616e53682dca878c71a04a89410db5190d0888a65e21116ec67d3a4a32a537"
     let checked = target(exe,".",["check",src.clone(),"--out","$dir/entry.oks","--costs"])?
-    assert checked.get("goals_total")?.as_u64() == .Some(3260) && checked.get("goals_proved")?.as_u64() == .Some(3260)
-    assert checked.get("goals")?.len() == 3260 && checked.get("plan")?.as_str() == .Some(reviewed.clone())
+    assert checked.get("goals_total")?.as_u64() == .Some(60) && checked.get("goals_proved")?.as_u64() == .Some(60)
+    assert checked.get("goals")?.len() == 60 && checked.get("plan")?.as_str() == .Some(reviewed.clone())
     assert file_sha256("$dir/entry.oks")? == reviewed
     let pin = std.sys.Fs.read("$dir/entry.oks")?
     for (ext,format) in [("okp",oath.declarative.Format.OKP1),("okc",.OKC1)] {
@@ -39,10 +39,10 @@ test "double closes all 3260 native goals and both encodings bind the reviewed s
         let job = final_job(proved)?
         assert proved.get("plan")? == checked.get("plan")? && job.get("certificate")?.as_str() == .Some(file_sha256(file)?)
         let bill = job.get("total")?
-        assert bill.get("rows")?.as_u64() == .Some(39361) && bill.get("ticks")?.as_u64() == .Some(118726)
+        assert bill.get("rows")?.as_u64() == .Some(1323) && bill.get("ticks")?.as_u64() == .Some(3113)
         let bytes = std.sys.Fs.read(file)?
         assert bill.get("oks")?.as_u64() == .Some(pin.len()) && bill.get(ext)?.as_u64() == .Some(bytes.len())
-        replay_exact(pin.view_of(),bytes.view_of(),format,118726)?
+        replay_exact(pin.view_of(),bytes.view_of(),format,3113)?
         let again = target(exe,".",["replay",src.clone(),file.clone(),"--budget","0"])?
         assert final_job(again)? == job && again.get("plan")? == proved.get("plan")?
         let _ = target(exe,".",["replay","math/paths.proof",file.clone(),"--budget","0"],2)?
@@ -55,18 +55,19 @@ test "a proof with an open step or missing sibling cannot reuse an earlier state
     let tmp = std.r#test.TempDir.with_prefix("oath-import")?
     defer std.r#test.TempDir.close_quiet(move tmp)
     let dir = tmp.path()
-    for name in ["double","spec","bounds","five"] {
-        std.sys.Fs.write_atomic("$dir/$name.proof",std.sys.Fs.read("examples/oaths/$name.proof")?)?
-    }
+    // Give the dependency a project-only name so an installed library
+    // cannot satisfy the import after the sibling is removed.
+    std.sys.Fs.write_atomic("$dir/local_addition.proof",std.sys.Fs.read("math/addition.proof")?)?
     let exe = installed()?
-    let file = "$dir/double.proof"
-    let text = std.sys.Fs.read_text(file)?
-    let _ = target(exe,dir,["prove","double.proof","--out","closed.okc","--cache","cache"])?
+    let file = "$dir/foundations.proof"
+    let text = std.sys.Fs.read_text("math/foundations.proof")?.replace("addition","local_addition")
+    std.sys.Fs.write_atomic(file,text)?
+    let _ = target(exe,dir,["prove","foundations.proof","--out","closed.okc","--cache","cache"])?
     std.sys.Fs.write_atomic(file,text.replace("finish by compute;","finish by ?missing;"))?
-    let _ = target(exe,dir,["replay","double.proof","closed.okc","--budget","0"],2)?
-    let _ = target(exe,dir,["prove","double.proof","--budget","0","--cache","cache","--out","bad.okc"],2)?
+    let _ = target(exe,dir,["replay","foundations.proof","closed.okc","--budget","0"],2)?
+    let _ = target(exe,dir,["prove","foundations.proof","--budget","0","--cache","cache","--out","bad.okc"],2)?
     assert !std.sys.Fs.exists("$dir/bad.okc")?
     std.sys.Fs.write_atomic(file,text)?
-    std.sys.Fs.rename("$dir/five.proof","$dir/missing")?
-    let _ = target(exe,dir,["replay","double.proof","closed.okc","--budget","0"],2)?
+    std.sys.Fs.rename("$dir/local_addition.proof","$dir/missing")?
+    let _ = target(exe,dir,["replay","foundations.proof","closed.okc","--budget","0"],2)?
 }

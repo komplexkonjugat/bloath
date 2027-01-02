@@ -1,7 +1,9 @@
 namespace playback
 
 test "replay budgets constrain every deterministic cost" {
-    for name in ["first","midpoint","midpoint_u32","index"] {
+    let names = [name.clone() for name in EXPORTS]
+    names.push("index")
+    for name in names {
         let w = limit(name)?
         gate(name,w)?
         for n in 0..4 {
@@ -18,41 +20,37 @@ test "replay budgets constrain every deterministic cost" {
     assert (try limit("unlisted")) is .Err
 }
 
-test "published goals reject missing dependencies and changed statements" provide {
+test "varint goals reject changed claims and missing summary dependencies" provide {
     std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv
 } {
-    let tmp = std.r#test.TempDir.with_prefix("scan-goals")?
+    let tmp = std.r#test.TempDir.with_prefix("oath-goals")?
     defer std.r#test.TempDir.close_quiet(move tmp)
-    let ref = std.sys.Fs.read_text("docs/goals/first.txt")?
-    let (src,mode,text) = example("first")
-    let proof = "${tmp.path()}/scan.proof"
-    std.sys.Fs.write_atomic(proof,text)?
-    let cmd = std.sys.command(EXE)
-    cmd.args = ["check",src,"example.first","--mode",mode,"--proof",proof,"--json"]
-    let actual = std.json.Value.parse(std.sys.Process.run_status(cmd)?.stdout)?
-    assert same_goals(std.json.Value.parse(ref)?,actual)?
-    for needle in ["default and upper bound 8","example.first/entry/visit","recurrence"] {
-        assert !same_goals(std.json.Value.parse(ref.replace(needle,"changed"))?,actual)?
+    let report = compare_goals("varint_len",tmp.path())?
+    let text = std.json.encode(report)
+    let edge = std.json.encode(report.get("goals")?.at(4)?.get("deps")?)
+    for (from,to) in [(edge,"[]"),("64 <= math.pow2(6)","64 <= math.pow2(5)"),("shift_count","word"),
+                       ("example.pb_varint_len/entry/finish","wrong/entry/finish")] {
+        let changed = text.replace(from,to)
+        assert changed != text && !valid_goals("varint_len",std.json.Value.parse(changed)?)?
     }
 }
 
-test "a rejected goal comparison leaves the last checked report intact" provide {
+test "a rejected source check leaves the last checked report intact" provide {
     std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv
 } {
     let tmp = std.r#test.TempDir.with_prefix("oath-replay-goals")?
     defer std.r#test.TempDir.close_quiet(move tmp)
     let root = tmp.path()
     std.sys.Fs.make_dir_all("$root/integration")?
-    std.sys.Fs.make_dir_all("$root/docs/goals")?
     std.sys.Fs.make_dir_all("$root/build/bin")?
     std.sys.Fs.make_dir_all("$root/build/goals")?
     std.sys.Fs.write_atomic("$root/integration/replay.blood",std.sys.Fs.read("integration/replay.blood")?)?
-    std.sys.Fs.symlink(std.sys.Fs.resolve("examples")?,"$root/examples")?
     std.sys.Fs.symlink(std.sys.Fs.resolve(EXE)?,"$root/$EXE")?
-    let ref = std.sys.Fs.read_text("docs/goals/singleton.txt")?
-    std.sys.Fs.write_atomic("$root/docs/goals/singleton.txt",ref.replace("example.singleton","example.other"))?
-    let saved = "$root/build/goals/singleton.txt"
-    std.sys.Fs.write_atomic(saved,ref)?
+    bootstrap.copy_ecosystem(root,"frame_samples")?
+    let saved = "$root/build/goals/frame_samples.txt"
+    let file = "$root/release-examples/ecosystem/frame_samples/frame_samples.proof"
+    std.sys.Fs.write_atomic(file,"attach entry { finish by ?; }")?
+    std.sys.Fs.write_atomic(saved,"previous report")?
     let out = integration.invoke("blood",root,["run","integration/replay.blood"],1)?
-    assert out.stderr.contains("singleton: changed goal report") && std.sys.Fs.read_text(saved)? == ref
+    assert out.stderr.contains("frame_samples: changed goal report") && std.sys.Fs.read_text(saved)? == "previous report"
 }
