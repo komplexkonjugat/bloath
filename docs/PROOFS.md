@@ -3,7 +3,7 @@
 A `.proof` file either proves reusable lemmas or supplies an argument for
 roles chosen by the consumer. Start directly with declarations or an
 attachment. There is no version header. For an older file, see
-[Migrating from 0.9 to 2027.1.0](#migrating-from-09-to-202710).
+[Migrating from 0.9.x to 2027.1.0](#migrating-from-09x-to-202710).
 
 ## Short attachments
 
@@ -220,21 +220,21 @@ and source text between backticks. A doubled backtick escapes a backtick.
 An optional `within` selector narrows the source context. Each mode supplies
 its own sites; parsing a selector does not create one.
 
-### Migrating from 0.9 to 2027.1.0
+### Migrating from 0.9.x to 2027.1.0
 
 Bloath 2027.1.0 accepts only the native proof language.
 Replace each old `.proof` file in full with headerless 2027.1.0 syntax.
 Run `bloath scaffold PATH FUNCTION` to see the roles and sites for the
 current code. Keep the same reviewed inputs and prove each goal again.
 
-| 0.9 | 2027.1.0 |
+| 0.9.x | 2027.1.0 |
 |---|---|
 | `proof 1;` | Remove the header. Start with an import, declaration or attachment. |
 | `attach entry := fn(...) =>` | `attach entry { ... }` uses the parameters of the selected function. |
 | `by_bv`, `by_word`, `by_finite`, `by_lanes`, `derive` | Use `summarize` for a loop, `have` for facts, `calc` for equations, `split` for cases, `rewrite` for substitutions and `finish` to close the goal. |
 | Positional `refl` tails | Give the method named fields such as `{ stride: 7, steps: 6, samples: 9 }`. |
 
-**Before (0.9):** `varint_len` combined a loop proof and a bitwise
+**Before (0.9.x):** `varint_len` combined a loop proof and a bitwise
 calculation in one expression.
 
 ```text

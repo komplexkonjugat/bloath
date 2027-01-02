@@ -26,7 +26,7 @@ the reference again before updating the pin.
 
 - **Native proofs.** The command line, attachments and the [62 installed
   modules](../math/) share one headerless `.proof` language. See the
-  [migration guide](PROOFS.md#migrating-from-09-to-202710) for loop
+  [migration guide](PROOFS.md#migrating-from-09x-to-202710) for loop
   summaries, named method arguments and step-level diagnostics.
 - **Release versions.** The first release for a Blood pin has three
   components. Subsequent Bloath revisions on that pin add `.1`, `.2`
