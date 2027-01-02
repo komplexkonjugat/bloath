@@ -28,8 +28,8 @@ import OathKernel.Cert
 import OathKernel.Codec
 import Oath.BIR.KernelWire
 
-/- Run standalone, or give the optional proof-graph directory and Blood
-   executable. All proof-graph checks go through OathKernel. -/
+/- Run from lean/ with the pinned Blood and Lean toolchains on PATH.
+   The proof-graph directory and bloath executable are optional. -/
 open Oath Checks
 
 private def unzipFile (path : System.FilePath) : IO (List UInt8) := do
@@ -146,11 +146,22 @@ private def kernelTests (bin : System.FilePath) (dir : System.FilePath) : IO Uni
     (dirBad.exitCode == 1 && dirBad.stderr.startsWith "REJECTED (BIR):")
   IO.println "Checked OathKernel positive, exact-fuel, OKS1/OKP1, OMS1 cap, forged-OKC1 and CLI controls"
 
+-- Each native gate has its own main and audits its entire import graph.
+-- Keep both environments isolated from the legacy tests in this process.
+private def nativeTests (bin : System.FilePath) : IO Unit := do
+  for (gate,args) in [("NativeWireTests",#[]),("NativeReplayGate",#["--cli",bin.toString])] do
+    let child ← IO.Process.spawn {
+      cmd := "lake", stdin := .null,
+      args := #["env","lean","-DwarningAsError=true","--run",s!"Checks/{gate}.lean"] ++ args}
+    let status ← child.wait
+    unless status == 0 do throw (IO.userError s!"Checks.{gate} exited {status}")
+
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")
   let bin := (← IO.appPath).parent.getD "." / "oath-replay"
   let r : Runner := ⟨dir,args[1]?.map fun cmd => (bin.toString,cmd),← IO.mkRef 0⟩
   kernelTests bin dir
+  nativeTests bin
   Envelopes.tests
   Checks.Wasm.Optimized.tests
   ScalarExecution.tests

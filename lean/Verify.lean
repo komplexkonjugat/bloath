@@ -1,6 +1,6 @@
 import Std
 
-/- Run from lean/ with the pinned toolchain. Always check the universal
+/- Run from lean/ with the pinned Lean and Blood toolchains. Check the universal
    results, OathKernel proofs, Refusal kernel smoke suite, standalone
    tests and independent nanoda verification when --external is passed. -/
 
@@ -79,12 +79,19 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Machine","Checks.X64Vector","Checks.X64ABI","Checks.X64Structural",
     "Checks.X64Storage","Checks.X64Heap","Checks.X64Numeric","Checks.X64Shared",
     "Checks.X64LLVM","Checks.X64Loops","Checks.X64Calls","Checks.X64Fallback","Checks.X64Replay",
+    "Checks.NativeWireTests","Checks.ExpressivenessGate","Checks.ScalarAdequacyGate",
+    "Checks.LoopsAdequacyGate","Checks.NativeReplayGate",
     "oath-replay","oath-tests","oath-inventory"]
   run "lake" #["env","lean","-DwarningAsError=true","Checks/OperationalImports.lean"]
   run "lake" #["env","lean","-DwarningAsError=true","-M","4096","Audit.lean"]
   kernelUnit "Refusal"
+  for gate in ["ExpressivenessGate","ScalarAdequacyGate","LoopsAdequacyGate"] do
+    run "lake" #["env","lean","-DwarningAsError=true","--run",s!"Checks/{gate}.lean"]
+  -- oath-tests also runs NativeWireTests and NativeReplayGate against
+  -- live Blood vectors and the oath-replay binary built above.
   run ".lake/build/bin/oath-tests" args.toArray
   if opts.contains "--external" then
     run "lean" #["-DwarningAsError=true","--run","External.lean"] #[("OATH_PROOFS",args.head?)]
   if opts.contains "--comparator" then
     run "lean" #["-DwarningAsError=true","--run","Checks/AcceptanceComparator.lean"]
+      #[("LEAN_NUM_THREADS",some "1")]
