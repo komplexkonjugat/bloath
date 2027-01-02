@@ -127,6 +127,18 @@ test "a linked utilization proof can import closed laws only for its exact entry
         other.name = "elapsed"
         let renamed = other.statement() ?? fail std.Malformed { at: 3 }
         assert !renamed.replay_linked(r.actual,r.budget,a,kind)
+        let pair = link.clone()
+        let check = Role { name: "count", claim: "busy samples before scaling" }
+        pair.checks.push((check,pair.obligation.clone()))
+        let both = pair.statement() ?? fail std.Malformed { at: 4 }
+        assert !both.replay_linked(r.actual,r.budget,a,kind)
+        let text = script.replace("attach entry","attach count { finish by flags.two_flags; }\nattach entry")
+        let double = Linked.check(pair.clone(),text,kind,r.budget,.None,.None,Sources { project: [flags.clone()] })?
+        let .Proved(b) = double.verdict else { fail std.Malformed { at: 5 } }
+        assert both.replay_linked(r.actual,r.budget,b,kind)
+        pair.checks[0].1.conditions = [("busy",root)]
+        let changed = pair.statement() ?? fail std.Malformed { at: 6 }
+        assert !changed.replay_linked(r.actual,r.budget,b,kind)
     }
 }
 

@@ -85,6 +85,10 @@ fn starter(job: oath.declarative.Linked, view: oath.declarative.Display) -> str 
         }
     }
     for site in view.sites { out.push("// ${site.replace("\n","\n// ")}\n") }
+    for (role,_) in job.checks {
+        for param in role.params { out.push("// ${param.name.text}: ${param.sort}\n") }
+        out.push("// ${role.claim}\nattach ${role.name} { finish by ?${role.name}; }\n")
+    }
     out.push("attach ${job.role.name} {\n")
     for i in 0..job.role.sites.len() {
         let site = job.role.sites[i].selector
