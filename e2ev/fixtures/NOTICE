@@ -2,9 +2,6 @@ Test inputs only. The test copies each source into its own temporary
 package, adding a package manifest. Entry annotations and namespaces
 are local. No code from these inputs is linked into the validator.
 
-signed_frame: release-examples/border/frame.blood at b5480afc in this
-repository. The unrestricted input keeps all four signed overflow exits.
-
 is_gif: Kyza/blxl at 429149e, blxl/input.blood:83-87
 
 BSD 3-Clause License
