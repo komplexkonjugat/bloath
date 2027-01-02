@@ -25,7 +25,7 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     assert review.complete() && [g.site for g in review.inferred] == [site] && review.premises.len() == 1
     let step = review.premises[0]
     assert f.blocks[step.block].insts[step.instruction].op is .Binary { op: .IntAddNoWrap, .. }
-    assert v.sites.len() == 2 && v.sites.contains(site) && v.sites.contains(step) && v.usage.fuel > 0
+    assert v.sites.len() == 2 && v.sites.contains(site) && v.sites.contains(step) && v.usage.ticks > 0
     // Reconstruct the old index-only selection. The omitted increment
     // must keep the review open and appear in the remaining count.
     let partial = SafetyReview { inferred: review.inferred.clone() }
@@ -45,8 +45,8 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     // index. Even a fresh proof of the resulting statement must fail.
     flow.blocks[2].ops[6].y = f.slots.len()+2
     let wrong = safety_module(sha(src),conditions(flow,plan)?,v.sites)?
-    let .Err(reason) = try safety_certificate(wrong,v.sites.len()) else { assert false; return }
-    assert reason.why.contains("oath_kernel rejected")
+    let .Err(reason) = try safety_certificate(wrong) else { assert false; return }
+    assert reason.why.contains("unproved safety conditions")
 
     let .LoadPlace { dst, place } = inst.op else { assert false; return }
     let .Some(.Read { loan, .. }) = inst.ownership else { assert false; return }

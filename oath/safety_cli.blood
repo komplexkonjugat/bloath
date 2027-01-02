@@ -310,13 +310,13 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
                 else { s.inferred.push(stock_goal(f.blocks[k.block].insts[k.instruction],source,k)) }
             }
             s.nodes += v.nodes
-            s.fuel += v.usage.fuel
+            s.fuel += v.usage.ticks
         }
     }
     if proof is .Some(batch) {
         let verdict = replay_safety(src,frame,batch,bounds)?
         s.nodes += verdict.nodes
-        s.fuel += verdict.usage.fuel
+        s.fuel += verdict.usage.ticks
         if verdict.remaining.len() > 0 {
             s.support = move verdict.remaining
             s.conditional = move verdict.sites
@@ -331,7 +331,7 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
         // and matching reads together. On refusal keep the raw inventory.
         match guard_free_flow(src,image,source.params,.Some(source.clone()))? {
             .Err(why) => if s.unmodeled.len() == 0 { s.unmodeled_once(why) }
-            .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
+            .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.ticks }
         }
     }
     if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,frame)? is .Some(p) {
@@ -339,7 +339,7 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
         s.guards = move version.blocks
         s.conditional = move version.sites
         s.nodes += version.nodes
-        s.fuel += version.usage.fuel
+        s.fuel += version.usage.ticks
     }
     s
 }
@@ -504,7 +504,7 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, targ
         if s.remaining.len() != 0 {
             let flow = frame_flow(f,types,f.def,false) ?? return .None
             let plan = propose_ranges(flow) ?? return .None
-            if plan.sites.len() != 0 || oath.prover.windows(flow,f.slots.len()).len() != 0 { return .None }
+            if plan.sites.len() != 0 || oath.ranges.windows(flow,f.slots.len()).len() != 0 { return .None }
         }
     } else if s.unmodeled.len() == 0 {
         return .None

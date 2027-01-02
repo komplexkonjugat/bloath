@@ -76,7 +76,7 @@ priv fn safe_callee(m: compiler.BirModule, frame: u64, calls: Vec<u32>, subject:
     let sites = [OptSite { definition: f.def, frame, block: i, instruction: j } for (i,j) in required]
     let key = ("oath.callee.v1",(subject.clone(),frame),plan.clone())
     let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,sites)?
-    let proof = safety_certificate(spec,sites.len())?
+    let proof = safety_certificate(spec)?
     let _ = check_safety_module(spec,proof.view_of())?
     true
 }
