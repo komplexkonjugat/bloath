@@ -63,7 +63,7 @@ fn AuthorRequest.release_check(r: AuthorRequest, a: AuthorInput) -> AuthorReport
         defer batch.read.cs.close()
         let current = tool.link(mut batch,p.target,LinkOptions { single_file: input.single_file, typed: true })?
         proof.recheck(current)?
-        let audit = audit_translation(r,proof,mut batch,input,targets[0],lock,dir)
+        let audit = audit_translation(r,proof,mut batch,input,targets[0],lock,dir,s.cached == .Some(true))
         if audit.status != "VALIDATED" { report.verdict = "UNKNOWN" }
         report.translation = .Some(move audit)
     } else {

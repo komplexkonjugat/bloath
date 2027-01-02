@@ -77,7 +77,7 @@ fn ground_library(mut batch: Checkout, name: str) -> Vec<u8> needs { std.sys.Fs 
 }
 
 fn audit_translation(opt: AuthorRequest, proof: NativeProof, mut batch: Checkout, input: Capture,
-                     target: Target, lock: OathLock, db: str) -> TranslationReport
+                     target: Target, lock: OathLock, dir: str, cached: bool) -> TranslationReport
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let audit = ground_report(opt.ground)
@@ -92,9 +92,9 @@ fn audit_translation(opt: AuthorRequest, proof: NativeProof, mut batch: Checkout
                       ground_library(mut batch,target.name)? != g.pin.get("original.bir")? {
                 fail ground_problem(.Subject,"ground safety plan differs from the selected host entry")
             }
-            let work = "$db-ground-$i"
+            let work = "$dir/ground-$i"
             std.sys.Fs.create_dir_mode(work,448) ?? fail ground_problem(.Checker,"cannot stage independent replay")
-            g.replay(work,opt.cache is .Some || opt.evidence is .Some)?
+            g.replay(work,cached || opt.evidence is .Some)?
             offers.push(move g)
             audit.targets[i].finish("")
         } catch { Problem { why, ground } => audit.targets[i].finish(why,.Some(ground ?? .Translation)) }

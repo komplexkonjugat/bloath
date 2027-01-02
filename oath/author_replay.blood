@@ -99,6 +99,7 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
         a.check(sources,r.focus,format,r.deterministic,r.search_limit)?
     }
     if snapshot.verdict is .Proved(artifact) {
+        if r.cache is .Some { snapshot.cached = .Some(evidence is .Some) }
         r.emit_link(a)?
         if evidence is .None && cache is .Some(path) && r.cache is .Some(dir) {
             std.sys.Fs.make_dir_all(dir) ?? fail author_error("input","cannot create $dir")

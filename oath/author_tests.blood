@@ -41,6 +41,8 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     detached.deterministic = true
     let hot = detached.verify(a,oath.declarative.Sources {})?
     assert hot.search == 0 && hot.format is .OKP1 && hot.verdict == proof.verdict
+    assert std.json.Value.parse(proof.json_v2(a.display))?.get("cached")?.as_bool() == .Some(false)
+    assert std.json.Value.parse(hot.json_v2(a.display))?.get("cached")?.as_bool() == .Some(true)
     let other = pair.clone()
     other.oath_hash = sha("different pin")
     let stale_pin = a.clone()
