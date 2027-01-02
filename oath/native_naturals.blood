@@ -1,0 +1,154 @@
+/// Natural-valued execution of bounded word programs. Reconstruct the
+/// interval from the source and its denial edges, and keep every checked
+/// operation in the return term. No project definition is in scope here.
+namespace oath
+
+// A number is the length of a right spine. Reserve the low fold slots
+// explicitly so substitution into an imported equation preserves binders.
+const NATURAL_OPERATIONS: str = "
+let one = fork(nil,nil);
+fn inc(a) = fork(nil,a);
+let two = inc(one);
+fn bit(a) = select(a,nil,one);
+fn neg(a) = select(a,one,nil);
+fn both(a,b) = select(a,nil,bit(b));
+fn add(a,b) = fold(a,b,t,fork(nil,right(right(t))));
+fn nat(a) = add(a,nil);
+fn plus(a,b) = add(a,nat(b));
+fn mul(slot,a,b) = fold(a,nil,t,add(b,right(right(t))));
+fn le(a,b) = fold(b,a,t,right(right(right(t))));
+fn lt(a,b) = le(inc(a),b);
+fn capacity(slot,h) = fold(h,nil,t,inc(add(right(right(t)),right(right(t)))));
+let six = inc(inc(inc(inc(two))));
+fn fits(slot,x) = neg(le(x,capacity(slot,capacity(slot,six))));
+let fault = fork(nil,fork(nil,nil));
+fn returned(x) = fork(one,fork(nil,x));
+fn guard(c,t) = select(c,fault,t);
+pred same(x,y) = left(right(x))==one && left(right(y))==one &&
+    nat(right(right(right(x))))==nat(right(right(right(y))));
+"
+
+// Only compiler-generated terms, decimal literals and fixed labels are
+// interpolated. Elaborate in a fresh, import-free library on each Replay.
+fn natural_claim(mut d: oath.declarative.Dag, code: str, params: Vec<str>, term: str) -> u32 fails { Problem } {
+    let bad = Problem { why: "invalid natural execution equation" }
+    let text = "$NATURAL_OPERATIONS\n$code\npred obligation(${std.text.join(params,",")}) = $term;"
+    let file = oath.declarative.parse(text) ?? fail bad
+    let id = file.definitions[file.definitions.len()-1].body
+    let lib = oath.declarative.Library { units: [oath.declarative.Unit { name: "", installed: false, deps: [], file }] }
+    let env: Vec<oath.declarative.Binding> = []
+    for i in 0..params.len() { env.push(d.variable(params[i],.Tree,i.to_u16()) ?? fail bad) }
+    let v = lib.typed(0,mut d,env,id,.Some(.Bool)) ?? fail bad
+    d.holds(v)
+}
+
+fn tree_role(label: str, params: Vec<str>, claim: str) -> oath.declarative.Role {
+    let role = oath.declarative.Role { name: label.clone(), claim: claim.clone() }
+    for x in params {
+        role.params.push(oath.declarative.Parameter { name: oath.declarative.Token { text: x.clone() }, sort: "Tree" })
+    }
+    move role
+}
+
+// Keep large decimal powers factored instead of allocating one node per
+// unit. The order of factors is significant for literal fold equations.
+priv fn decimal(n: u64) -> str fails { Problem } {
+    if n == 0 { return "nil" }
+    if n == 1 { return "one" }
+    if n == 2 { return "two" }
+    if n == 4 { return "plus(two,two)" }
+    if n == 10 { return "plus(inc(inc(two)),six)" }
+    if n < 10 { return "inc(${decimal(n-1)?})" }
+    if n > 1000000000 { fail Problem { why: "oversized natural literal" } }
+    let power = 10u64
+    while power*power < n { power *= 10 }
+    if power*power == n {
+        let half = decimal(power)?
+        return "mul(slot,$half,$half)"
+    }
+    let scaled = "mul(slot,${decimal(n/10)?},${decimal(10)?})"
+    if n%10 == 0 { return scaled }
+    "plus($scaled,${decimal(n%10)?})"
+}
+
+// reference() validates the comparisons in order, and checks each
+// short-circuit failure reaches the entry's own RequiresViolation.
+priv fn Trace.interval_body(t: Trace) -> u64 fails { Problem } {
+    let bad = Problem { why: "expected a checked inclusive interval" }
+    let .Some(.Branch { condition, other }) = t.certificate.event(2) else { fail bad }
+    if !(t.values[condition].expr is .Literal(1)) || !t.entry_denial(other) { fail bad }
+    3
+}
+
+priv fn signed_body(t: Trace, prefix: str, hi: str, mut code: str) -> str fails { Problem } {
+    let bad = Problem { why: "expected bounded straight-line i64 arithmetic" }
+    let values = Vec.filled(t.values.len(),"")
+    values[0] = "n"
+    let guards: Vec<str> = ["fits(slot,n)","neg(le(n,$hi))"]
+    let path = t.certificate.path
+    for i in t.interval_body()?..path.len() {
+        let result = match path[i].event {
+            .Guard { result, .. } => result
+            .Return(x) => {
+                if values[x] == "" { fail bad }
+                let run = "returned(${values[x]})"
+                for j in 0..guards.len() { run = "guard(${guards[guards.len()-1-j]},$run)" }
+                return run
+            }
+            _ => fail bad
+        }
+        let v = t.values[result]
+        let .Binary { op, x, y } = v.expr else { fail bad }
+        if !v.signed || v.width != 64 || guards.len() >= 24 { fail bad }
+        for id in [x,y] {
+            if t.values[id].expr is .Literal(n) { values[id] = decimal(n)? }
+            if values[id] == "" { fail bad }
+        }
+        let a = values[x]
+        let b = values[y]
+        let rhs = match op {
+            .IntAddChecked | .IntAddNoWrap => "plus($a,$b)"
+            .IntMulChecked | .IntMulNoWrap => "mul(slot,$a,$b)"
+            .IntSubChecked | .IntSubNoWrap => "le($a,$b)"
+            _ => fail bad
+        }
+        let name = "$prefix$result"
+        code.push("fn $name(slot,n) = $rhs;\n")
+        let r = "$name(slot,n)"
+        let fits = "fits(slot,$r)"
+        guards.push(if op is .IntSubChecked | .IntSubNoWrap { "both(neg(le($b,$a)),$fits)" } else { fits })
+        values[result] = move r
+    }
+    fail bad
+}
+
+fn signed_interval(p: Program, q: Program, comparison: bool) -> oath.declarative.Linked fails { Problem } {
+    let bad = Problem { why: "expected matching nonnegative i64 intervals" }
+    if p.module.functions.len() != 1 || q.module.functions.len() != 1 ||
+       p.sources[0].checks.len() != 1 || !p.module.functions[0].function.blocks.any(|b|
+            b.insts.any(|i| i.op is .Binary { op: .IntMulChecked | .IntMulNoWrap, .. })) { fail bad }
+    let a = trace(p,true)?
+    if !a.scalar_path() || !a.result_signed || a.result_width != 64 || a.inputs != 1 ||
+       !a.values[0].signed || a.values[0].width != 64 { fail bad }
+    let profile = reference(p,a)?
+    if profile.domain.lo != 0 { fail bad }
+    let hi = decimal(profile.domain.hi)?
+    let code = ""
+    let first = signed_body(a,"item",hi,mut code)?
+    let expr = if comparison {
+        let b = trace(q,true)?
+        if !b.scalar_path() || reference(q,b)? != profile || q.sources[0].checks.len() != 1 { fail bad }
+        let second = signed_body(b,"other",hi,mut code)?
+        "same(fork(nil,$first),fork(nil,$second))"
+    } else { "left($first)==one" }
+    let d = oath.declarative.Dag.new()
+    let params: Vec<str> = ["slot","inner","n"]
+    let root = natural_claim(mut d,code,params,expr)?
+    let cap = natural_claim(mut d,"",params,"le(n,$hi)==nil")?
+    let ob = oath.declarative.Obligation { root, conditions: [("bound",cap)], fragment: .Scalar, bind_subject: true }
+    let mode = if comparison { RoleMode.Reference } else { RoleMode.Contract }
+    let claim = if comparison { "both runs return normally with equal results" } else { "normal return with all i64 guards" }
+    let job = native_link(p,q,mode,"0 <= n <= ${profile.domain.hi}",claim,move d,move ob)?
+    job.role = tree_role("entry",params,claim)
+    move job
+}

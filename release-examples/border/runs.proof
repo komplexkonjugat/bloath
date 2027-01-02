@@ -22,17 +22,18 @@ ensures edges(slot,n) == run.returned(areas.perimeter(slot,n)); {
     finish by compute;
 }
 
-fn frame(slot,n) = run.guard(machine.I64NatBool(slot,n),run.guard(machine.I64NatBool(slot,areas.outer(n)),
+fn frame(slot,n) = run.guard(machine.I64NatBool(slot,n),run.guard(spec.D(slot,n),run.guard(machine.I64NatBool(slot,areas.outer(n)),
     run.guard(machine.I64NatBool(slot,areas.square(slot,areas.outer(n))),
     run.guard(machine.I64NatBool(slot,areas.square(slot,n)),
     run.guard(run.both(run.neg(order.le(areas.square(slot,n),areas.square(slot,areas.outer(n)))),
-        machine.I64NatBool(slot,areas.area(slot,n))),run.returned(areas.area(slot,n)))))));
+        machine.I64NatBool(slot,areas.area(slot,n))),run.returned(areas.area(slot,n))))))));
 
 lemma frame_value(slot,inner,n) requires h: logic.Holds(spec.D(slot,n));
 ensures frame(slot,n) == run.returned(areas.perimeter(slot,n)); {
     have hi: order.Le(n,spec.million(slot)) by bounds.admitted {x:n};
     have lo: order.Le(n,areas.limit(slot)) by areas.smaller;
     have big: order.Le(areas.outer(n),areas.limit(slot)) by areas.side;
+    rewrite h forward at lhs;
     rewrite areas.fits forward at lhs;
     rewrite areas.fits {n:areas.outer(n)} forward at lhs;
     rewrite areas.area_fits {n:areas.outer(n)} forward at lhs;

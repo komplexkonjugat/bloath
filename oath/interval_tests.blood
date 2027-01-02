@@ -1,0 +1,30 @@
+namespace oath
+
+@timeout(secs: 120)
+test "linked interval arithmetic binds every square, the domain and the return" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let dir = "release-examples/border"
+    let edge = std.sys.Fs.read_text("$dir/edges.blood")?
+    let frame = std.sys.Fs.read_text("$dir/frame.blood")?
+    let reference = boundary_program(edge,"tiles.edges")?
+    let candidate = boundary_program(frame,"tiles.frame")?
+    let report = compile(edge,"tiles.edges")?
+    let linked = PinnedComparison { reference, candidate, oath_hash: admit_pin(report,.Some(5))?.signature().oath_hash }
+    for (g,name) in [(NativeGoal.Contract(linked.reference.clone()),"edges"),
+                     (NativeGoal.Contract(linked.candidate.clone()),"frame"),
+                     (NativeGoal.Pinned(linked.clone()),"tiles.frame")] {
+        let file = "$dir/$name.proof"
+        let text = std.sys.Fs.read_text(file)?
+        let src = oath.math.native_sources(file,text,false)?
+        let attachment = NativeAttachment { path: file, text, sources: src.sources }
+        let proof = g.authorize_native(.Some(attachment.clone()))?
+        if name != "tiles.frame" { continue }
+        for (old,new) in [("side * side","side * n"),("n * n","n * side"),("1_000_000","999_999")] {
+            let other = linked.clone()
+            other.candidate = boundary_program(frame.replace(old,new),"tiles.frame")?
+            assert NativeGoal.Pinned(other.clone()).replay(proof.artifact,proof.format) == .Unknown
+            assert (try NativeGoal.Pinned(move other).authorize_native(.Some(attachment.clone()))) is .Err
+        }
+    }
+}
