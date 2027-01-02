@@ -2,8 +2,8 @@
 /// source snapshots and intermediate objects belong to this invocation.
 namespace oath
 
-const BUILD_USAGE: str = "Usage: bloath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain] [--native]
-  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--format json]
+const BUILD_USAGE: str = "Usage: bloath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
+  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--json]
 Omit ENTRY to use package.blood. A package with FFI symbols and no entry defaults to --cdylib.
 --compare writes baseline and optimized binaries together in a new directory.
 Add --translation --lto off to capture the checked inputs and linked bytes of a closed
@@ -16,7 +16,6 @@ Each target selects the same single @oath or pinned export. Structural x86-64 us
 Only checked entry.so or entry.wasm and their receipts are installed, together in one rename.
 Uses bloath-e2ev by default; set OATH_REPLAY to select an alternate checker such as oath-replay. A refused target exits 2.
 Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
-Ordinary project builds use native Check and Replay with or without --native.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
 "
@@ -79,21 +78,8 @@ fn project_command(args: Vec<str>) -> Option<u8>
     let count = 0u64
     let compare = 0u64
     let translation = 0u64
-    let native_check = 0u64
     let required: Vec<GroundRequest> = []
     let early_json = blood.drive.scan_format_choice(args,.Compact) is .Json
-    let version = false
-    for i in 0..argv.len() {
-        if argv[i] == "--" { break }
-        if argv[i] != "--json-version" { continue }
-        if version || argv.get_cloned(i+1) != .Some("2") {
-            return .Some(BuildReport { reason: "expected --json-version 2 once" }.print(early_json))
-        }
-        version = true
-        argv[i] = if early_json { "--no-color" } else { "--json" }
-        argv[i+1] = "--no-color"
-        early_json = true
-    }
     if args.contains("--require-translation") && blood.drive.scan_verb(args) == "build" {
         for i in 0..argv.len() {
             if argv[i] == "--" { break }
@@ -113,7 +99,6 @@ fn project_command(args: Vec<str>) -> Option<u8>
     for arg in mut argv {
         if arg == "--" { break }
         if arg == "--explain" { count += 1; arg = "--no-color" }
-        if arg == "--native" { native_check += 1; arg = "--no-color" }
         if arg == "--translation" { translation += 1; arg = "--no-color" }
         if arg == "--emit" || arg.starts_with("--emit=") { explicit_emit = true }
         if arg == "-o" || arg.starts_with("-o=") { output = true }
@@ -153,8 +138,8 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     if !(inv.cmd is .Build) {
-        if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0 || required.len() != 0 || native_check != 0) {
-            report.reason = "--explain, --native, --compare, --translation and --require-translation require a project build"
+        if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0 || required.len() != 0) {
+            report.reason = "--explain, --compare, --translation and --require-translation require a project build"
             if required.len() > 0 { report.translation = .Some(ground_report(required,report.reason)) }
             return .Some(report.print(early_json))
         }
@@ -164,9 +149,6 @@ fn project_command(args: Vec<str>) -> Option<u8>
     if json { inv.format = .Compact }
     try {
         if count > 1 { fail Problem { why: "duplicate --explain" } }
-        if native_check > 1 || native_check == 1 && (translation != 0 || required.len() != 0) {
-            fail Problem { why: "use --native once on an ordinary project build" }
-        }
         if compare > 1 || compare == 1 && output { fail Problem { why: "choose one -o OUT or --compare NEW_DIR" } }
         if translation != 0 && (translation != 1 || compare != 1 || off != 1 || inv.cmd is .Build { lto: .Some, .. }) {
             fail Problem { why: "use --translation once with --compare NEW_DIR --lto off" }
@@ -542,7 +524,7 @@ struct CompiledProject {
     symbol_order: Vec<str>
     inputs: BuildInputs
     frozen: Option<FrozenTranslation>
-    pinned: Option<Report>
+    pinned: Option<NativeProof>
 }
 
 fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)

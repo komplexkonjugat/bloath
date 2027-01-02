@@ -24,12 +24,29 @@ fn BuildInputs.native_attachment(mut inputs: BuildInputs, selected: Option<str>)
     .Some(NativeAttachment { path: path.clone(), text, sources: move loaded.sources })
 }
 
-fn NativeGoal.authorize_native(g: NativeGoal, attachment: Option<NativeAttachment>) fails { Problem } {
-    let job = g.lower()?
-    let src = attachment ?? NativeAttachment { path: job.name.clone(), text: "attach entry { finish by exits; }",
+// The build and release paths keep the reconstructed goal with its
+// certificate so a final Replay can bind the exact pre-edit image.
+struct NativeProof {
+    goal: NativeGoal
+    artifact: oath.declarative.Artifact
+    format: oath.declarative.Format
+}
+
+fn NativeProof.recheck(proof: NativeProof, p: Program) fails { Problem } {
+    let selected = proof.goal.program()
+    p.check_identity()?
+    if p.key != selected.key || p.module.bytes != selected.module.bytes ||
+       !(proof.goal.replay(proof.artifact,proof.format) is .Proved) {
+        fail Problem { why: "native Replay failed for the selected original" }
+    }
+}
+
+fn NativeGoal.authorize_native(g: NativeGoal, attachment: Option<NativeAttachment>,
+                               format: oath.declarative.Format = .OKC1) -> NativeProof fails { Problem } {
+    let src = attachment ?? NativeAttachment { path: g.program().target, text: "attach entry { finish by exits; }",
         sources: oath.declarative.Sources {} }
     let checked = try {
-        oath.declarative.Linked.check(move job,src.text,.OKC1,oath_kernel.WORK_CAP,.Some(src.path.clone()),.None,src.sources)?
+        g.check(src.text,format,oath_kernel.WORK_CAP,.Some(src.path.clone()),src.sources)?
     } catch {
         oath.declarative.Diagnostic { at, code, message } =>
             fail Problem { why: "${src.path}:${at.line}:${at.column}: $code: $message" }
@@ -41,5 +58,7 @@ fn NativeGoal.authorize_native(g: NativeGoal, attachment: Option<NativeAttachmen
         }
         fail Problem { why: "the native attachment did not close the program obligation" }
     }
-    if !(g.replay(artifact,.OKC1) is .Proved) { fail Problem { why: "native build Replay failed" } }
+    let proof = NativeProof { goal: g.clone(), artifact: artifact.clone(), format }
+    proof.recheck(g.program())?
+    proof
 }

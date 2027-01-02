@@ -9,14 +9,13 @@ struct CheckedBuild {
     details: str = ""
     captures: Vec<CheckedUnit> = []
     runtime: Vec<str> = []
-    pinned: Option<Report> = .None
+    pinned: Option<NativeProof> = .None
 }
 
 priv struct BuildFunction {
     id: blood.link.UnitId
     def: blood_core.DefName
     file: str
-    views: bool
     clauses: bool
 }
 
@@ -59,12 +58,12 @@ priv fn Capture.linked_function(mut input: Capture, ctx: blood.diag.StoreSpanCon
     let marked = blood.resolve.oath_marked(item) ?? fail bad
     if marked && generic_function(item) { fail generic_marker_problem(blood.surface_binding(tree,item)) }
     input.declared.push(Target { name: function_label(def), file: ctx.path.clone(), marked, unit: .Some(id) })
-    .Some(BuildFunction { id, def: def.clone(), file: ctx.path.clone(), views: sequence_parameters(tree,item),
+    .Some(BuildFunction { id, def: def.clone(), file: ctx.path.clone(),
                           clauses: item.contracts.len() != 0 })
 }
 
 priv enum Authority {
-    Total { program: Program, host: Option<Program>, proof: ReleaseProof, sites: Vec<OptSite> }
+    Total { program: Program, host: Option<Program>, proof: NativeProof, sites: Vec<OptSite> }
     Safety { original: Vec<u8>, proof: SafetyProof }
 }
 
@@ -80,12 +79,12 @@ priv fn host_candidate(pr: Project, mut tool: Compiler, inputs: BuildInputs, tar
     let dir = "${pr.work}/host-$index"
     let input = capture_path(pr.root,dir)?
     if !input.matches(inputs.observed) { fail bad }
-    let host = tool.checkout(input,dir,target.target,.Report,target.sources[0].file)?
+    let host = tool.checkout(input,dir,target.target,.Typed,target.sources[0].file)?
     if host.platform != "x86_64-unknown-linux-gnu" || host.sources.len() != 1 ||
        host.sources[0].definition != target.sources[0].definition || host.sources[0].file != target.sources[0].file ||
        host.sources[0].text != target.sources[0].text ||
        host.module.functions[0].function.export_name != .Some(symbol.clone()) { fail bad }
-    corresponds(host,host.module.bytes.view_of(),opt_wire(target.module.bytes.view_of(),target.platform,false)?,symbol)?
+    corresponds(host,host.module.bytes.view_of(),opt_wire(target.module.bytes.view_of(),target.platform,true)?,symbol)?
     host.project = true
     host
 }
@@ -137,8 +136,8 @@ fn StockUnit.total(mut u: StockUnit, src: [u8], before: WireImage, views: bool, 
         let symbol = u.original.function.export_name ?? fail bad
         let original = h.module.bytes.view_of()
         corresponds(h,original,before,symbol)?
-        let image = opt_wire(original,h.platform,h.views)?
-        let verified = image.transaction(original,h.views,sites)?
+        let image = opt_wire(original,h.platform,h.views || h.entry_only)?
+        let verified = image.transaction(original,h.sequence_entry(),sites)?
         if supplied is .Some(t) && (t.requests != verified.requests || t.edits != verified.edits ||
                                     t.candidate != verified.candidate) { fail bad }
         for i in 0..sites.len() {
@@ -163,7 +162,7 @@ fn StockUnit.total(mut u: StockUnit, src: [u8], before: WireImage, views: bool, 
 
 priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.UnitId,
                              plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, move authority: Authority) -> UnitEdit
-    needs { std.sys.Fs } fails { Problem }
+    fails { Problem }
 {
     let unit = stock_unit(prog,id,plan,inp,authority is .Total)?
     match move authority {
@@ -181,84 +180,39 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
         }
         .Total { program: p, host, proof, sites } => {
             let src = p.module.bytes.view_of()
-            let before = opt_wire(src,prog.target,p.views)?
-            if host is .Some(h) { recheck_total(h,proof)? } else { recheck_total(p,proof)? }
-            let (edit,_) = unit.total(src,before,p.views,sites,prog.rt_mode,host)?
+            let before = opt_wire(src,prog.target,p.views || p.entry_only)?
+            if host is .Some(h) { proof.recheck(h)? } else { proof.recheck(p)? }
+            let (edit,_) = unit.total(src,before,p.sequence_entry(),sites,prog.rt_mode,host)?
             move edit
         }
     }
 }
 
-priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: Program, prog: blood.query.ClosedBundle,
-                               id: blood.link.UnitId, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
-                               mut inputs: BuildInputs, baseline: Option<Baseline>, move host: Option<Program>)
-    -> bool needs { std.sys.Fs } fails { Problem, BuildRefuted }
+priv fn CheckedBuild.total(mut checked: CheckedBuild, pr: Project, move p: Program, prog: blood.query.ClosedBundle,
+                           id: blood.link.UnitId, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
+                           move proof: NativeProof, move host: Option<Program>) fails { Problem }
 {
-    let attachment = inputs.attachment(pr,p,baseline is .Some)?
-    let opt = Options { file: pr.root.clone(), target: p.target.clone(), attachment,
-                        optimization: OptOptions { explain: true } }
-    let report = Report { file: pr.root.clone(), target: p.target.clone() }
-    let all = try {
-        let candidate = if host is .Some(h) { h } else { p }
-        let bad = Problem { why: "expected a checked certificate" }
-        let (verdict,proof) = authorize_entry(candidate,opt,true,baseline,mut report)? ?? fail bad
-        report.accept(move verdict)
-        if report.counterexample is .Some { fail BuildRefuted { report: report.render() } }
-        if report.proof is .None || (baseline is .Some || p.views || signed_entry(p)) && report.graph is .None { fail bad }
-        move proof
-    } catch {
-        Problem { why, diagnostic, site } => {
-            if diagnostic is .Some(d) && inputs.originals.get_cloned(d.file) is .Some(path) {
-                d.file = path
-                fail source_problem(d)
-            }
-            if site is .Some(at) { fail Problem { why: "$why at ${locate(p,at).render(pr.root)}" } }
-            fail Problem { why }
-        }
-        _ => ?
-    }
-    checked.checked += 1
-    if pr.translation {
-        let verified = if host is .Some(h) { h } else { p }
-        if baseline is .Some { checked.pinned = .Some(report.clone()) }
-        checked.captures.push(CheckedUnit {
-            id, name: p.target.clone(), target: verified.platform.clone(), total: true,
-            subject: verified.key.hex(), oath_hash: report.oath_hash.clone(),
-            original: [x for x in verified.module.bytes.view_of()] })
-    }
-    if pr.explain { checked.details.push("PROVED  ${p.target} (${p.sources[0].file})\n") }
-    if pr.explain && baseline is .Some { checked.details.push("  pinned by oath.lock: ${report.oath_hash}\n") }
-    if all is .Absent {
-        // The scalar theorem checks inferred guards too. These are
-        // already absent from stock IR and do not count as new edits.
-        if pr.explain {
-            for b in p.module.functions[0].function.blocks {
-                for inst in b.insts {
-                    let .Binary { op, .. } = inst.op else { continue }
-                    let (name,_,reason) = binary_rule(op) ?? continue
-                    if reason != "already inferred" { continue }
-                    let at = p.sources[0].location(inst.origin)
-                    checked.details.push("  proved $name at ${at.render(pr.root)} (already inferred by Blood)\n")
-                }
-            }
-        }
-        return false
-    }
-    let inventory = report.optimization ?? fail Problem { why: "missing verified domain" }
+    let inventory = Optimization { scope: .Some(native_scope()) }
     inventory.inventory(p,[])
-    let sites: Vec<OptSite> = []
-    for check in inventory.checks {
-        if !check.proposed { continue }
-        sites.push(check.site)
-        if pr.explain {
-            checked.details.push("  removed ${check.operation.before} from BIR at ${check.at.render(pr.root)}\n")
-        }
+    let sites = [row.site for row in inventory.checks if row.proposed]
+    if pr.translation {
+        let verified = proof.goal.program()
+        let hash = if proof.goal is .Pinned(pair) { pair.oath_hash.clone() } else { "" }
+        if hash != "" { checked.pinned = .Some(proof.clone()) }
+        checked.captures.push(CheckedUnit { id, name: p.target.clone(), target: verified.platform.clone(), total: true,
+            subject: verified.key.hex(), oath_hash: hash, original: verified.module.bytes.view_of().to_vec(),
+            edit: if sites.len() != 0 { .Some(checked.edits.len()) } else { .None } })
     }
-    if sites.len() == 0 { return false }
-    let authority = Authority.Total { program: move p, host, proof: move all, sites }
-    if pr.translation { checked.captures[checked.captures.len()-1].edit = .Some(checked.edits.len()) }
-    checked.edits.push(project_substitution(prog,id,plan,inp,move authority)?)
-    true
+    if sites.len() != 0 {
+        let authority = Authority.Total { program: move p, host, proof, sites }
+        let edit = project_substitution(prog,id,plan,inp,move authority)?
+        if pr.explain {
+            for row in inventory.checks {
+                if row.proposed { checked.details.push("  removed ${row.operation.before} from BIR at ${row.at.render(pr.root)}\n") }
+            }
+        }
+        checked.edits.push(move edit)
+    }
 }
 
 priv fn BuildFunction.review(row: BuildFunction, sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle)
@@ -278,7 +232,7 @@ priv fn BuildFunction.review(row: BuildFunction, sites: blood.drive.ImportSites,
 
 priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
                                prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
-    -> bool needs { std.sys.Fs } fails { Problem }
+    -> bool fails { Problem }
 {
     let (original,source,suggestion,review) = row.review(sites,prog)?
     let complete = review.complete() && !row.clauses
@@ -286,7 +240,7 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
         fail Problem { why: "incomplete @oath safety proof\n${review.render(pr.root)}" }
     }
     if pr.explain {
-        if required && review.guard_free { checked.details.push("PROVED  ${source.name} (guard-free)\n") }
+        if complete && review.guard_free { checked.details.push("PROVED  ${source.name} (guard-free)\n") }
         for g in review.remaining {
             checked.details.push("  kept ${g.operation} check at ${g.at.render(pr.root)}: ${g.obligation}\n")
         }
@@ -309,21 +263,14 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
             checked.captures.push(CheckedUnit { id: row.id, name: source.name.clone(), target: prog.target.clone(),
                 subject: sha(original.view_of()), original: move original })
         }
-        return required && complete
+        return complete
     }
     let snapshot = if pr.translation { original.clone() } else { [] }
     let pair = project_substitution(prog,row.id,plan,inp,.Safety { original: move original, proof: move batch })?
     if pr.translation {
-        // A total check without edits can be followed by a separate
-        // safety batch. Preserve its specification and use the exact
-        // safety original for the edits that were actually authorized.
+        if !complete { fail Problem { why: "incomplete translation leaf" } }
         let c = CheckedUnit { id: row.id, name: source.name.clone(), target: prog.target.clone(),
             subject: sha(snapshot.view_of()), original: move snapshot, edit: .Some(checked.edits.len()) }
-        if checked.captures.len() != 0 && checked.captures[checked.captures.len()-1].id == row.id {
-            let old = checked.captures.pop() ?? fail Problem { why: "missing checked specification" }
-            c.subject = move old.subject
-            c.oath_hash = move old.oath_hash
-        } else if !complete { fail Problem { why: "incomplete translation leaf" } }
         checked.captures.push(move c)
     }
     if pr.explain {
@@ -339,6 +286,64 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     }
     checked.edits.push(move pair)
     complete
+}
+
+// Only an implicit safety obligation can be discharged by the local
+// safety checker when the typed link or total proof is unavailable.
+priv fn BuildFunction.native_root(row: BuildFunction, pr: Project, target: Target, mut tool: Compiler,
+                                  mut sites: blood.drive.ImportSites, link: blood.query.LinkInputs,
+                                  prog: blood.query.ClosedBundle, inputs: BuildInputs, native: Option<NativeAttachment>, index: u64)
+    -> Option<(Program,NativeProof,Option<Program>)>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
+{
+    let local = target.marked && target.pin is .None && !row.clauses && native is .None
+    let name = target.name
+    let k = tool.lib.key
+    let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
+    let opts = LinkOptions { single_file: false, typed: true, unit: .Some(row.id) }
+    tool.native_imports(mut sites,prog,link,opts.unit)?
+    let p = try { link_program(prog,link,sites,name,tool.id.image,library,opts)? } catch {
+        e => { if local { return .None }; fail e }
+    }
+    if p.sources[0].definition != row.def || !target.matches(p.sources[0]) {
+        fail Problem { why: "native build entry differs from the selected root" }
+    }
+    let dir = "${pr.work}/native-$index"
+    let baseline = inputs.lock.baseline(mut tool,target,"$dir/pin",pr.root)?
+    let host: Option<Program> = .None
+    let goal: NativeGoal = if baseline is .Some(b) {
+        if p.platform != b.program.platform {
+            host = .Some(host_candidate(pr,mut tool,inputs,p,index)?)
+        }
+        b.native_pair(mut tool,"$dir/typed",host.clone() ?? p.clone())?
+    } else { .Contract(p.clone()) }
+    let proof = try { goal.authorize_native(native,if pr.translation { .OKP1 } else { .OKC1 })? } catch {
+        e => {
+            // A refused proof is inconclusive. A counterexample must
+            // survive independent Replay on the same link.
+            if goal is .Pinned(pair) && baseline is .Some(b) && native is .None {
+                let request = AuthorRequest { op: "build", path: pr.root.clone() }
+                if (try b.attachment_source()) is .Ok(src) &&
+                   (try request.compare_counter(pair,inputs.lock.checksum,src,.None)) is .Ok((_,v)) {
+                    let why = if v.expected is .Some(x) && v.observed is .Some(y) {
+                        "expected $x, observed $y"
+                    } else { v.trap.clone() }
+                    fail BuildRefuted { report: "REFUTED  $name: $why at ${v.at.render(pr.root)}\n" }
+                }
+            }
+            if pr.translation && goal is .Contract &&
+               (try link_program(prog,link,sites,name,tool.id.image,library,
+                    LinkOptions { single_file: false, unit: .Some(row.id) })) is .Ok(q) &&
+               q.sources[0].definition == row.def && target.matches(q.sources[0]) &&
+               (try contract_counter(q,MAX_SEARCH)) is .Ok(bytes) &&
+               (try replay_counter(q,bytes.view_of())) is .Ok(v) {
+                fail BuildRefuted { report: "${v.trap} at ${v.at.render(pr.root)}" }
+            }
+            if local { return .None }
+            fail e
+        }
+    }
+    .Some((move p,move proof,move host))
 }
 
 fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, link: blood.query.LinkInputs,
@@ -371,8 +376,6 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
         u.source = locations.lookup(u.source_base ?? u.id)
     })
     let scope = input.build_scope(inputs.lock,prog)?
-    let k = tool.lib.key
-    let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let checked = CheckedBuild {}
     if pr.translation { checked.runtime = translation_runtime(prog,link,scope,read.mounted_std,mut read.cs)? }
     for row in functions {
@@ -381,85 +384,33 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
         let name = function_label(row.def)
         let path = project_path("",inputs.cache,row.file)?
         try {
-            let verified = false
             if root is .Some(target) {
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
                 let attachment = first_sibling(choices)?
                 inputs.siblings.push((move choices,attachment.clone()))
-                if !pr.translation {
-                    let native = inputs.native_attachment(attachment)?
-                    let opts = LinkOptions { single_file: false, typed: true, unit: .Some(row.id) }
-                    tool.native_imports(mut read.sites,prog,link,opts.unit)?
-                    let p = link_program(prog,link,read.sites,name,tool.id.image,library,opts)?
-                    if p.sources[0].definition != row.def || !target.matches(p.sources[0]) {
-                        fail Problem { why: "native build entry differs from the selected root" }
+                let native = inputs.native_attachment(attachment)?
+                if row.native_root(pr,target,mut tool,mut read.sites,link,prog,inputs,native,checked.checked)? is .Some((p,proof,host)) {
+                    if pr.explain {
+                        if proof.goal is .Pinned(pair) {
+                            checked.details.push("  pinned by oath.lock: ${pair.oath_hash}\n")
+                        }
+                        checked.details.push("PROVED  $name ($path, native Check and Replay)\n")
                     }
-                    let dir = "${pr.work}/native-${checked.checked}"
-                    let baseline = inputs.lock.baseline(mut tool,target,"$dir/pin",pr.root)?
-                    let goal: NativeGoal = if baseline is .Some(b) {
-                        if pr.explain { checked.details.push("  pinned by oath.lock: ${b.admitted.signature().oath_hash}\n") }
-                        b.native_pair(mut tool,"$dir/typed",move p)?
-                    } else { .Contract(move p) }
-                    goal.authorize_native(native)?
+                    checked.total(pr,move p,prog,row.id,plan,inp,move proof,move host)?
                     checked.checked += 1
-                    if pr.explain { checked.details.push("PROVED  $name ($path, native Check and Replay)\n") }
-                    // This proof concerns the original unit. Only a separate
-                    // edit proof may authorize replacing any instruction.
                     continue
                 }
-                // Explicit translation capture has its own source and
-                // placement evidence. It cannot consume a native attachment.
-                if attachment is .Some(file) {
-                    let text = native_text(file) ?? fail Problem { why: "cannot read attachment $file" }
-                    if (try oath.declarative.parse(text)) is .Ok || !text.contains(":=") {
-                        fail Problem { why: "native attachments require a source build" }
-                    }
-                    inputs.pin(file,sha(text))?
-                }
-                let opts = LinkOptions { single_file: false, views: row.views, pin: target.pin is .Some, unit: .Some(row.id) }
-                let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
-                let required = row.clauses || attachment is .Some || target.pin is .Some
-                match move result {
-                .Ok(p) => {
-                    if p.sources[0].definition != row.def || !target.matches(p.sources[0]) {
-                        fail Problem { why: "the linked entry differs from the marked declaration" }
-                    }
-                    // Even an implicit scalar promise (no traps) must
-                    // still pass. Never recover from a refused proof by
-                    // substituting an unrelated local safety result.
-                    if required || !p.views && (try trace(p)) is .Ok(t) && (try t.contract_mode()) is .Ok {
-                        let host: Option<Program> = .None
-                        let baseline = inputs.lock.baseline(mut tool,target,"${pr.work}/pin-${checked.checked}",pr.root)?
-                        if target.pin is .Some(i) && baseline is .Some(b) && p.platform != b.program.platform {
-                            host = .Some(host_candidate(pr,mut tool,inputs,p,i)?)
-                        }
-                        for source in mut p.sources { source.file = project_path("",inputs.cache,source.file)? }
-                        p.base = tool.base.clone()
-                        if checked.authorize(pr,move p,prog,row.id,plan,inp,mut inputs,baseline,move host)? { continue }
-                        verified = true
-                    }
-                }
-                .Err(e) => if required { fail e }
-                }
             }
-            let required = root is .Some && !verified
-            let complete = try { checked.automatic(pr,row,required,read.sites,prog,plan,inp)? } catch {
+            let complete = try { checked.automatic(pr,row,root is .Some,read.sites,prog,plan,inp)? } catch {
                 Problem { why, ground } => {
-                    if required || pr.translation { fail Problem { why, ground } }
+                    if root is .Some || pr.translation { fail Problem { why, ground } }
                     if pr.explain { checked.details.push("  kept $name checks: $why\n") }
                     false
                 }
             }
-            if complete && !verified { checked.checked += 1 }
-            if required && !complete { fail Problem { why: "no supported safety proof or contract" } }
+            if complete { checked.checked += 1 }
         } catch {
             Problem { why, ground } => {
-                // Keep local open checks visible on an unsupported root.
-                // This diagnostic can neither recover nor authorize an edit.
-                if pr.explain && !pr.translation && root is .Some && !row.clauses &&
-                   (try row.review(read.sites,prog)) is .Ok((_,_,_,review)) && !review.complete() {
-                    why.push("\nincomplete @oath safety proof\n${review.render(pr.root)}")
-                }
                 fail ground_problem(ground ?? .Source,"$name ($path): $why")
             }
             _ => ?

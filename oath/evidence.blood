@@ -1,127 +1,23 @@
 namespace oath
 
 const FORMAT: str = oath.math.FORMAT
-const BASE_SHA256: str = "89f93e589da61eb338e39c20feeaa3fa769b08509b4884c55199a57d257e696a"
-const BASE_SIZE: u64 = 125
-const ITERATION_SHA256: str = "0a659c6841e982025fdc6ddd639b6671781fa0a0b317f85bb3d1970919bbac74"
-const FLAGS_SHA256: str = "10a9c49f2e9f1af4a7e3a59713d0f533ceb143841777721145337e8ca12fe82e"
-const FLAGS_SIZE: u64 = 232
-const MACHINE_SHA256: str = "9a0c4b983291293aaa4d8975dee93103d55da8f5fe8c79cbb1573e173ad36201"
-const MACHINE_SIZE: u64 = 202
-const LOOPS_SHA256: str = "0e6556675a2cff628316a95787a7855d2d954c4be1ee14a9cb4677bcd8a3952e"
-const LOOPS_SIZE: u64 = 219
-const RECURSION_SHA256: str = "bcaa46a148b23d43a12d4b675d565e6e41eb5bac23912bcec483faba9af7c047"
-const RECURSION_SIZE: u64 = 240
 const MAX_SEARCH: u64 = 200000
 const VIOLATION: str = "OCV1"
+const POINT_LIMIT: u64 = 16384
+// A comparison also transports one independently bounded OKC1.
+const PINNED_LIMIT: u64 = POINT_LIMIT + oath_kernel.CERT_CAP
 
-struct Evidence { spec: Vec<u8> = [], body: Vec<u8> }
+@derive(bind.Pack)
+enum CounterInput { Words(Vec<u64>), Structured(str) }
 
-fn refusal(reason: oath.surface.Refusal) -> str {
-    match reason {
-        .Limit => "resource limit"
-        .TypeMismatch => "type mismatch"
-        .Malformed => "malformed proof"
-        .Unbound => "unbound reference"
-        .ExpectedType => "expected a type"
-        .ExpectedFunction => "expected a function"
-    }
-}
-
-fn statements(m: oath.surface.Module) -> Vec<u8> fails { Problem } {
-    try { oath.proof.encode_surface_module(m)? } catch { oath.surface.BadFrame { why } => fail Problem { why } }
-}
-
-fn contract_oks(m: oath.surface.Module) -> Vec<u8> fails { Problem } {
-    try { oath.proof.encode_statements([oath.surface.Segment { spec: m.clone() }])? }
-    catch { oath.surface.BadFrame { why } => fail Problem { why } }
-}
-
-fn load_bridge_graph(path: str) -> Vec<oath.surface.Segment> needs { std.sys.Fs } fails { Problem } {
-    let raw = std.sys.Fs.read_regular_bounded("$path.okp", oath.proof.GRAPH_CERT_LIMIT)
-        ?? fail Problem { why: "cannot read library certificate at $path.okp" }
-    let pin = std.sys.Fs.read_regular_bounded("$path.pin", oath_kernel.BYTE_CAP)
-        ?? fail Problem { why: "cannot read library pin at $path.pin" }
-    try {
-        let s = oath.proof.open_graph_certificate(raw.view_of())?
-        if s.pin.view_of() != pin.view_of() { fail oath.surface.BadFrame { why: "library pin mismatch" } }
-        let x = oath.proof.expand_streams(s)?
-        oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?
-    } catch { oath.surface.BadFrame { why } => fail Problem { why } }
-}
-
-fn load_bridge_segment(path: str, size: u64, digest: str) -> oath.surface.Segment needs { std.sys.Fs } fails { Problem } {
-    let graph = load_bridge_graph(path)?
-    let parts = try { oath.proof.regroup(graph,[size])? } catch { oath.surface.BadFrame { why } => fail Problem { why } }
-    require_pin(parts[0].spec,size,digest)?
-    parts[0].clone()
-}
-
-fn Trace.compact(t: Trace) -> bool {
-    if t.fueled() { return true }
-    // Admission also probes the successor of a literal. At the boundary
-    // `x > 64` the literal stays unary but the first witness needs bit1.
-    let neighbor = t.values[0..t.inputs].any(|v| v.width >= 8)
-    t.values.any(|v| (v.expr is .Literal(n) && (n > 64 || (neighbor && n == 64))) ||
-                     v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap | .ShlChecked | .ShlInRange, .. })
-}
-
-// Exact contract admission ranges over the entire input word. A signed
-// entry must opt into the nonnegative interpretation via a frozen claim.
-fn Trace.contract_mode(t: Trace) fails { Problem } {
-    if t.views { fail Problem { why: "immutable sequences require a structured specification" } }
-    if t.result_signed || t.values.any(|v| v.signed) {
-        fail Problem { why: "nonnegative i64 verification needs a bounded @oath entry, a Blood reference or an Oath manifest" }
-    }
-}
-
-fn Trace.base_size(t: Trace) -> u64 {
-    if t.certificate.recursion is .Some { return RECURSION_SIZE }
-    if t.flags() { return FLAGS_SIZE }
-    if t.fueled() { return LOOPS_SIZE }
-    if t.compact() { MACHINE_SIZE } else { BASE_SIZE }
-}
-
-fn Trace.pin(t: Trace) -> str {
-    if t.certificate.recursion is .Some { return RECURSION_SHA256 }
-    if t.flags() { return FLAGS_SHA256 }
-    if t.fueled() { return LOOPS_SHA256 }
-    if t.compact() { MACHINE_SHA256 } else { BASE_SHA256 }
-}
-
-fn require_pin(base: oath.surface.Module, size: u64, digest: str) fails { Problem } {
-    let bytes = statements(base)?
-    if base.entries.len() != size || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != digest {
-        fail Problem { why: "arithmetic and execution definitions differ from the pinned OKS1 module" }
-    }
-}
-
-fn require_base(base: oath.surface.Module, t: Trace) fails { Problem } {
-    require_pin(base,t.base_size(),t.pin())?
-}
-
-fn parse_spec(bytes: [u8]) -> oath.surface.Module fails { Problem } {
-    try {
-        let g = oath.proof.decode_statements(bytes)?
-        if g.len() != 1 || g[0].deps.len() != 0 { fail Problem { why: "expected a single-module OKS1 contract statement" } }
-        g[0].spec.clone()
-    } catch { oath.surface.BadFrame { why } => fail Problem { why }, _ => ? }
-}
-
-/// Recover only the pinned prefix. All remaining declarations are rebuilt
-/// from the consumer's linked program before comparing the complete bytes.
-fn prefix(bytes: [u8], t: Trace) -> oath.surface.Module fails { Problem } {
-    let m = parse_spec(bytes)?
-    if m.entries.len() < t.base_size() { fail Problem { why: "incomplete execution library" } }
-    m.entries.truncate(t.base_size())
-    m
-}
-
-/// A separate negative-only format. No tag in it can carry a proof.
+/// Negative evidence only. A pinned record carries a certificate for
+/// the baseline alone. It cannot certify the current implementation.
 @derive(bind.Pack)
 enum Claim {
     Violation(Vec<u64>) // Original point-only records.
     Attributed { input: Vec<u64>, fault: Observation }
+    Structured(str)
+    Comparison { input: CounterInput, expected: u64, fault: Observation, baseline: Vec<u8> }
 }
 
 fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
@@ -133,8 +29,9 @@ fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
     bytes
 }
 
-fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
-    if bytes.len < 70 || bytes.len > 16384 { fail Problem { why: "invalid counterexample size" } }
+fn decode(subject: blood.Hash, bytes: [u8], pinned: bool = false) -> Claim fails { Problem } {
+    let bad = Problem { why: "invalid counterexample size or role" }
+    if bytes.len < 70 || bytes.len > (if pinned { PINNED_LIMIT } else { POINT_LIMIT }) { fail bad }
     if !std.bytes.eq(bytes[0..4],VIOLATION) { fail Problem { why: "unrecognized counterexample format" } }
     let end = bytes.len - 32
     if !std.bytes.eq(std.crypto.sha256(bytes[0..end]),bytes[end..bytes.len]) {
@@ -143,112 +40,24 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
     if !std.bytes.eq(bytes[4..36],blood.hash_to_bytes(subject)) {
         fail Problem { why: "counterexample does not match the selected subject" }
     }
-    try { blood.codec.unpack_bytes<Claim>(bytes[36..end])? }
+    let claim = try { blood.codec.unpack_bytes<Claim>(bytes[36..end])? }
         catch { _ => fail Problem { why: "malformed evidence" } }
+    if claim is .Comparison { baseline, .. } {
+        if !pinned || baseline.len() > oath_kernel.CERT_CAP || bytes.len > POINT_LIMIT + baseline.len() { fail bad }
+    } else if pinned { fail bad }
+    move claim
 }
 
-fn Trace.library(t: Trace, p: Program) -> str {
-    if t.certificate.recursion is .Some { return "${p.base}-recursion" }
-    if t.fueled() { return "${p.base}-loops" }
-    if t.compact() { "${p.base}-machine" } else { p.base.clone() }
-}
-
-// Import just the mathematical interval Skipped through index_increment.
-// The standalone iteration example has its own Step and visits: neither
-// those definitions nor any theorem about that run belongs in this module.
-// Replay pins the complete relocated prefix and needs no installed files.
-priv fn flag_lemmas(p: Program, mut base: oath.surface.Module, mut proofs: Vec<oath.surface.Terms>, bodies: bool)
-    needs { std.sys.Fs } fails { Problem }
-{
-    let seg = load_bridge_segment("${p.base}-scan",146,ITERATION_SHA256)?
-    let lib = seg.spec
-    let tables = if bodies { seg.proofs } else { [] }
-    let slots: Vec<u32> = []
-    let next = 0u64
-    let bad = Problem { why: "invalid first-hit lemma reference" }
-    for i in 0..145 {
-        let d = lib.entries[i]
-        if i >= 132 {
-            let statement = oath.proof.relocate(d.statement,slots) ?? fail bad
-            let item = oath.surface.Declaration { name: d.name.clone(), statement }
-            if d.definition is .Some(def) {
-                item.definition = .Some(oath.proof.relocate(def,slots) ?? fail bad)
-            } else if bodies {
-                let term = tables.get_cloned(next) ?? fail bad
-                proofs.push(oath.proof.relocate(term,slots) ?? fail bad)
-            }
-            slots.push(base.entries.len().to_u32())
-            base.entries.push(move item)
-        } else { slots.push(if i < BASE_SIZE { i.to_u32() } else { std.u32.MAX }) }
-        if d.definition is .None { next += 1 }
+fn replay_counter(p: Program, bytes: [u8]) -> Violation fails { Problem } {
+    let claim = decode(p.key,bytes)?
+    let input = match claim {
+        .Violation(xs) | .Attributed { input: xs, .. } => xs.clone()
+        .Structured(text) => return replay_view(p,text)?
+        .Comparison => fail Problem { why: "expected a contract counterexample" }
     }
-}
-
-fn Trace.library_pin(t: Trace) -> (u64, str) {
-    if t.certificate.recursion is .Some { return (RECURSION_SIZE, RECURSION_SHA256) }
-    if t.fueled() { return (LOOPS_SIZE, LOOPS_SHA256) }
-    if t.compact() { (MACHINE_SIZE, MACHINE_SHA256) } else { (BASE_SIZE, BASE_SHA256) }
-}
-
-fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Problem } {
-    t.contract_mode()?
-    let (size,digest) = t.library_pin()
-    let base = load_bridge_segment(t.library(p),size,digest)?.spec
-    if t.flags() {
-        let unused: Vec<oath.surface.Terms> = []
-        flag_lemmas(p,mut base,mut unused,false)?
+    let (fault,v) = contract_fault(p,trace(p,true)?,input)?
+    if claim is .Attributed { fault: recorded, .. } && recorded != fault {
+        fail Problem { why: "OCV1 trap or attribution differs from replay" }
     }
-    reconstruct(p,t,move base)?
-}
-
-/// Only proofs for the remaining theorem slots may come from the file.
-fn Meter.attached(mut meter: Meter, goal: Goals, t: Trace, text: str, template: bool, path: str = "attachment",
-                  phase: str = "attachment") -> Vec<oath.surface.Terms> fails { Problem } {
-    let start = t.base_size()
-    let notation = if t.compact() { oath.proof.Notation.Machine } else { oath.proof.Notation.Standalone }
-    if goal.roles.first != start { fail Problem { why: "wrong contract role prefix" } }
-    let options = oath.proof.ElabOptions { costs: meter.enabled }
-    match (try oath.proof.elaborate_attachment(goal.spec,start,text,template,notation,goal.roles.names,options)) {
-        .Ok(result) => {
-            if meter.enabled { meter.record(phase,oath.proof.ModuleCost.single(move result.profile,phase)) }
-            move result.proofs
-        }
-        .Err(d) => { d.file = path.clone(); fail source_problem(d) }
-    }
-}
-
-fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<str>) -> Evidence
-    needs { std.sys.Fs } fails { Problem }
-{
-    let t = trace(p)?
-    t.contract_mode()?
-    if attachment is .None {
-        if limit < t.certificate.path.len() || limit > MAX_SEARCH { fail Problem { why: "proof search budget exhausted" } }
-        if examples(t,limit)? is .Some(input) {
-            bind_spec(.Counterexample(.Contract(input.clone())),p,t)?
-            return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
-        }
-        if !t.flags() {
-            if t.certificate.owned { fail Problem { why: "local arrays require an attached proof; use --dump-obligations" } }
-            if t.certificate.cuts.len() != 0 { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
-        }
-        if t.certificate.recursion is .Some { fail Problem { why: "recursive calls require an attached proof; use --dump-obligations" } }
-    }
-    let goal = obligations(p,t)?
-    let spec = contract_oks(goal.spec)?
-    let (size,digest) = t.library_pin()
-    let lib_seg = load_bridge_segment(t.library(p),size,digest)?
-    let base = lib_seg.spec
-    let proofs = lib_seg.proofs
-    if t.flags() { flag_lemmas(p,mut base,mut proofs,true)? }
-    if attachment is .Some(path) {
-        let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
-            ?? fail Problem { why: "cannot read attachment at $path (maximum ${oath.proof.MAX_BYTES} bytes)" }
-        let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected a UTF-8 proof attachment" }
-        proofs.append_move(meter.attached(goal,t,text,false,path)?)
-    } else {
-        produce(goal,t,mut proofs,limit)?
-    }
-    let body = try { oath.proof.module_cert(goal.spec,proofs)? } catch { oath.surface.BadFrame { why } => fail Problem { why } }
-    Evidence { spec, body }
+    v
 }

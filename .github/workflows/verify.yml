@@ -209,6 +209,24 @@ jobs:
       - name: Build incrementally and rerun the audit, kernel smoke suite, standalone tests and nanoda
         working-directory: lean
         run: lean --run Verify.lean --keep-lake --external ../build/bloath/proofs ../build/bin/bloath
+      - name: Check and replay the border laws from the release example
+        run: |
+          set -o pipefail
+          for law in runs tiles; do
+            case "$law" in
+              runs) pin=12cb5be6425d60fb76016eae12dc27f4c02698f07515cddc7461897d55c4b412 ;;
+              tiles) pin=2205c9fb71d0832251fcbc99365ebc8563310e60bd3b25edc9587c91f1e48bae ;;
+            esac
+            for ext in oks okp okc; do
+              build/bin/bloath prove "release-examples/border/$law.proof" --budget 0 --json --out "build/$law.$ext" |
+                jq -e --arg law "$law" '.targets | length == 1 and (.[0] | .name == $law and
+                  .verdict == "PROVED" and .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
+            done
+            for ext in okp okc; do
+              env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+                "--${ext}1" "build/$law.oks" "build/$law.$ext" --expect-oath "$pin"
+            done
+          done
       - name: Check the tile border against a definition and a Blood reference
         run: |
           src=release-examples/border
@@ -231,12 +249,12 @@ jobs:
           mkdir "$dir"
           cp native-math/border/{areas,edges,frame}.proof native-math/oaths/{bounds,spec}.proof "$dir/"
           for ext in oks okp okc; do
-            build/bin/bloath prove "$dir/frame.proof" --budget 0 --out "$dir/frame.$ext" --json-version 2 |
+            build/bin/bloath prove "$dir/frame.proof" --budget 0 --out "$dir/frame.$ext" --json |
               jq -e '.targets | length == 1 and .[0].name == "frame" and .[0].verdict == "PROVED"'
           done
           # Pin the complete native statement, including equal_runs and the admission witness.
           pin=d78c8f01772888b74a557fdab4fce305a2f1bfa5d3f7609b740efa6ffe18c5f9
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --native-okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
+            --okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --native-okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"
+            --okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"

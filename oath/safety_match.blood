@@ -5,8 +5,8 @@ namespace oath
 
 struct EnumDispatch {
     fallback: u32
-    reads: Vec<(u64,oath.prover.Action)> = []
-    coverage: oath.proof.Columns = oath.proof.Columns.new()
+    reads: Vec<(u64,oath.ranges.Action)> = []
+    coverage: oath.declarative.Columns = oath.declarative.Columns.new()
 }
 
 // Require the ownership mirror to read exactly the same place. In

@@ -53,21 +53,20 @@ fn GroundOffer.sources(g: GroundOffer, input: Capture, target: Target, lock: Oat
     if seen.len() != input.held.len() || !descriptor && !standalone { fail bad }
 }
 
-fn GroundOffer.reference(g: GroundOffer, r: Report) fails { Problem } {
+fn GroundOffer.reference(g: GroundOffer, proof: NativeProof) fails { Problem } {
     let bad = ground_problem(.Subject,"ground reference differs from the checked source graph")
-    let a = r.reference ?? fail bad
-    let graph = r.graph ?? fail bad
-    if r.mode != "reference" || a.file != "oath.lock" || r.oath_hash != g.pin.text("oath.hash")? ||
-       blood.digest("oath.bir.v1",g.pin.get("original.bir")?.view_of()).hex() != r.bir ||
-       blood.digest("oath.bir.v1",g.pin.get("reference.bir")?.view_of()).hex() != a.bir ||
-       sha(g.pin.get("statements.oks")?.view_of()) != graph.oks_sha256 { fail bad }
-    if sha(g.delivery.get("proof.okp")?.view_of()) != graph.okp_sha256 {
+    let .Pinned(pair) = proof.goal else { fail bad }
+    proof.recheck(pair.candidate)?
+    if pair.oath_hash != g.pin.text("oath.hash")? ||
+        !std.bytes.eq(g.pin.get("original.bir")?.view_of(),pair.candidate.module.bytes.view_of()) ||
+        !std.bytes.eq(g.pin.get("reference.bir")?.view_of(),pair.reference.module.bytes.view_of()) ||
+        g.pin.get("statements.oks")? != proof.artifact.statements { fail bad }
+    if !(proof.format is .OKP1) || g.delivery.get("proof.okp")? != proof.artifact.evidence {
         fail ground_problem(.Witness,"delivered proof.okp differs from the checked source graph")
     }
 }
 
-// Contract proofs use the Report ABI. Safety plans use a Library image.
-// Take the latter from the *same* selected closure, before any edits.
+// Take the safety link from the same selected closure, before any edits.
 fn ground_library(mut batch: Checkout, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let bad = ground_problem(.Source,"missing selected host Library entry")
     let root = batch.entry(name) ?? fail bad
@@ -77,8 +76,8 @@ fn ground_library(mut batch: Checkout, name: str) -> Vec<u8> needs { std.sys.Fs 
     safety_link(prog,entry_unit)?
 }
 
-fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: Capture,
-                     target: Target, lock: OathLock, db: str) -> TranslationReport
+fn audit_translation(opt: AuthorRequest, proof: NativeProof, mut batch: Checkout, input: Capture,
+                     target: Target, lock: OathLock, dir: str, cached: bool) -> TranslationReport
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let audit = ground_report(opt.ground)
@@ -88,14 +87,14 @@ fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: C
             let g = opt.ground[i].open(mut audit.targets[i])?
             g.sources(input,target,lock)?
             if g.mode == "reference" {
-                g.reference(report)?
-            } else if !(report.mode is "safety" | "contract") || report.oath_hash != "" ||
+                g.reference(proof)?
+            } else if !(proof.goal is .Safety | .Contract) || target.pin is .Some ||
                       ground_library(mut batch,target.name)? != g.pin.get("original.bir")? {
                 fail ground_problem(.Subject,"ground safety plan differs from the selected host entry")
             }
-            let work = "$db-ground-$i"
+            let work = "$dir/ground-$i"
             std.sys.Fs.create_dir_mode(work,448) ?? fail ground_problem(.Checker,"cannot stage independent replay")
-            g.replay(work,report.cached || opt.evidence is .Some)?
+            g.replay(work,cached || opt.evidence is .Some)?
             offers.push(move g)
             audit.targets[i].finish("")
         } catch { Problem { why, ground } => audit.targets[i].finish(why,.Some(ground ?? .Translation)) }
@@ -105,7 +104,7 @@ fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: C
     for g in offers {
         try {
             g.confirm()?
-            if read_lock(lock_root(opt.file)?)?.checksum != lock.checksum {
+            if read_lock(lock_root(opt.path)?)?.checksum != lock.checksum {
                 fail Problem { why: "oath.lock changed during translation replay" }
             }
             g.sources(input,target,lock)?

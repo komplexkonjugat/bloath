@@ -122,6 +122,7 @@ pub struct Snapshot {
     pub rules: Vec<AppliedRule> = []
     pub verdict: StrictVerdict = .Unknown
     pub bill: Option<Bill> = .None
+    pub cached: Option<bool> = .None
     pub search: u64 = 0
     pub format: Format
     pub attachment: bool

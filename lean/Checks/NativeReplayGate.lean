@@ -259,7 +259,7 @@ private def pins (exe : Option String) (dir : System.FilePath) : IO Unit := do
   put pin z.oks
   put (dir / "ref.bir") left.wire
   put (dir / "impl.bir") right.wire
-  for (mode,wire) in [("--native-okp1",z.okp),("--native-okc1",z.okc)] do
+  for (mode,wire) in [("--okp1",z.okp),("--okc1",z.okc)] do
     let args := [mode,pin.toString,proof.toString]
     put proof wire
     invoke exe (args ++ ["--expect-oath",scalar,"--fuel",toString z.ticks]) true
@@ -285,14 +285,13 @@ private def counterFile (exe : Option String) (dir : System.FilePath) (entry key
     (mode : List String) (wire raw bad : Bytes) : IO Unit := do
   let bir := dir / "input.bir"
   let ocv := dir / "evidence.ocv"
-  let args := [ocv.toString,bir.toString,"--entry",entry,"--platform",linux,
+  let args := ["--ocv",ocv.toString,bir.toString,"--entry",entry,"--platform",linux,
     "--binding",key,"--point",point] ++ mode
   put bir wire
-  for flag in ["--ocv","--native-ocv"] do
-    put ocv raw
-    invoke exe (flag :: args) true
-    put ocv bad
-    invoke exe (flag :: args) false
+  put ocv raw
+  invoke exe args true
+  put ocv bad
+  invoke exe args false
 
 private def contract (exe : Option String) (dir : System.FilePath) : IO Unit := do
   let wire ← contractBir
@@ -367,7 +366,7 @@ private def delivery (exe : Option String) (dir : System.FilePath) (selection : 
   let out := dir / "bundle"
   IO.FS.createDir pin
   IO.FS.createDir out
-  let mode := if p.web then "--native-wasm" else "--native-x64"
+  let mode := if p.web then "--wasm" else "--x64"
   let image := out / (if p.web then "entry.wasm" else "entry.so")
   let args := [mode,pin.toString,out.toString] ++ (if p.route = .structural then ["--structural"] else [])
   put (pin / "selection") (bytes selection)
@@ -446,8 +445,8 @@ def run (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     target exe false (some (← load x64Bir,← load elf))
   | _ => throw (IO.userError "expected [--cli EXE] [--llvm WEB.bir FILE.wasm LINUX.bir FILE.so]")
   if exe.isSome then
-    IO.println "Compiled Replay passed positive and negative controls for --native-okp1, \
-      --native-okc1, --compact, --ocv, --native-ocv, --native-wasm and --native-x64."
+    IO.println "Compiled Replay passed positive and negative controls for --okp1, \
+      --okc1, --compact, --ocv, --wasm and --x64."
 
 end Checks.NativeReplayGate
 

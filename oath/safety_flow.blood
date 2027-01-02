@@ -3,7 +3,7 @@
 /// original image and issue an open request. Slots precede registers.
 namespace oath
 
-priv fn positive_limit(a: oath.prover.Action) -> u64 {
+priv fn positive_limit(a: oath.ranges.Action) -> u64 {
     maximum(if a.signed { a.width-1 } else { a.width })
 }
 
@@ -23,7 +23,7 @@ priv fn cell_width(types: Vec<compiler.BirTypeNode>, t: u32) -> Option<u64> {
 
 // The v2 layout echoes each element type and storage convention. The
 // independent reader derives these again from the original v33 image.
-fn safety_plan_bytes(m: compiler.BirModule, frame: u64, plan: oath.prover.Plan, inferred: bool)
+fn safety_plan_bytes(m: compiler.BirModule, frame: u64, plan: oath.ranges.Plan, inferred: bool)
     -> Vec<u8> fails { Problem }
 {
     let bad = Problem { why: "expected a closed safety entry with a supported layout" }
@@ -178,18 +178,18 @@ priv fn compact_store(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
 
 // Only the destination changes. A scalar result has its entire type
 // range; no equation about its contents survives this instruction.
-priv fn pure_result(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, dst: u32) -> oath.prover.Action {
-    let ty = f.reg_types.get_cloned(dst.to_u64()) ?? return oath.prover.Action {}
-    if ty.to_u64() >= types.len() { return oath.prover.Action {} }
+priv fn pure_result(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, dst: u32) -> oath.ranges.Action {
+    let ty = f.reg_types.get_cloned(dst.to_u64()) ?? return oath.ranges.Action {}
+    if ty.to_u64() >= types.len() { return oath.ranges.Action {} }
     let w = cell_width(types,ty)
-    oath.prover.Action { rule: .PureOpaque, dst: f.slots.len()+dst.to_u64(), text: types[ty.to_u64()] is .Str,
+    oath.ranges.Action { rule: .PureOpaque, dst: f.slots.len()+dst.to_u64(), text: types[ty.to_u64()] is .Str,
                          width: w ?? 64, value: w ?? 0 }
 }
 
 priv fn literal_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, dst: u32, value: compiler.BirLiteral)
-    -> oath.prover.Action
+    -> oath.ranges.Action
 {
-    let opaque = oath.prover.Action {}
+    let opaque = oath.ranges.Action {}
     let t = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
     let ty = types.get_cloned(t.to_u64()) ?? return opaque
     let bits = match value {
@@ -202,24 +202,24 @@ priv fn literal_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>
         }
         _ => return opaque
     }
-    oath.prover.Action { rule: .Literal, dst: f.slots.len()+dst.to_u64(), value: bits }
+    oath.ranges.Action { rule: .Literal, dst: f.slots.len()+dst.to_u64(), value: bits }
 }
 
 priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, p: compiler.BirPlace,
-                      v: u32, load: bool) -> oath.prover.Action {
-    let opaque = oath.prover.Action {}
+                      v: u32, load: bool) -> oath.ranges.Action {
+    let opaque = oath.ranges.Action {}
     let s = p.root.to_u64()
     let t = f.slots.get_cloned(s) ?? return opaque
     let r = f.slots.len()+v.to_u64()
     if p.projections.len() == 0 {
         if f.reg_types.get_cloned(v.to_u64()) != .Some(t.ty) { return opaque }
-        return oath.prover.Action { rule: .Copy, dst: if load { r } else { s }, x: if load { s } else { r } }
+        return oath.ranges.Action { rule: .Copy, dst: if load { r } else { s }, x: if load { s } else { r } }
     }
     if p.projections.all(|q| q is .Field) {
         let .Field { field_ty, .. } = p.projections[p.projections.len()-1] else { return opaque }
         if f.reg_types.get_cloned(v.to_u64()) != .Some(field_ty) { return opaque }
         if load { return pure_result(f,types,v) }
-        return oath.prover.Action { rule: .PureStore, dst: s }
+        return oath.ranges.Action { rule: .PureStore, dst: s }
     }
     let ty = t.ty
     if load && p.projections.len() == 2 && t.kind is .ParamBorrow | .Local | .Temp &&
@@ -238,7 +238,7 @@ priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
     if bounds is .IndexMax && types.get_cloned(element.to_u64()) is .Some(.Scalar { scalar }) &&
        compiler.is_float(scalar) { return opaque }
     let width = cell_width(types,element) ?? return opaque
-    oath.prover.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
+    oath.ranges.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
         x: s, y: f.slots.len()+index.to_u64(), value: r, width, checked: bounds is .Checked }
 }
 
@@ -288,8 +288,8 @@ priv fn nested_buffer(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
 }
 
 priv fn buffer_access(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, place: compiler.BirPlace,
-                      index: u32, reg: u32, bounds: compiler.Bounds, load: bool) -> oath.prover.Action {
-    let opaque = oath.prover.Action {}
+                      index: u32, reg: u32, bounds: compiler.Bounds, load: bool) -> oath.ranges.Action {
+    let opaque = oath.ranges.Action {}
     if bounds is .IndexMax { return opaque }
     let elem = buffer_element(f,types,place) ?? return opaque
     let it = f.reg_types.get_cloned(index.to_u64()) ?? return opaque
@@ -298,12 +298,12 @@ priv fn buffer_access(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
     let s = place.root.to_u64()
     if !load && f.slots[s].kind is .ParamBorrow { return opaque }
     let r = f.slots.len()+reg.to_u64()
-    oath.prover.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
+    oath.ranges.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
         x: s, y: f.slots.len()+index.to_u64(), value: r, width: cell_width(types,elem) ?? return opaque,
         checked: bounds is .Checked }
 }
 
-priv fn binary_action(op: compiler.BirBinOp) -> (oath.prover.Rule,bool) {
+priv fn binary_action(op: compiler.BirBinOp) -> (oath.ranges.Rule,bool) {
     match op {
         .IntAddChecked | .IntAddNoWrap | .IntAddWrap => (.Add,op is .IntAddChecked)
         .IntSubChecked | .IntSubNoWrap | .IntSubWrap => (.Sub,op is .IntSubChecked)
@@ -338,8 +338,8 @@ priv fn lane_mask(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, r: 
 // Only register operations on floating lanes. Comparisons produce a
 // boolean array of exactly the same length. No lane or mask facts escape.
 priv fn lane_result(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
-                    ty: u32, dst: u32) -> oath.prover.Action {
-    let opaque = oath.prover.Action {}
+                    ty: u32, dst: u32) -> oath.ranges.Action {
+    let opaque = oath.ranges.Action {}
     let (lane,width) = float_lanes(types,ty) ?? return opaque
     let same = f.reg_types.get_cloned(dst.to_u64()) == .Some(ty)
     let valid = match inst.op {
@@ -367,10 +367,10 @@ priv fn lane_result(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, i
 
 fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
                  data: SafetyData = SafetyData {})
-    -> oath.prover.Action
+    -> oath.ranges.Action
 {
     let n = f.slots.len()
-    let opaque = oath.prover.Action {}
+    let opaque = oath.ranges.Action {}
     if inst.op is .StorePlace { place, .. } && compact_store(f,types,place,data) { return opaque }
     match inst.op {
         .DropSlot { slot } => {
@@ -379,7 +379,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
                 let .Drop { access: .Root { at }, reuse: .None, .. } = own else { return opaque }
                 if at.root != slot || at.projections.len() != 0 { return opaque }
             }
-            oath.prover.Action { rule: .PureStore, dst: slot.to_u64() }
+            oath.ranges.Action { rule: .PureStore, dst: slot.to_u64() }
         }
         .LoadPlace { dst, place } => {
             if inst.ownership is .Some(.Read { dst: d, access: .Root { at }, .. }) {
@@ -395,7 +395,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if d != dst || at.root != slot || at.projections.len() != 0 { return opaque }
             let t = f.slots.get_view(slot.to_u64()) ?? return opaque
             if t.kind is .ParamBorrow | .ParamInout || f.reg_types.get_cloned(dst.to_u64()) != .Some(t.ty) { return opaque }
-            oath.prover.Action { rule: .Take, dst: n+dst.to_u64(), x: slot.to_u64() }
+            oath.ranges.Action { rule: .Take, dst: n+dst.to_u64(), x: slot.to_u64() }
         }
         .Copy { dst, src } => {
             let .Some(.CopyReg { dst: d, src: use }) = inst.ownership else { return opaque }
@@ -410,7 +410,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
                 if !(use is .Inspect) || len != width ||
                    types.get_cloned(elem.to_u64()) != .Some(.Scalar { scalar: lane }) { return opaque }
             }
-            oath.prover.Action { rule: .Copy, dst: n+dst.to_u64(), x: n+src.to_u64() }
+            oath.ranges.Action { rule: .Copy, dst: n+dst.to_u64(), x: n+src.to_u64() }
         }
         .StorePlace { place, src } if inst.ownership is .Some => {
             let .Some(.Fill { access: .Root { at }, src: use } | .Replace { access: .Root { at }, src: use }) =
@@ -452,7 +452,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             let ty = data.buffers.get_cloned(struct_hash) ?? return pure_result(f,types,dst)
             if fields.len() != 1 || f.reg_types.get_cloned(fields[0].to_u64()) != .Some(ty) ||
                reg_type(f,types,dst) != .Some(.Struct { def: struct_hash }) { return opaque }
-            oath.prover.Action { rule: .Take, dst: n+dst.to_u64(), x: n+fields[0].to_u64() }
+            oath.ranges.Action { rule: .Take, dst: n+dst.to_u64(), x: n+fields[0].to_u64() }
         }
         .MakeEnum { enum_hash, .. } if data.compact.contains(enum_hash) => opaque
         .MakeTuple { dst, .. } | .MakeEnum { dst, .. } |
@@ -463,7 +463,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
             if int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
             if !(types.get_cloned(t.to_u64()) is .Some(.Str)) { return pure_result(f,types,dst) }
-            oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: n+src.to_u64() }
+            oath.ranges.Action { rule: .Length, dst: n+dst.to_u64(), x: n+src.to_u64() }
         }
         .StrByte { dst, src, index, bounds } => {
             let t = f.reg_types.get_cloned(src.to_u64()) ?? return opaque
@@ -472,14 +472,14 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if bounds is .IndexMax || !(types.get_cloned(t.to_u64()) is .Some(.Str)) ||
                int_type(types,it) != .Some(compiler.BirScalar.U64) ||
                int_type(types,result) != .Some(compiler.BirScalar.U8) { return opaque }
-            oath.prover.Action { rule: .Load, dst: n+dst.to_u64(), x: n+src.to_u64(),
+            oath.ranges.Action { rule: .Load, dst: n+dst.to_u64(), x: n+src.to_u64(),
                 y: n+index.to_u64(), width: 8, checked: bounds is .Checked }
         }
         .MakeArrayRepeat { dst, elem_ty, len, elem } => {
             let t = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
             if types.get_cloned(t.to_u64()) != .Some(compiler.BirTypeNode.Array { elem: elem_ty, len }) ||
                f.reg_types.get_cloned(elem.to_u64()) != .Some(elem_ty) || cell_width(types,elem_ty) is .None { return opaque }
-            oath.prover.Action { rule: .Fill, dst: n+dst.to_u64(), x: n+elem.to_u64(), value: len.to_u64(),
+            oath.ranges.Action { rule: .Fill, dst: n+dst.to_u64(), x: n+elem.to_u64(), value: len.to_u64(),
                                  width: cell_width(types,elem_ty) ?? return opaque }
         }
         .SliceLen { dst, place } => {
@@ -493,36 +493,36 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             } else if place.projections.len() != 0 { return opaque }
             if !(types.get_cloned(ty.to_u64()) is .Some(.Slice)) ||
                 int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
-            oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
+            oath.ranges.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
         }
         .BufNew { dst, elem_ty } => {
             let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
             if types.get_cloned(result.to_u64()) != .Some(.Buf { elem: elem_ty }) { return opaque }
-            oath.prover.Action { rule: .Empty, dst: n+dst.to_u64() }
+            oath.ranges.Action { rule: .Empty, dst: n+dst.to_u64() }
         }
         .BufFilled { dst, count, elem_ty, elem } => {
             if reg_type(f,types,dst) != .Some(.Buf { elem: elem_ty }) ||
                reg_type(f,types,count) != .Some(.Scalar { scalar: .U64 }) ||
                f.reg_types.get_cloned(elem.to_u64()) != .Some(elem_ty) { return opaque }
-            oath.prover.Action { rule: .Filled, dst: n+dst.to_u64(), x: n+count.to_u64(),
+            oath.ranges.Action { rule: .Filled, dst: n+dst.to_u64(), x: n+count.to_u64(),
                 y: n+elem.to_u64(), width: cell_width(types,elem_ty) ?? return opaque }
         }
         .BufPush { place, elem } => {
             let ty = resize_element(f,types,place,data) ?? return opaque
             if f.reg_types.get_cloned(elem.to_u64()) != .Some(ty) { return opaque }
-            oath.prover.Action { rule: .Push, dst: place.root.to_u64(), x: place.root.to_u64(),
+            oath.ranges.Action { rule: .Push, dst: place.root.to_u64(), x: place.root.to_u64(),
                 y: n+elem.to_u64(), width: cell_width(types,ty) ?? return opaque }
         }
         .BufPop { dst, place, bounds } => {
             let ty = resize_element(f,types,place,data) ?? return opaque
             if bounds is .IndexMax || f.reg_types.get_cloned(dst.to_u64()) != .Some(ty) { return opaque }
-            oath.prover.Action { rule: .Pop, dst: n+dst.to_u64(), x: place.root.to_u64(),
+            oath.ranges.Action { rule: .Pop, dst: n+dst.to_u64(), x: place.root.to_u64(),
                 width: cell_width(types,ty) ?? return opaque, checked: bounds is .Checked }
         }
         .BufTruncate { place, len } => {
             let ty = resize_element(f,types,place,data) ?? return opaque
             if reg_type(f,types,len) != .Some(.Scalar { scalar: .U64 }) { return opaque }
-            oath.prover.Action { rule: .Truncate, dst: place.root.to_u64(), x: place.root.to_u64(),
+            oath.ranges.Action { rule: .Truncate, dst: place.root.to_u64(), x: place.root.to_u64(),
                 y: n+len.to_u64(), width: cell_width(types,ty) ?? return opaque }
         }
         .BufLen { dst, source: .Place { place } } => {
@@ -530,7 +530,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
             if nested_buffer(f,types,place,data) { return pure_result(f,types,dst) }
             if buffer_element(f,types,place) is .None { return opaque }
-            oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
+            oath.ranges.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
         }
         .BufGet { dst, source: .Place { place }, index, bounds, take: false } =>
             buffer_access(f,types,place,index,dst,bounds,true)
@@ -553,7 +553,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
                 let .Some(.Scalar { scalar: b }) = types.get_cloned(dst_ty.to_u64()) else { return opaque }
                 match (a,b) {
                     (.F32,.U32) | (.U32,.F32) | (.F64,.U64) | (.U64,.F64) =>
-                        return oath.prover.Action { rule: .Copy, dst: n+dst.to_u64(), x: n+src.to_u64(),
+                        return oath.ranges.Action { rule: .Copy, dst: n+dst.to_u64(), x: n+src.to_u64(),
                                                     width: compiler.bit_width(b) }
                     _ => {}
                 }
@@ -577,7 +577,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             let v = compiler.bit_width(b)
             if !compiler.bir_cast_ok(kind,a,b) { return opaque }
             let keep = if kind is .IntExtendSigned { maximum(u-1) } else { maximum(u) }
-            oath.prover.Action { rule: .Cast, dst: n+dst.to_u64(), x: n+src.to_u64(), width: v, source_max: keep }
+            oath.ranges.Action { rule: .Cast, dst: n+dst.to_u64(), x: n+src.to_u64(), width: v, source_max: keep }
         }
         .Unary { dst, ty, op: .FloatNeg, src } => {
             if !(types.get_cloned(ty.to_u64()) is .Some(.Scalar { scalar }) && scalar is .F32 | .F64) ||
@@ -591,13 +591,13 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
                (width == 1) != (inst.op is .Unary { op: .BoolNot, .. }) ||
                f.reg_types.get_cloned(src.to_u64()) != .Some(ty) ||
                f.reg_types.get_cloned(dst.to_u64()) != .Some(ty) { return opaque }
-            oath.prover.Action { rule: .Bits, dst: n+dst.to_u64(), x: n+src.to_u64(), y: n+src.to_u64(), width }
+            oath.ranges.Action { rule: .Bits, dst: n+dst.to_u64(), x: n+src.to_u64(), y: n+src.to_u64(), width }
         }
         .Unary { dst, ty, op: .IntNegChecked | .IntNegNoWrap, src } => {
             let t = int_type(types,ty) ?? return opaque
             if !compiler.is_signed_int(t) || f.reg_types.get_cloned(src.to_u64()) != .Some(ty) ||
                f.reg_types.get_cloned(dst.to_u64()) != .Some(ty) { return opaque }
-            oath.prover.Action { rule: .Neg, dst: n+dst.to_u64(), x: n+src.to_u64(), y: n+src.to_u64(),
+            oath.ranges.Action { rule: .Neg, dst: n+dst.to_u64(), x: n+src.to_u64(), y: n+src.to_u64(),
                 width: compiler.bit_width(t), signed: true, checked: inst.op is .Unary { op: .IntNegChecked, .. } }
         }
         .Binary { dst, operand_ty, op, lhs, rhs } => {
@@ -615,7 +615,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
                 return pure_result(f,types,dst)
             }
             let t = int_type(types,operand_ty) ?? return opaque
-            oath.prover.Action { rule, checked, dst: n+dst.to_u64(), x: n+lhs.to_u64(), y: n+rhs.to_u64(),
+            oath.ranges.Action { rule, checked, dst: n+dst.to_u64(), x: n+lhs.to_u64(), y: n+rhs.to_u64(),
                 width: compiler.bit_width(t), signed: compiler.is_signed_int(t) }
         }
         _ => opaque
@@ -626,7 +626,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
 // transports and the original array operands. Facts are never supplied
 // by the plan. Crossing a block boundary or an open request forgets them.
 priv fn nan_results(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, b: compiler.BirBlock,
-                    mut ops: Vec<oath.prover.Action>) {
+                    mut ops: Vec<oath.ranges.Action>) {
     if !b.insts.any(|i| i.op is .LaneOp | .MathUnary | .Cast { kind: .FloatExtend | .FloatTrunc, .. } |
         .Binary { op: .FloatAdd | .FloatSub | .FloatMul | .FloatDiv, .. }) { return }
     let n = f.slots.len()
@@ -667,7 +667,7 @@ priv fn nan_results(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, b
 
 // A comparison may refine a slot only when its operand is a current
 // copy. In particular a write or an open request breaks that equality.
-priv fn comparison_location(ops: Vec<oath.prover.Action>, slots: u64, reg: u64, stop: u64) -> u64 {
+priv fn comparison_location(ops: Vec<oath.ranges.Action>, slots: u64, reg: u64, stop: u64) -> u64 {
     for i in 0..stop {
         let a = ops[stop-1-i]
         if a.rule is .Opaque | .Take | .PureStore | .Pop || a.dst < slots { break }
@@ -679,18 +679,18 @@ priv fn comparison_location(ops: Vec<oath.prover.Action>, slots: u64, reg: u64, 
     reg
 }
 
-priv fn exits(b: compiler.BirBlock, ops: Vec<oath.prover.Action>, slots: u64) -> Vec<oath.prover.Arc> {
+priv fn exits(b: compiler.BirBlock, ops: Vec<oath.ranges.Action>, slots: u64) -> Vec<oath.ranges.Arc> {
     match b.term {
         .Return | .Trap | .Interrupt => []
-        .Jump { target } => [oath.prover.Arc { target: target.to_u64() }]
+        .Jump { target } => [oath.ranges.Arc { target: target.to_u64() }]
         .Switch { cases, default_bb, .. } => {
-            let edges = [oath.prover.Arc { target: c.block.to_u64() } for c in cases]
-            edges.push(oath.prover.Arc { target: default_bb.to_u64() })
+            let edges = [oath.ranges.Arc { target: c.block.to_u64() } for c in cases]
+            edges.push(oath.ranges.Arc { target: default_bb.to_u64() })
             edges
         }
         .Branch { cond, then_bb, else_bb, .. } => {
-            let yes = oath.prover.Arc { target: then_bb.to_u64() }
-            let no = oath.prover.Arc { target: else_bb.to_u64() }
+            let yes = oath.ranges.Arc { target: then_bb.to_u64() }
+            let no = oath.ranges.Arc { target: else_bb.to_u64() }
             if ops.len() == 0 { return [yes,no] }
             let last = ops[ops.len()-1]
             if !(last.rule is .Compare) || last.dst != slots+cond.to_u64() { return [yes,no] }
@@ -711,19 +711,19 @@ priv fn exits(b: compiler.BirBlock, ops: Vec<oath.prover.Action>, slots: u64) ->
     }
 }
 
-fn safety_flow(m: compiler.BirModule, frame: u64, inspection: bool = false, calls: Vec<u32> = []) -> oath.prover.Flow fails { Problem } {
+fn safety_flow(m: compiler.BirModule, frame: u64, inspection: bool = false, calls: Vec<u32> = []) -> oath.ranges.Flow fails { Problem } {
     if frame >= m.functions.len() { fail Problem { why: "invalid safety frame" } }
     let f = m.functions[frame].function
     frame_flow(f,m.types,m.entry,inspection,safety_data(m,f,calls))?
 }
 
 fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: u32, inspection: bool,
-              data: SafetyData = SafetyData {}) -> oath.prover.Flow fails { Problem } {
+              data: SafetyData = SafetyData {}) -> oath.ranges.Flow fails { Problem } {
     let bad = Problem { why: "invalid or oversized safety frame" }
     let size = f.reg_types.len()+f.slots.len()
     if size == 0 || f.blocks.len() == 0 || size > 1048576/f.blocks.len() { fail bad }
-    let values = Vec.filled(size,oath.prover.Bounds {})
-    let blocks: Vec<oath.prover.Region> = []
+    let values = Vec.filled(size,oath.ranges.Bounds {})
+    let blocks: Vec<oath.ranges.Region> = []
     let open = false
     for b in f.blocks {
         if b.id.to_u64() != blocks.len() { fail bad }
@@ -745,7 +745,7 @@ fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: 
         nan_results(f,types,b,mut ops)
         let edges = exits(b,ops,f.slots.len())
         for e in edges { if e.target >= f.blocks.len() || e.x >= size || e.y >= size { fail bad } }
-        blocks.push(oath.prover.Region { ops, edges })
+        blocks.push(oath.ranges.Region { ops, edges })
     }
     // An edit must also cover arbitrary callbacks. Read-only inspection
     // can separately check a closed prefix from the typed entry.
@@ -754,9 +754,9 @@ fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: 
         for p in f.params {
             if p.slot.to_u64() >= f.slots.len() || p.ty.to_u64() >= types.len() ||
                 !seen.insert(p.slot) || f.slots[p.slot.to_u64()].ty != p.ty { fail bad }
-            if cell_width(types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
+            if cell_width(types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.ranges.word(0,maximum(w)) }
             else if types[p.ty.to_u64()] is .Struct | .Tuple | .Enum | .Scalar || float_lanes(types,p.ty) is .Some {
-                values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Data }
+                values[p.slot.to_u64()] = oath.ranges.Bounds { shape: .Data }
             }
             let ty = p.ty
             if types[ty.to_u64()] is .View { elem } && f.slots[p.slot.to_u64()].kind is .ParamBorrow {
@@ -764,14 +764,14 @@ fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: 
                 ty = elem
             }
             if types[ty.to_u64()] is .Array { len, .. } {
-                values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: len.to_u64(), hi: len.to_u64() }
+                values[p.slot.to_u64()] = oath.ranges.Bounds { shape: .Array, lo: len.to_u64(), hi: len.to_u64() }
             } else if types[ty.to_u64()] is .Slice | .Buf | .Str ||
                 types[p.ty.to_u64()] is .Struct { def } && data.buffers.contains(def) ||
                 types[p.ty.to_u64()] is .Struct && blocks.any(|b| b.ops.any(|a|
                     a.x == p.slot.to_u64() && a.rule is .Length | .Load | .Store)) {
-                values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: 0, hi: std.u64.MAX }
+                values[p.slot.to_u64()] = oath.ranges.Bounds { shape: .Array, lo: 0, hi: std.u64.MAX }
             }
         }
     }
-    oath.prover.Flow { initial: oath.prover.Intervals { values }, blocks }
+    oath.ranges.Flow { initial: oath.ranges.Intervals { values }, blocks }
 }

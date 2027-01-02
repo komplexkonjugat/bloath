@@ -27,7 +27,7 @@ test "linked view and owned buffer guards bind every bounds field" provide {
         let .Some(p) = propose_safety(src,image,frame)? else { assert false; return }
         let dst = batch_bytes(src,p.requests)?
         let verdict = authorize_safety(src,dst.view_of(),frame,p)?
-        assert verdict.verdict == "PROVED" && verdict.usage.fuel > 0
+        assert verdict.verdict == "PROVED" && verdict.usage.ticks > 0
         let m = image.wire.module
         let f = m.functions[frame].function
         let data = safety_data(m,f)
@@ -80,7 +80,7 @@ test "a stock BufPop must be replayed and cannot become an edit or a guard-free 
     let src = bytes.view_of()
     let image = safety_image(src)?
     let .Some(stock) = inferred_guards(src,image)? else { assert false; return }
-    assert stock.sites.len() == 1 && stock.usage.fuel > 0
+    assert stock.sites.len() == 1 && stock.usage.ticks > 0
     let k = stock.sites[0]
     assert image.wire.module.functions[k.frame].function.blocks[k.block].insts[k.instruction].op is .BufPop { bounds: .Proved, .. }
     assert (try image.request(k)) is .Err
@@ -139,7 +139,7 @@ test "filled length comes from the live count and cannot survive replacement" pr
     let src = bytes.view_of()
     let image = safety_image(src)?
     let .Some(replayed) = inferred_indices(src,image)? else { assert false; return }
-    assert replayed.sites.len() == 2 && replayed.usage.fuel > 0
+    assert replayed.sites.len() == 2 && replayed.usage.ticks > 0
     let review = review_safety(src,image,source,.None)?
     assert [g.site for g in review.inferred] == replayed.sites
     review.premises = []
@@ -164,36 +164,36 @@ test "filled length comes from the live count and cannot survive replacement" pr
 }
 
 test "resize and move kill both orientations of saved length differences" {
-    let array = oath.prover.Bounds { shape: .Array, lo: 1, hi: 4 }
-    let initial = oath.prover.Intervals { values: [array,array,oath.prover.word(0,3),oath.prover.word(0,0),
-        oath.prover.Bounds {},oath.prover.Bounds {}], differences: [
-        oath.prover.Difference { lower: 2, upper: 0, gap: 1 },
-        oath.prover.Difference { lower: 2, upper: 1, gap: 1 }] }
-    let length = oath.prover.Action { rule: .Length, x: 0, dst: 4 }
-    let get = oath.prover.Action { rule: .Load, dst: 5, x: 0, y: 2, width: 8, checked: true }
-    let actions: Vec<oath.prover.Action> = [
-        oath.prover.Action { rule: .Pop, x: 0, dst: 5, width: 8, checked: true },
-        oath.prover.Action { rule: .Truncate, x: 0, y: 2, dst: 0 },
-        oath.prover.Action { rule: .Truncate, x: 0, y: 3, dst: 0 },
-        oath.prover.Action { rule: .Push, x: 0, y: 3, dst: 0, width: 8 },
-        oath.prover.Action { rule: .Take, x: 0, dst: 5 },
-        oath.prover.Action { rule: .Empty, dst: 0 }
+    let array = oath.ranges.Bounds { shape: .Array, lo: 1, hi: 4 }
+    let initial = oath.ranges.Intervals { values: [array,array,oath.ranges.word(0,3),oath.ranges.word(0,0),
+        oath.ranges.Bounds {},oath.ranges.Bounds {}], differences: [
+        oath.ranges.Difference { lower: 2, upper: 0, gap: 1 },
+        oath.ranges.Difference { lower: 2, upper: 1, gap: 1 }] }
+    let length = oath.ranges.Action { rule: .Length, x: 0, dst: 4 }
+    let get = oath.ranges.Action { rule: .Load, dst: 5, x: 0, y: 2, width: 8, checked: true }
+    let actions: Vec<oath.ranges.Action> = [
+        oath.ranges.Action { rule: .Pop, x: 0, dst: 5, width: 8, checked: true },
+        oath.ranges.Action { rule: .Truncate, x: 0, y: 2, dst: 0 },
+        oath.ranges.Action { rule: .Truncate, x: 0, y: 3, dst: 0 },
+        oath.ranges.Action { rule: .Push, x: 0, y: 3, dst: 0, width: 8 },
+        oath.ranges.Action { rule: .Take, x: 0, dst: 5 },
+        oath.ranges.Action { rule: .Empty, dst: 0 }
     ]
     for op in actions {
-        let flow = oath.prover.Flow { initial: initial.clone(), blocks: [
-            oath.prover.Region { ops: [length,op], edges: [oath.prover.Arc { target: 1 }] },
-            oath.prover.Region { ops: if op.rule is .Take { [] } else { [get] }, edges: [] }
+        let flow = oath.ranges.Flow { initial: initial.clone(), blocks: [
+            oath.ranges.Region { ops: [length,op], edges: [oath.ranges.Arc { target: 1 }] },
+            oath.ranges.Region { ops: if op.rule is .Take { [] } else { [get] }, edges: [] }
         ] }
         let .Some(plan) = propose_ranges(flow) else { assert false; return }
         let _ = conditions(flow,plan)?
         assert !plan.sites.contains((1u64,0u64)) && plan.sites.contains((0u64,1u64)) == (op.rule is .Pop)
         let head = plan.heads[1]
         assert head.differences.all(|d| d.lower != 0 && d.upper != 0)
-        assert head.differences.contains(initial.differences[1]) && head.values[4] == oath.prover.word(1,4)
+        assert head.differences.contains(initial.differences[1]) && head.values[4] == oath.ranges.word(1,4)
         if op.rule is .Take { assert head.values[0].shape is .Unknown && head.values[5] == array }
         for (lower,upper) in [(0u64,4u64),(4u64,0u64),(2u64,0u64)] {
             let stale = plan.clone()
-            stale.heads[1].differences.push(oath.prover.Difference { lower, upper, gap: 0 })
+            stale.heads[1].differences.push(oath.ranges.Difference { lower, upper, gap: 0 })
             assert (try conditions(flow,stale)) is .Err
         }
     }

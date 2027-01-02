@@ -360,7 +360,9 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
 }
 
 fn trace(p: Program, machine_words: bool = false) -> Trace fails { Problem } {
-    if p.entry_only { fail Problem { why: "unsupported non-scalar reference comparison" } }
+    // Machine-word observations can inspect a typed Library link directly.
+    // validate_subset still checks every parameter, slot and instruction.
+    if p.entry_only && !machine_words { fail Problem { why: "unsupported non-scalar reference comparison" } }
     if !compact_size(p.module.bytes.len()) { fail Problem { why: "oversized compact BIR" } }
     let image = report_image(p)?
     if !p.views && owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }

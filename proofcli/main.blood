@@ -1,96 +1,309 @@
+/// Native standalone proof CLI. Every positive verdict reconstructs its own
+/// consumer statement and runs a fresh oath_kernel check from the fixed
+/// signature, so a certificate or helper file never supplies an assumption.
 namespace oath.math
 
 pub const CHECKER: str = "oath_kernel"
 pub const FORMAT: str = "OKC1/D"
 
-pub const HELP: str = "Dependent proofs:
-  bloath proof check FILE.proof [--codec fixed|c|d] [--json]
-  bloath proof bench FILE.proof [--codec fixed|c|d] [--json]
+pub const HELP: str = "Native standalone proofs:
+  bloath proof check FILE.proof [--out FILE.oks|FILE.okp|FILE.okc] [--budget 0] [--json]
   bloath proof goals FILE.proof [--json]
-  bloath proof export FILE.proof --out FILE.pin|FILE.oks [--codec fixed|c|d] [--json]
-  bloath proof certify FILE.proof --out FILE.okp [--codec fixed|c|d] [--json]
-  bloath proof replay FILE.proof|FILE.pin|FILE.oks FILE.okp [--codec fixed|c|d] [--json]
-The exported pin includes the proposed terms. The .okp file carries the pin, proof rows and checksum.
-For raw detached rows, certify to FILE.payload and replay against FILE.pin in the same codec.
---proof-graph is the default and only proof format (checked by the 620-line oath_kernel).
-Choose --codec fixed (default), c or d when writing.
-Imports use fixed consumer bindings, then siblings, then the installed math directory.
-With `import normalize`, use by_word or by_word(width) for closed unsigned arithmetic,
-by_finite for bounded natural intervals, and by_lanes or by_lanes(low,high) for packed fields.
-For symbolic equalities use by_bv with `import suffix` for shift-OR chains to saturate,
-`import reduction` for packed weights and shift-add reductions to pack or bit_count,
-or `import mersenne` for masked products to digit_sum modulo 2^k-1 or bit_count.
-Use decimal or 0x literals. Supply by_bv(h) for an explicit input bound h: Fits(width,input).
-Replay checks evidence against separate statements. Source theorem bodies are ignored during replay.
-Exit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
+  bloath proof replay STATEMENTS.oks CERT.okp|CERT.okc [--budget 0|N] [--json]
+Check closes a headerless native .proof source with the 620-line oath_kernel.
+Replay verifies the detached certificate against the reconstructed statement;
+--budget 0 uses the exact pinned reservation, N bounds the kernel ticks.
+Exit: 0 proved or replayed, 1 rejected or incomplete, 2 invalid usage or file error.\n"
 
-struct Request {
+struct ProofRequest {
     action: str
     file: str
     path: str = ""
+    out: str = ""
     json: bool = false
-    proof_graph: bool = true
-    codec: str = ""
+    budget: u64 = oath_kernel.WORK_CAP
+    pinned: bool = false
+    budget_set: bool = false
 }
 
-fn request(raw: Vec<str>) -> Option<Request> {
-    let args: Vec<str> = []
-    let r = Request { action: "", file: "" }
-    let seen_proof_graph = false
-    let i = 0u64
+fn request(raw: Vec<str>) -> Option<ProofRequest> {
+    if raw.len() < 3 || raw[0] != "proof" { return .None }
+    let action = raw[1]
+    if !(action is "check" | "goals" | "replay") { return .None }
+    let file = raw[2].clone()
+    if file == "" || file.starts_with("-") { return .None }
+    let r = ProofRequest { action: action.clone(), file }
+    let i = 3u64
     while i < raw.len() {
         let arg = raw[i]
         i += 1
         match arg {
-            "--proof-graph" => { if seen_proof_graph { return .None }; seen_proof_graph = true }
-            "--codec" => {
-                if r.codec != "" || i == raw.len() { return .None }
-                r.codec = raw[i].clone()
-                if !(r.codec is "fixed" | "c" | "d") { return .None }
-                i += 1
+            "--json" => {
+                if r.json { return .None }
+                r.json = true
             }
-            _ => args.push(arg.clone())
+            "--out" => {
+                if action != "check" || r.out != "" || i == raw.len() { return .None }
+                let out = raw[i].clone()
+                i += 1
+                if !(out.ends_with(".oks") || out.ends_with(".okp") || out.ends_with(".okc")) {
+                    return .None
+                }
+                r.out = move out
+            }
+            "--budget" => {
+                if action == "goals" || r.budget_set || i == raw.len() { return .None }
+                r.budget_set = true
+                let text = raw[i]
+                i += 1
+                if text == "0" { r.pinned = true; continue }
+                if action == "check" { return .None }
+                let n = text.parse_u64() ?? return .None
+                if n == 0 || n > oath_kernel.WORK_CAP { return .None }
+                r.budget = n
+            }
+            _ => {
+                if action != "replay" || r.path != "" || arg == "" || arg.starts_with("-") { return .None }
+                r.path = arg.clone()
+            }
         }
     }
-    if args.len() < 3 || args[0] != "proof" { return .None }
-    r.action = args[1].clone()
-    r.file = args[2].clone()
-    if r.file == "" || r.file.starts_with("--") { return .None }
-    let n = args.len()
-    if args[n - 1] == "--json" { r.json = true; n -= 1 }
-    match r.action {
-        "check" | "bench" | "goals" => if n != 3 { return .None }
-        "replay" => {
-            if n != 4 { return .None }
-            r.path = args[3].clone()
-        }
-        "certify" | "export" => {
-            if n != 5 || args[3] != "--out" { return .None }
-            r.path = args[4].clone()
-        }
-        _ => return .None
-    }
-    if n > 3 && (r.path == "" || r.path.starts_with("--")) { return .None }
+    if action == "replay" {
+        if r.path == "" || !r.path.ends_with(".okp") && !r.path.ends_with(".okc") ||
+           !r.file.ends_with(".oks") || r.out != "" { return .None }
+    } else if r.path != "" { return .None }
     .Some(move r)
 }
 
-fn verdict(action: str) -> str {
-    match action {
-        "replay" => "REPLAYED"
-        "certify" => "CERTIFIED"
-        "export" => "EXPORTED"
-        _ => "CHECKED"
+fn problem(code: str, message: str) -> oath.declarative.Diagnostic {
+    oath.declarative.Diagnostic { at: oath.declarative.Position {}, code: code.clone(), message: message.clone() }
+}
+
+fn native_name(s: str) -> bool {
+    if s.len == 0 || s.len > 64 || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len {
+        if s.byte(i) != '_' && !std.text.is_ascii_alnum(s.byte(i)) { return false }
+    }
+    true
+}
+
+fn module_name(path: str) -> Option<str> {
+    let leaf = std.path.file_name_in(std.path.host_flavor(),path) ?? return .None
+    if !leaf.ends_with(".proof") { return .None }
+    let name = leaf[..leaf.len-6].clone()
+    if !native_name(name) { return .None }
+    .Some(move name)
+}
+
+fn law_subject(name: str) -> oath_kernel.Subject {
+    oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str(name),
+        original: std.bytes.of_str(name), linked: [], edits: [], candidate: [], released: [],
+        domain: [], observation: std.bytes.of_str("closed declarations"), external_policy: [] }
+}
+
+/// Replay cannot take the consumer's subject from an untrusted statement.
+/// Accept only the canonical shape of a closed native law and rebuild it.
+fn law_subject_of(s: oath_kernel.Subject) -> Option<oath_kernel.Subject> {
+    if !(s.target is .SourceFragment) || s.entry.len() == 0 || s.original != s.entry ||
+       s.linked.len() != 0 || s.edits.len() != 0 || s.candidate.len() != 0 || s.released.len() != 0 ||
+       s.domain.len() != 0 || s.observation != std.bytes.of_str("closed declarations") ||
+       s.external_policy.len() != 0 { return .None }
+    let name = std.bytes.to_str(s.entry.view_of()) ?? return .None
+    if !native_name(name) { return .None }
+    .Some(law_subject(name))
+}
+
+fn read_bounded(path: str, limit: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+{
+    std.sys.Fs.read_regular_bounded(path,limit) ??
+        fail problem("input","cannot read bounded file $path")
+}
+
+fn read_text(path: str) -> str
+    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+{
+    let bytes = read_bounded(path,262144)?
+    std.bytes.to_str(bytes.view_of()) ?? fail problem("input","invalid UTF-8 in $path")
+}
+
+fn format_name(format: oath.declarative.Format) -> str {
+    match format {
+        .OKP1 => "OKP1"
+        .OKC1 => "OKC1"
+    }
+}
+
+fn status_name(status: oath.declarative.Status) -> str {
+    match status {
+        .Proved => "proved"
+        .Hole => "hole"
+        .Falsified => "falsified"
+        .Unproved => "unproved"
     }
 }
 
 @derive(std.Json)
-priv struct Rejected {
-    verdict: str = "REJECTED"
-    file: str
+priv struct Report {
+    verdict: str
     action: str
     checker: str = CHECKER
     evidence_format: str = FORMAT
-    diagnostic: oath.proof.Diagnostic
+    file: str
+    format: str = ""
+    budget: u64 = 0
+    rows: u64 = 0
+    ticks: u64 = 0
+    goals: u64 = 0
+    diagnostic: str = ""
+}
+
+fn Report.show(r: Report) -> str {
+    if r.verdict is "PROVED" | "REPLAYED" {
+        "${r.verdict}  ${r.file}  ${r.rows} rows  ${r.ticks} ticks\n"
+    } else { "REJECTED  ${r.diagnostic}\n" }
+}
+
+@derive(std.Json)
+priv struct GoalLine {
+    id: str
+    path: str
+    status: str
+    need: str
+    code: str = ""
+    detail: str = ""
+}
+
+@derive(std.Json)
+priv struct GoalsReport {
+    verdict: str = "GOALS"
+    action: str = "goals"
+    checker: str = CHECKER
+    evidence_format: str = FORMAT
+    file: str
+    goals: Vec<GoalLine>
+}
+
+fn GoalsReport.show(g: GoalsReport) -> str {
+    let text = ""
+    for row in g.goals {
+        text.push("${row.id}  ${row.status}  ${row.need}\n")
+        if row.code != "" { text.push("  ${row.code}: ${row.detail}\n") }
+    }
+    move text
+}
+
+fn report_text(r: ProofRequest, report: Report) -> str {
+    if r.json { "${std.json.encode(report)}\n" } else { report.show() }
+}
+
+fn reject_text(r: ProofRequest, d: oath.declarative.Diagnostic) -> str {
+    let report = Report { verdict: "REJECTED", action: r.action.clone(), file: r.file.clone(),
+                          diagnostic: "${d.code}: ${d.message}" }
+    if r.json { "${std.json.encode(report)}\n" }
+    else { "REJECTED  ${r.file}:${d.at.line}:${d.at.column}: ${d.code}: ${d.message}\n" }
+}
+
+fn first_open(s: oath.declarative.Snapshot) -> oath.declarative.Diagnostic {
+    for g in s.goals {
+        if g.status != .Proved {
+            let code = if g.code == "" { status_name(g.status) } else { g.code.clone() }
+            return oath.declarative.Diagnostic { at: g.at, code,
+                message: "${g.need} ${g.detail}".trim() }
+        }
+    }
+    problem("goal","the proof source left an open obligation")
+}
+
+fn load_snapshot(r: ProofRequest, format: oath.declarative.Format)
+    -> oath.declarative.Snapshot needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+{
+    let name = module_name(r.file) ?? fail problem("input","expected a .proof file")
+    let text = read_text(r.file)?
+    let _ = oath.declarative.parse(text.clone())?
+    let subject = law_subject(name)
+    let inputs = native_sources(r.file,text,false)?
+    let req = oath.declarative.Request { expected: subject.clone(), actual: subject,
+        format, file: .Some(r.file.clone()), sources: move inputs.sources, deterministic: r.pinned }
+    oath.declarative.check(oath.declarative.Source { name, text },req)?
+}
+
+fn check_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+    let format: oath.declarative.Format = if r.out.ends_with(".okp") { .OKP1 } else { .OKC1 }
+    let s = load_snapshot(r,format)?
+    let .Proved(artifact) = s.verdict else { return (1u8,reject_text(r,first_open(s))) }
+    let decoded = oath.declarative.decode_statement(artifact.statements.view_of()) ??
+        fail problem("replay.refused","invalid consumer statement")
+    let subject = law_subject_of(decoded.expected) ??
+        fail problem("replay.refused","invalid consumer statement")
+    let bill = oath.declarative.replay_bill(artifact.statements.view_of(),subject,
+                                            artifact.evidence.view_of(),format) ??
+        fail problem("replay.refused","fresh kernel replay refused the emitted certificate")
+    if !oath.declarative.replay_pinned(artifact.statements.view_of(),subject,bill.ticks,
+                                       artifact.evidence.view_of(),format) {
+        fail problem("replay.refused","fresh kernel replay refused the emitted certificate")
+    }
+    if r.out != "" {
+        let bytes = if r.out.ends_with(".oks") { artifact.statements } else { artifact.evidence }
+        std.sys.Fs.write_atomic(r.out,bytes.view_of()) ??
+            fail problem("input","cannot write proof output ${r.out}")
+    }
+    let report = Report { verdict: "PROVED", action: "check", file: r.file.clone(),
+                          format: format_name(format), budget: bill.ticks, rows: bill.rows,
+                          ticks: bill.ticks, goals: s.goals.len() }
+    (0u8,report_text(r,report))
+}
+
+fn goals_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+    let s = load_snapshot(r,.OKC1)?
+    let lines = [GoalLine { id: g.id.clone(), path: g.path.clone(), status: status_name(g.status),
+                            need: g.need.clone(), code: g.code.clone(), detail: g.detail.clone() }
+                 for g in s.goals]
+    let out = GoalsReport { file: r.file.clone(), goals: move lines }
+    let text = if r.json { "${std.json.encode(out)}\n" } else { out.show() }
+    (0u8,text)
+}
+
+fn replay_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+    let statements = read_bounded(r.file,oath_kernel.BYTE_CAP)?
+    let evidence = read_bounded(r.path,oath_kernel.CERT_CAP)?
+    let format: oath.declarative.Format = if r.path.ends_with(".okp") { .OKP1 } else { .OKC1 }
+    let s = oath.declarative.decode_statement(statements.view_of()) ??
+        fail problem("replay.refused","invalid consumer statements")
+    let actual = law_subject_of(s.expected) ??
+        fail problem("replay.refused","statement is not a closed native law")
+    // Enforce an explicit budget first: a small N must never pay the full
+    // WORK_CAP replay before refusing the certificate.
+    if !r.pinned && !oath.declarative.replay_pinned(statements.view_of(),actual,r.budget,
+                                                    evidence.view_of(),format) {
+        fail problem("replay.refused","fresh kernel replay refused the certificate at budget ${r.budget}")
+    }
+    let bill = oath.declarative.replay_bill(statements.view_of(),actual,evidence.view_of(),format) ??
+        fail problem("replay.refused","fresh kernel replay refused the certificate")
+    let budget = if r.pinned { bill.ticks } else { r.budget }
+    if r.pinned && !oath.declarative.replay_pinned(statements.view_of(),actual,budget,
+                                                   evidence.view_of(),format) {
+        fail problem("replay.refused","fresh kernel replay refused the certificate at budget $budget")
+    }
+    let report = Report { verdict: "REPLAYED", action: "replay", file: r.file.clone(),
+                          format: format_name(format), budget, rows: bill.rows, ticks: bill.ticks }
+    (0u8,report_text(r,report))
+}
+
+fn execute(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+    match r.action {
+        "check" => check_command(r)?
+        "goals" => goals_command(r)?
+        "replay" => replay_command(r)?
+        _ => fail problem("usage","unknown proof action")
+    }
+}
+
+/// A small driver for developing the language without linking Blood's compiler.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = ["proof"]
+    args.append_move(std.os.args())
+    command(args)
 }
 
 pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
@@ -100,46 +313,19 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     }
     let r = request(args) ?? {
         if args.contains("--json") {
-            std.sys.Stdio.write_out("{\"verdict\":\"REJECTED\",\"error\":\"invalid proof command; see proof --help\"}\n") ?? ()
+            let bad = Report { verdict: "REJECTED", action: args.get_cloned(1) ?? "",
+                file: args.get_cloned(2) ?? "", diagnostic: "invalid proof command; see proof --help" }
+            std.sys.Stdio.write_out("${std.json.encode(bad)}\n") ?? ()
         } else { std.sys.Stdio.write_err_bytes(HELP) ?? () }
         return 2
     }
-    let sources = Sources {}
-    let receipt: Option<GraphCertReport> = .None
-    let diag: Option<oath.proof.Diagnostic> = .None
-    let code = try {
-        receipt = .Some(execute_graph_cert(r,mut sources)?)
-        0u8
-    } catch {
-        oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions, conversion_site, budget } => {
-            let d = oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions, conversion_site, budget }
-            if d.code == "evidence" && r.action == "replay" { d.file = r.path.clone() }
-            else if d.code != "evidence" { sources.locate(mut d) }
-            if d.file == "" { d.file = r.file.clone() }
-            let status = if d.code == "input" { 2u8 } else { 1u8 }
-            diag = .Some(move d)
-            status
-        }
-        oath.surface.BadFrame { why } => {
-            let file = if r.action == "replay" { r.path.clone() } else { r.file.clone() }
-            diag = .Some(oath.proof.Diagnostic { file, code: "evidence", at: oath.proof.Position {}, message: why })
-            1u8
+    let (code,text) = match try execute(r) {
+        .Ok(out) => move out
+        .Err(d) => {
+            let status = if d.code == "input" || d.code == "usage" { 2u8 } else { 1u8 }
+            (status,reject_text(r,d))
         }
     }
-    let text = if receipt is .Some(g) {
-        if r.json { "${std.json.encode(g)}\n" } else { g.show() }
-    } else if diag is .Some(d) {
-        if r.json {
-            "${std.json.encode(Rejected { file: r.file.clone(), action: r.action.clone(), diagnostic: move d })}\n"
-        } else { "REJECTED  ${d.describe()}\n" }
-    } else { return 2 }
     std.sys.Stdio.write_out(text) ?? return 2
     code
-}
-
-/// A small driver for developing the language without linking Blood's compiler.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let args: Vec<str> = ["proof"]
-    args.append_move(std.os.args())
-    command(args)
 }

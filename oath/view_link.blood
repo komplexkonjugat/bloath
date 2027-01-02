@@ -154,5 +154,5 @@ fn Program.leaf(p: Program, id: u32) -> Program fails { Problem } {
     let bir = blood.digest("oath.bir.v1",leaf.module.bytes.view_of())
     let key = subject_key(target,p.image,p.library,sources,bir)
     Program { target, platform: p.platform.clone(), image: p.image, library: p.library, bir, key,
-              module: leaf.module.clone(), sources, base: p.base.clone(), project: p.project }
+              module: leaf.module.clone(), sources, project: p.project }
 }

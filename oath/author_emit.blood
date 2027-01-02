@@ -9,6 +9,31 @@ struct Emission {
     status: str = "emitted"
 }
 
+// Export the exact envelopes the consumer checked, including the ABI
+// and the complete function closure. Never relink from the filesystem.
+fn AuthorRequest.emit_link(r: AuthorRequest, a: AuthorInput) needs { std.sys.Fs } fails { Problem } {
+    if !r.emit_bir { return }
+    let bad = Problem { why: "expected a linked entry and an evidence path for --emit-bir" }
+    let out = r.output ?? fail bad
+    let goal = a.goal ?? fail bad
+    let p = goal.program()
+    let stem = out[..out.len-4]
+    let path = "$stem.bir"
+    validate_output(r.path,out)?
+    validate_output(r.path,path)?
+    p.check_identity()?
+    let other: Option<Program> = match goal {
+        .Pinned(pair) => .Some(pair.reference.clone())
+        .Equivalent { reference, .. } | .Typed { reference, .. } => .Some(reference.clone())
+        _ => .None
+    }
+    if other is .Some(q) {
+        q.check_identity()?
+        write_native(r.path,"$stem.ref.bir",q.module.bytes.view_of())?
+    }
+    write_native(r.path,path,p.module.bytes.view_of())?
+}
+
 // Use the compiler's strict Library link directly. No proof profile,
 // sibling discovery or symbolic translation restricts this export.
 fn AuthorRequest.emit(r: AuthorRequest, mut tool: Compiler, dir: str) -> AuthorReport
