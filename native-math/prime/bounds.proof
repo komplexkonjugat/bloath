@@ -1,9 +1,14 @@
 import addition
+import bits
 import capacity
+import digits
+import euclidean
 import iteration
 import machine
 import order
+import primes
 import product
+import run
 import words
 
 // The rank is the saturated distance to n + 1. Each active back edge
@@ -187,19 +192,17 @@ ensures machine.I64Nat(slot,x); {
         machine.width(slot))}; };
 }
 
+lemma magnitude(slot,inner,i)
+requires h: Cursor(slot,i);
+ensures machine.I64Nat(slot,i); { finish by room {k:bits29,x:i} where { h by cursor_bound; }; }
+
 lemma input_ok(slot,inner,n)
 requires h: Small(slot,n);
-ensures machine.I64Nat(slot,n); {
-    have a: Cursor(slot,n) by cursor {i:n};
-    finish by room {k:bits29,x:n} where { h by cursor_bound {i:n}; };
-}
+ensures machine.I64Nat(slot,n); { finish by magnitude {i:n} where { h by cursor {i:n}; }; }
 
 lemma increment_ok(slot,inner,i)
 requires h: Small(slot,i);
-ensures machine.I64Nat(slot,words.inc(i)); {
-    have a: Cursor(slot,words.inc(i)) by next_cursor;
-    finish by room {k:bits29,x:words.inc(i)} where { h by cursor_bound {i:words.inc(i)}; };
-}
+ensures machine.I64Nat(slot,words.inc(i)); { finish by magnitude {i:words.inc(i)} where { h by next_cursor; }; }
 
 lemma square_ok(slot,inner,i)
 requires h: Cursor(slot,i);
@@ -259,3 +262,294 @@ ensures order.Le(right(t0),t0); {
     rewrite order.le_refl {a:t0} forward at lhs;
     finish by compute;
 }
+
+// Common operations and laws for the sieve. Keeping this arithmetic
+// interface in one module bounds the direct imports of the full proof.
+fn add(n,m) = addition.add(n,m);
+
+lemma zero_add(slot,n) ensures addition.add(nil,n) == n; { finish by addition.zero_add; }
+
+lemma add_zero(slot,n,b) ensures addition.add(addition.add(n,nil),b) == addition.add(n,b); { finish by addition.add_zero; }
+
+lemma add_succ(slot,a,b) ensures addition.add(a,fork(nil,b)) == fork(nil,addition.add(a,b)); { finish by addition.add_succ; }
+
+fn le(a,b) = order.le(a,b);
+fn lt(a,b) = order.lt(a,b);
+pred Le(a,b) = order.Le(a,b);
+pred Lt(a,b) = order.Lt(a,b);
+
+lemma drop_heads(slot,a,b,x,y)
+ensures order.le(fork(x,a),fork(y,b)) == order.le(a,b); { finish by order.drop_heads; }
+
+lemma le_refl(slot,a) ensures order.Le(a,a); { finish by order.le_refl; }
+
+lemma le_next(slot,a) ensures order.Le(a,fork(nil,a)); { finish by order.le_next; }
+
+lemma drop_add(slot,a,b) ensures order.le(addition.add(a,b),a) == b; { finish by order.drop_add; }
+
+lemma le_add(slot,a,b) ensures order.Le(a,addition.add(a,b)); { finish by order.le_add; }
+
+lemma raise(slot,a,b) requires h: order.Le(a,b);
+ensures order.Le(a,fork(nil,b)); { finish by order.raise; }
+
+lemma drop_tail(slot,a,b) ensures order.le(right(a),b) == right(order.le(a,b)); { finish by order.drop_tail; }
+
+lemma constant_select(slot,x,y) ensures select(x,y,y) == y; { finish by order.constant_select; }
+
+lemma le_trans(slot,a,b,c) requires ab: order.Le(a,b); requires bc: order.Le(b,c);
+ensures order.Le(a,c); { finish by order.le_trans; }
+
+lemma reverse_test(slot,r,x,y)
+ensures select(r,x,y) == select(order.le(fork(nil,nil),r),y,x); { finish by order.reverse_test; }
+
+lemma fail_lt(slot,a,b,x,y) requires h: order.Le(b,a);
+ensures select(order.lt(a,b),x,y) == y; { finish by order.fail_lt; }
+
+lemma le_antisym(slot,a,b) requires ab: order.Le(a,b); requires ba: order.Le(b,a);
+ensures addition.add(a,nil) == addition.add(b,nil); { finish by order.le_antisym; }
+
+lemma not_le(slot,a,b) requires miss: order.Le(fork(nil,nil),order.le(a,b));
+ensures order.Lt(b,a); { finish by order.not_le; }
+
+lemma fail_le(slot,a,b,x,y) requires h: order.Lt(b,a);
+ensures select(order.le(a,b),x,y) == y; { finish by order.fail_le; }
+
+lemma weaken(slot,a,b) requires h: order.Lt(a,b);
+ensures order.Le(a,b); { finish by order.weaken; }
+
+lemma one_gap(slot,x) ensures order.le(fork(nil,nil),x) == select(x,fork(nil,nil),nil); { finish by order.bit; }
+
+lemma positive(slot,r) requires nonempty: select(r,fork(nil,nil),nil) == nil;
+ensures order.Le(fork(nil,nil),r); { finish by order.positive; }
+
+fn width(slot) = machine.width(slot);
+fn I64NatBool(slot,n) = machine.I64NatBool(slot,n);
+pred I64Nat(slot,n) = machine.I64Nat(slot,n);
+fn mul(slot,a,b) = product.mul(slot,a,b);
+
+lemma mul_one(slot,inner,a) ensures product.mul(slot,a,fork(nil,nil)) == addition.add(a,nil); { finish by product.mul_one; }
+
+lemma scale_gap(slot,inner,d,x,y)
+ensures order.le(product.mul(slot,d,x),product.mul(slot,d,y)) == product.mul(slot,order.le(x,y),d); { finish by product.scale_gap; }
+
+lemma times_mono(slot,inner,a,b,c) requires h: order.Le(b,c);
+ensures order.Le(product.mul(slot,a,b),product.mul(slot,a,c)); { finish by product.times_mono; }
+
+lemma positive_cell(slot,n) requires pos: order.Lt(nil,n);
+ensures n == fork(fst(n),right(n)); { finish by product.positive_cell; }
+
+lemma times_strict(slot,inner,d,x,y) requires nz: order.Lt(nil,d); requires h: order.Lt(x,y);
+ensures order.Lt(product.mul(slot,d,x),product.mul(slot,d,y)); { finish by product.times_strict; }
+
+lemma times_cancel_le(slot,inner,d,x,y)
+requires nz: order.Lt(nil,d);
+requires h: order.Le(product.mul(slot,d,x),product.mul(slot,d,y));
+ensures order.Le(x,y); { finish by product.times_cancel_le; }
+
+fn divmod(slot,n,d) = product.divmod(slot,n,d);
+fn quotient(slot,n,d) = product.quotient(slot,n,d);
+fn remainder(slot,n,d) = product.remainder(slot,n,d);
+
+lemma walk_next(slot,inner,x,n,d,p)
+ensures product.walk(slot,fork(x,n),d,p) == product.advance(d,product.walk(slot,n,d,p)); { finish by product.walk_next; }
+
+fn ceiling(slot,h) = capacity.capacity(slot,h);
+fn pow2(slot,h) = capacity.pow2(slot,h);
+
+lemma first_ok(a,b) requires h: iteration.all(a,b) == nil;
+ensures a == nil; { finish by iteration.first_ok; }
+
+lemma second_ok(a,b) requires h: iteration.all(a,b) == nil;
+ensures b == nil; { finish by iteration.second_ok; }
+
+lemma small(slot,inner,n,d) requires nz: order.Lt(nil,d);
+ensures order.Lt(euclidean.remainder(slot,n,d),d); { finish by euclidean.small; }
+
+lemma divmod_eq(slot,inner,n,d) requires nz: order.Lt(nil,d);
+ensures addition.add(product.mul(slot,d,euclidean.quotient(slot,n,d)),addition.add(euclidean.remainder(slot,n,d),nil)) ==
+    addition.add(n,nil); { finish by euclidean.divmod_eq; }
+
+lemma drop_unary(slot,x) ensures right(addition.add(x,nil)) == addition.add(right(x),nil); { finish by euclidean.drop_unary; }
+
+lemma divmod_spine(slot,inner,n,d)
+ensures euclidean.divmod(slot,addition.add(n,nil),d) == euclidean.divmod(slot,n,d); { finish by euclidean.divmod_spine; }
+
+fn bit0(x) = bits.bit0(x);
+fn bit1(x) = bits.bit1(x);
+
+lemma sum10(slot,a,b,c) requires h: addition.add(a,b) == c;
+ensures addition.add(bits.bit1(a),bits.bit0(b)) == bits.bit1(c); { finish by digits.sum10; }
+
+lemma sum01(slot,a,b,c) requires h: addition.add(a,b) == c;
+ensures addition.add(bits.bit0(a),bits.bit1(b)) == bits.bit1(c); { finish by digits.sum01; }
+
+lemma bit0_next(slot,x,tag) ensures bits.bit0(fork(tag,x)) == fork(nil,bits.bit1(x)); { finish by digits.bit0_next; }
+
+lemma sum11(slot,a,b,c) requires h: fork(nil,addition.add(a,b)) == c;
+ensures addition.add(bits.bit1(a),bits.bit1(b)) == bits.bit0(c); { finish by digits.sum11; }
+
+lemma product0(slot,inner,a,b,c) requires h: product.mul(slot,a,b) == c;
+ensures product.mul(slot,bits.bit0(a),b) == bits.bit0(c); { finish by digits.product0; }
+
+lemma product1(slot,inner,a,b,c,d)
+requires h: product.mul(slot,a,b) == c;
+requires e: addition.add(b,bits.bit0(c)) == d;
+ensures product.mul(slot,bits.bit1(a),b) == d; { finish by digits.product1; }
+
+lemma digit_lt(slot,a,b,x,y) requires ax: a == x; requires by_eq: b == y; requires h: order.Lt(x,y);
+ensures order.Lt(a,b); { finish by digits.digit_lt; }
+
+lemma bit_choice(r,x) ensures select(r,primes.bit(x),nil) == primes.bit(select(r,x,nil)); { finish by primes.bit_choice; }
+
+pred Divisor(slot,t,d,q) = primes.Divisor(slot,t,d,q);
+pred Composite(slot,t,d,q) = primes.Composite(slot,t,d,q);
+
+lemma exact_factor(slot,inner,t,d) requires lo: order.Le(primes.two,d);
+requires test: order.Le(product.mul(slot,d,d),t); requires zero: product.remainder(slot,t,d) == nil;
+ensures primes.Divisor(slot,addition.add(t,nil),d,product.quotient(slot,t,d)); { finish by primes.exact_factor; }
+
+lemma skip_composite(slot,inner,t,p,d,r,q)
+requires before: primes.Divisor(slot,p,d,r); requires row: primes.Divisor(slot,t,p,q);
+ensures primes.Divisor(slot,t,d,product.mul(slot,r,q)); { finish by primes.skip_composite; }
+
+lemma adjacent_multiples(slot,inner,t,p,j,q,r)
+requires row: primes.Divisor(slot,t,p,r); requires previous: primes.Divisor(slot,j,p,q);
+requires below: order.Lt(t,addition.add(p,j));
+ensures order.Le(t,j); { finish by primes.adjacent_multiples; }
+
+lemma upper_choice(slot,c,a,b,k)
+ensures order.le(select(c,a,b),k) == select(c,order.le(a,k),order.le(b,k)); { finish by primes.upper_choice; }
+
+lemma clear(c) ensures select(c,c,nil) == nil; { finish by primes.clear; }
+
+lemma positive_bit(r) requires miss: primes.neg(primes.bit(r)) == nil;
+ensures primes.bit(r) == primes.one; { finish by primes.positive_bit; }
+
+fn bump(c,n) = primes.bump(c,n);
+
+lemma guard_pair(slot,c,b,x,y)
+ensures order.le(b,select(c,x,y)) == select(c,order.le(b,x),order.le(b,y)); { finish by primes.guard_pair; }
+
+lemma two_cells(slot,d) requires lo: order.Le(primes.two,d);
+ensures primes.candidate(primes.offset(d)) == addition.add(d,nil); { finish by primes.two_cells; }
+
+fn nat(x) = words.nat(x);
+fn inc(x) = words.inc(x);
+fn plus(x,y) = words.plus(x,y);
+let one = words.one;
+let two = words.two;
+
+lemma clean(slot,inner,n)
+ensures words.nat(words.nat(n)) == words.nat(n); { finish by words.clean; }
+
+lemma clean_mul(slot,inner,x,y)
+ensures words.nat(product.mul(slot,x,y)) == product.mul(slot,x,y); { finish by words.clean_mul; }
+
+lemma sum_nil(slot,inner,x)
+ensures words.plus(x,nil) == words.nat(x); { finish by words.sum_nil; }
+
+lemma clean_sum(slot,inner,x,y)
+ensures words.nat(words.plus(x,y)) == words.plus(x,y); { finish by words.clean_sum; }
+
+lemma sum_clean(slot,inner,x,y)
+ensures words.plus(x,words.nat(y)) == words.plus(x,y); { finish by words.sum_clean; }
+
+lemma comm(slot,inner,x,y)
+ensures words.plus(x,y) == words.plus(y,x); { finish by words.comm; }
+
+lemma assoc(slot,inner,x,y,z)
+ensures words.plus(words.plus(x,y),z) == words.plus(x,words.plus(y,z)); { finish by words.assoc; }
+
+lemma pow_step(slot,inner,x,j)
+ensures capacity.pow2(slot,fork(x,j)) == addition.add(capacity.pow2(slot,j),capacity.pow2(slot,j)); { finish by words.pow_step; }
+
+lemma power_step(slot,inner,x,j)
+ensures capacity.pow2(slot,fork(x,j)) == words.plus(capacity.pow2(slot,j),capacity.pow2(slot,j)); { finish by words.power_step; }
+
+lemma sum_fork(slot,inner,tag,x,y)
+ensures words.plus(x,fork(tag,y)) == words.inc(words.plus(x,y)); { finish by words.sum_fork; }
+
+lemma zero_le(slot,inner,x)
+ensures order.Le(nil,x); { finish by words.zero_le; }
+
+lemma drop(slot,inner,x,y)
+ensures order.le(words.inc(x),words.inc(y)) == order.le(x,y); { finish by words.drop; }
+
+lemma below_upper(slot,inner,x,y,z)
+requires a: order.Le(x,y);
+requires b: order.Lt(y,z);
+ensures order.Lt(x,z); { finish by words.smaller; }
+
+lemma mul_clean(slot,inner,a,b)
+ensures product.mul(slot,a,words.nat(b)) == product.mul(slot,a,b); { finish by words.mul_clean; }
+
+lemma mul_left(slot,inner,a,b)
+ensures product.mul(slot,words.nat(a),b) == product.mul(slot,a,b); { finish by words.mul_left; }
+
+lemma right_le(slot,inner,a,b)
+ensures order.le(a,words.nat(b)) == order.le(a,b); { finish by words.right_le; }
+
+lemma clean_lt(slot,inner,a,b)
+requires ok: order.Lt(a,b);
+ensures order.Lt(words.nat(a),b); { finish by words.clean_lt; }
+
+lemma double_power(slot,inner,k)
+ensures product.mul(slot,words.two,capacity.pow2(slot,k)) == capacity.pow2(slot,words.inc(k)); { finish by words.double_power; }
+
+lemma mul_right(slot,inner,tag,a,b)
+ensures product.mul(slot,a,fork(tag,b)) == words.plus(a,product.mul(slot,a,b)); { finish by words.mul_right; }
+
+lemma sum_le(slot,inner,x,y)
+ensures order.Le(x,words.plus(x,y)); { finish by words.sum_le; }
+
+lemma plus_mono(slot,inner,a,b,c,d)
+requires ac: order.Le(a,c);
+requires bd: order.Le(b,d);
+ensures order.Le(words.plus(a,b),words.plus(c,d)); { finish by words.plus_mono; }
+
+lemma lt_le(slot,inner,a,b,c)
+requires h: order.Lt(a,b);
+requires v: order.Le(b,c);
+ensures order.Lt(a,c); { finish by words.lt_le; }
+
+lemma plus_strict(slot,inner,a,b,c)
+requires h: order.Lt(b,c);
+ensures order.Lt(words.plus(a,b),words.plus(a,c)); { finish by words.plus_strict; }
+
+lemma clean_quot(slot,inner,n,d)
+requires nz: order.Lt(nil,d);
+ensures words.nat(product.quotient(slot,n,d)) == product.quotient(slot,n,d); { finish by words.clean_quot; }
+
+lemma clean_rem(slot,inner,n,d)
+requires nz: order.Lt(nil,d);
+ensures words.nat(product.remainder(slot,n,d)) == product.remainder(slot,n,d); { finish by words.clean_rem; }
+
+lemma pos_mul(slot,inner,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures order.Lt(nil,product.mul(slot,a,b)); { finish by words.pos_mul; }
+
+lemma q_parts(slot,inner,n,a,b)
+requires ha: order.Lt(nil,a);
+requires hb: order.Lt(nil,b);
+ensures product.quotient(slot,n,product.mul(slot,a,b)) == product.quotient(slot,product.quotient(slot,n,a),b); { finish by words.q_parts; }
+
+fn narrow(slot,w,x) = words.narrow(slot,w,x);
+
+lemma narrow_small(slot,inner,w,x)
+requires h: order.Lt(x,capacity.pow2(slot,w));
+ensures words.narrow(slot,w,x) == words.nat(x); { finish by words.narrow_small; }
+
+lemma power_fits(slot,inner,k,w)
+requires h: order.Lt(k,w);
+ensures order.Lt(capacity.pow2(slot,k),capacity.pow2(slot,w)); { finish by words.power_fits; }
+
+lemma zero_bit(slot,inner,i)
+ensures words.bit_at(slot,i,nil) == nil; { finish by words.zero_bit; }
+
+fn neg(b) = run.neg(b);
+fn bit(b) = run.bit(b);
+fn returned(n) = run.returned(n);
+let fault = run.fault;
+fn guard(c,t) = run.guard(c,t);
+fn lookup(table,n) = run.lookup(table,n);

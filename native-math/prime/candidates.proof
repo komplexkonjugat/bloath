@@ -2,30 +2,25 @@ import bounds
 import counting
 import divisors
 import loops
-import machine
-import order
-import primes
-import run
-import words
 
 // Evaluate the nested loops by folds on their inclusive prefixes.
 // The inner fold latches its first successful divisor. The outer fold
 // starts counting at two and visits each remaining candidate once.
 pred candidate(slot,inner,outer,frame,n,s) = counting.Tally(slot,inner,outer,frame,n,right(s),fst(s));
 fn uncounted(n,s) = bounds.left(n,right(s));
-fn is_prime(slot,inner,t0) = select(order.le(words.two,words.nat(t0)),run.neg(divisors.hit(slot,inner,t0)),nil);
-fn divide(slot,inner,c,t0) = primes.bump(is_prime(slot,inner,t0),c);
-fn candidates(slot,inner,outer,n) = fold(n,nil,cell,divide(slot,inner,right(right(cell)),words.inc(right(fst(cell)))));
+fn is_prime(slot,inner,t0) = select(bounds.le(bounds.two,bounds.nat(t0)),bounds.neg(divisors.hit(slot,inner,t0)),nil);
+fn divide(slot,inner,c,t0) = bounds.bump(is_prime(slot,inner,t0),c);
+fn candidates(slot,inner,outer,n) = fold(n,nil,cell,divide(slot,inner,right(right(cell)),bounds.inc(right(fst(cell)))));
 
 lemma candidates_next(slot,inner,outer,frame,label,n)
-ensures candidates(slot,inner,outer,fork(label,n)) == divide(slot,inner,candidates(slot,inner,outer,n),words.inc(n)); {
+ensures candidates(slot,inner,outer,fork(label,n)) == divide(slot,inner,candidates(slot,inner,outer,n),bounds.inc(n)); {
     have idx: right(fst(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
         n))))) == n by compute;
     have prev: right(right(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
         n))))) == candidates(slot,inner,outer,n) by compute;
     have expand: candidates(slot,inner,outer,fork(label,n)) == divide(slot,inner,right(right(fork(fork(label,n),
         fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,n))))),
-        words.inc(right(fst(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
+        bounds.inc(right(fst(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
         n))))))) by { finish by compute; };
     rewrite expand forward at lhs;
     rewrite idx forward at lhs;
@@ -43,20 +38,20 @@ ensures is_prime(slot,inner,t0) == counting.prime(slot,inner,outer,t0); {
 }
 
 lemma back_edge(slot,inner,outer,frame,depth,n,c,t0)
-requires h: counting.Tally(slot,inner,outer,frame,n,words.inc(t0),divide(slot,inner,c,t0));
-requires rank: order.Lt(bounds.left(n,words.inc(t0)),bounds.left(n,t0));
-requires safe: machine.I64Nat(slot,words.inc(c));
-requires inc: machine.I64Nat(slot,words.inc(t0));
-ensures counting.Tally(slot,inner,outer,frame,n,words.inc(t0),divide(slot,inner,c,t0)) && order.Lt(bounds.left(n,
-    words.inc(t0)),bounds.left(n,t0)) && machine.I64Nat(slot,words.inc(c)) && machine.I64Nat(slot,
-    words.inc(t0)); { finish by logic; }
+requires h: counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0));
+requires rank: bounds.Lt(bounds.left(n,bounds.inc(t0)),bounds.left(n,t0));
+requires safe: bounds.I64Nat(slot,bounds.inc(c));
+requires inc: bounds.I64Nat(slot,bounds.inc(t0));
+ensures counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0)) && bounds.Lt(bounds.left(n,
+    bounds.inc(t0)),bounds.left(n,t0)) && bounds.I64Nat(slot,bounds.inc(c)) && bounds.I64Nat(slot,
+    bounds.inc(t0)); { finish by logic; }
 
 lemma candidate_progress(slot,inner,outer,frame,depth,n,c,t0)
 requires h: counting.Tally(slot,inner,outer,frame,n,t0,c);
-requires go: order.Le(t0,n);
+requires go: bounds.Le(t0,n);
 requires cap: bounds.Small(slot,n);
-ensures counting.Tally(slot,inner,outer,frame,n,words.inc(t0),divide(slot,inner,c,t0)) && order.Lt(bounds.left(n,
-    words.inc(t0)),bounds.left(n,t0)) && machine.I64Nat(slot,words.inc(c)) && machine.I64Nat(slot,words.inc(t0)); {
+ensures counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0)) && bounds.Lt(bounds.left(n,
+    bounds.inc(t0)),bounds.left(n,t0)) && bounds.I64Nat(slot,bounds.inc(c)) && bounds.I64Nat(slot,bounds.inc(t0)); {
     have e: c == counting.count(slot,inner,outer,frame,right(t0)) by logic;
     have value: divide(slot,inner,c,t0) == counting.count(slot,inner,outer,frame,t0) by {
         rewrite decide forward at lhs;
@@ -64,12 +59,12 @@ ensures counting.Tally(slot,inner,outer,frame,n,words.inc(t0),divide(slot,inner,
         rewrite counting.step forward at rhs;
         finish by refl;
     };
-    have keep: counting.Tally(slot,inner,outer,frame,n,words.inc(t0),divide(slot,inner,c,t0))
+    have keep: counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0))
         by counting.advance_count {x:divide(slot,inner,c,t0)};
-    have rank: order.Lt(bounds.left(n,words.inc(t0)),bounds.left(n,t0)) by bounds.decreases {i:t0,
-        j:words.inc(t0)} where { step by bounds.next_lt {i:t0}; };
-    have safe: machine.I64Nat(slot,words.inc(c)) by counting.count_safe;
-    have inc: machine.I64Nat(slot,words.inc(t0)) by bounds.increment_ok {i:t0} where { h by bounds.smaller {i:t0}; };
+    have rank: bounds.Lt(bounds.left(n,bounds.inc(t0)),bounds.left(n,t0)) by bounds.decreases {i:t0,
+        j:bounds.inc(t0)} where { step by bounds.next_lt {i:t0}; };
+    have safe: bounds.I64Nat(slot,bounds.inc(c)) by counting.count_safe;
+    have inc: bounds.I64Nat(slot,bounds.inc(t0)) by bounds.increment_ok {i:t0} where { h by bounds.smaller {i:t0}; };
     finish by back_edge;
 }
 
@@ -79,12 +74,12 @@ ensures candidates(slot,inner,outer,n) == counting.count(slot,inner,outer,frame,
         nil => { finish by compute; }
         fork(tag,j) => {
             rewrite candidates_next {label:tag,n:j} forward at lhs;
-            rewrite decide {t0:words.inc(j)} forward at lhs;
+            rewrite decide {t0:bounds.inc(j)} forward at lhs;
             rewrite j_ih forward at lhs;
-            have eq: words.nat(n) == words.nat(words.inc(j)) by compute;
+            have eq: bounds.nat(n) == bounds.nat(bounds.inc(j)) by compute;
             rewrite eq forward at rhs;
-            rewrite counting.step {t0:words.inc(j)} forward at rhs;
-            have prev: right(words.inc(j)) == j by compute;
+            rewrite counting.step {t0:bounds.inc(j)} forward at rhs;
+            have prev: right(bounds.inc(j)) == j by compute;
             rewrite prev forward at rhs;
             finish by refl;
         }
@@ -93,35 +88,35 @@ ensures candidates(slot,inner,outer,n) == counting.count(slot,inner,outer,frame,
 
 // n + 2 visits suffice separately for both loops, including their
 // exit observations. Short fuel is a fault, never an answer.
-fn fuel(n) = words.inc(words.inc(n));
-fn observe(n,k,x) = loops.trace(k,select(order.le(fuel(n),k),run.returned(x),run.fault));
+fn fuel(n) = bounds.inc(bounds.inc(n));
+fn observe(n,k,x) = loops.trace(k,select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault));
 fn trial_body(slot,inner,outer,n,k) = observe(n,k,candidates(slot,inner,outer,n));
-fn trial_run(slot,inner,outer,n,k) = loops.trace(k,run.guard(machine.I64NatBool(slot,n),right(trial_body(slot,inner,
+fn trial_run(slot,inner,outer,n,k) = loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),right(trial_body(slot,inner,
     outer,n,k))));
 
 lemma bounded(slot,inner,outer,frame,depth,n,k,x)
-requires enough: order.Le(fuel(n),k);
+requires enough: bounds.Le(fuel(n),k);
 requires eq: x == counting.count(slot,inner,outer,frame,n);
 ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),observe(n,k,x)); {
-    rewrite loops.observe {t0:select(order.le(fuel(n),k),run.returned(x),run.fault)} forward at lhs;
+    rewrite loops.observe {t0:select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault)} forward at lhs;
     rewrite enough forward at lhs;
-    rewrite divisors.sel0 {x:run.returned(x),y:run.fault} forward at lhs;
+    rewrite divisors.sel0 {x:bounds.returned(x),y:bounds.fault} forward at lhs;
     rewrite eq forward at lhs;
     finish by loops.returned {n:counting.count(slot,inner,outer,frame,n)};
 }
 
 lemma trial_body_ok(slot,inner,outer,frame,depth,n)
 ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),trial_body(slot,inner,outer,n,fuel(n))); {
-    finish by bounded {k:fuel(n),x:candidates(slot,inner,outer,n)} where { enough by order.le_refl {a:fuel(n)}; eq
+    finish by bounded {k:fuel(n),x:candidates(slot,inner,outer,n)} where { enough by bounds.le_refl {a:fuel(n)}; eq
         by trial_count; };
 }
 
 lemma entry_guard(slot,inner,outer,frame,depth,n,k,r)
 requires cap: bounds.Small(slot,n);
 requires ok: loops.Finite(counting.Answer(slot,inner,outer,frame,n),r);
-ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),loops.trace(k,run.guard(machine.I64NatBool(slot,n),
+ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),
     right(r)))); {
-    rewrite loops.observe {t0:run.guard(machine.I64NatBool(slot,n),right(r))} forward at lhs;
+    rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
     rewrite counting.guard {x:n,r:right(r)} forward at lhs where { ok by bounds.input_ok; };
     finish by ok;
 }
