@@ -274,6 +274,15 @@ private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
   let root := "../release-examples/"
   let reference := "prime_count_reference.blood"
   let pin := "3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362"
+  -- Keep the lock and its captured proof closure out of the checkout.
+  -- Both counts use the same deterministic, flat mathematical library.
+  let trial := dir / "trial"
+  IO.FS.createDirAll trial
+  for leaf in [reference,"prime_count_reference.proof"] do
+    IO.FS.writeBinFile (trial / leaf) (← IO.FS.readBinFile (root ++ leaf))
+  for entry in ← (System.FilePath.mk (root ++ "prime")).readDir do
+    if entry.path.extension == some "proof" then
+      IO.FS.writeBinFile (trial / entry.fileName) (← IO.FS.readBinFile entry.path)
   for (pkg,name,filename,block,pc) in [("prime","prime_count_efficient","prime_count_efficient.blood",8,13),
       ("","prime_count_reference",reference,6,2),("search","binary_search","export.blood",3,6)] do
     let base := (dir / name).toString
@@ -281,9 +290,23 @@ private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
     let s ← if pkg.isEmpty then direct path "direct" name else do
       pure (Selection.mk .linux64 ⟨bytes "example",[bytes "example",bytes name]⟩
         [("package.blood",← file (path ++ "/package.blood"))] [(filename,← file (path ++ "/" ++ filename))])
+    let project := if pkg.isEmpty then trial else dir / pkg
+    if !pkg.isEmpty then
+      IO.FS.createDirAll project
+      for entry in ← (System.FilePath.mk path).readDir do
+        if entry.path.extension == some "proof" || entry.fileName ∈ ["package.blood",filename] then
+          IO.FS.writeBinFile (project / entry.fileName) (← IO.FS.readBinFile entry.path)
     let prime := pkg != "search"
-    let extra := if prime then #["--budget","0","--oath",root ++ reference,"--expect-oath",pin] else #[]
-    let args := #["prove",path,"--emit-bir","--out",base ++ ".okp","--opt",s!"0.{block}.{pc}","--json"] ++ extra
+    if prime then
+      let fn := (if pkg.isEmpty then "direct." else "example.") ++ name
+      let pinned ← IO.Process.output {cmd,args := #["pin",(trial / reference).toString,
+        "--as",fn,"--project",project.toString,"--witness","5"]}
+      require s!"{name}: pin {pinned.stderr} {pinned.stdout}"
+        (pinned.exitCode == 0 && pinned.stdout.trimAscii.toString == pin)
+    let extra := if prime then #["--expect-oath",pin] else #[]
+    let src := if pkg.isEmpty then project / filename else project
+    let args := #["prove",src.toString,"--emit-bir","--out",base ++ ".okp","--budget","0",
+      "--opt",s!"0.{block}.{pc}","--json"] ++ extra
     let res ← IO.Process.output {cmd,args}
     require s!"{name}: {res.stderr} {res.stdout}" (res.exitCode == 0)
     let wire ← file (base ++ ".bir")
