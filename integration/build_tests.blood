@@ -48,6 +48,30 @@ test "a reused Blood package must still match its pinned sources" provide { std.
     assert (try require_same_package(original, local)) is .Err(_)
 }
 
+test "a clean pinned standard library cannot be shadowed by a second package" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-standard")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = "${temp.path()}/std"
+    let expected = "${temp.path()}/expected"
+    for path in [expected.clone(),"$dir/source"] {
+        std.sys.Fs.make_dir_all(path)?
+        std.sys.Fs.write_atomic("$path/package.blood","Package { name: \"std\" }")?
+    }
+    assert standard_source(dir)? == "$dir/source"
+    require_same_package(standard_source(dir)?,expected)?
+    for name in ["package.blood","poison.blood",".extra"] {
+        std.sys.Fs.write_atomic("$dir/$name","unexpected")?
+        require_same_package("$dir/source",expected)?
+        assert (try standard_source(dir)) is .Err
+        std.sys.Fs.remove("$dir/$name")?
+    }
+    std.sys.Fs.remove_tree("$dir/source")?
+    std.sys.Fs.symlink(expected,"$dir/source")?
+    assert (try standard_source(dir)) is .Err
+}
+
 test "distribution round trips and GNU tar reproduces bytes after timestamps change" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-tar")?
     defer std.r#test.TempDir.close_quiet(move temp)
