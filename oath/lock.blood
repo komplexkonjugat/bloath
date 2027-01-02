@@ -80,7 +80,7 @@ priv fn LockedOath.validate(entry: LockedOath) fails { Problem } {
     if entry.function == "" || entry.signature.target == "" ||
        entry.signature.oath_hash.len != 64 || entry.signature.claim != entry.signature.oath_hash ||
        entry.signature.model != MODEL || entry.baseline.len() == 0 ||
-       entry.baseline.len() > 512 || entry.proofs.len() > oath.proof.MAX_FILES ||
+       entry.baseline.len() > 512 || entry.proofs.len() > 32 ||
        !safe_snapshot_path(entry.source) || !entry.source.ends_with(".blood") { fail bad }
     let seen = Set.new<str>()
     for file in entry.baseline {
@@ -235,15 +235,14 @@ fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: Admission, dir: 
         let ffi = if exports.len() == 0 { "" } else { ", ffi: Ffi { symbols: ${std.json.encode(exports)} }" }
         entry.baseline.push(SnapshotFile { path: "package.blood", text: "Package { name: ${std.json.encode(pkg)}$ffi }\n" })
     }
-    if a is .Reference(r) && sibling(opt.file,p)? is .Some(file) {
-        let kind: ExecutionLibrary = if r.body.certificate.recursion is .Some { .Recursion } else { .Loops }
-        let library = direct_library(p.base,[],kind)?
-        let files = library.sources()
-        if (try files.attach(file,library.name())) is .Err(d) { fail source_problem(d) }
+    if a is .Reference && sibling(opt.file,p)? is .Some(file) {
+        let text = native_text(file) ?? fail bad
+        let files = oath.math.native_sources(file,text,false) ?? fail bad
         entry.attachment = std.path.file_name_in(std.path.host_flavor(),file) ?? fail bad
-        for path in compiler.sorted_text(files.files.keys_view()) {
+        entry.proofs.push(SnapshotFile { path: entry.attachment.clone(), text })
+        for (path,body) in files.files {
             let leaf = std.path.file_name_in(std.path.host_flavor(),path) ?? fail bad
-            entry.proofs.push(SnapshotFile { path: leaf, text: snapshot_text(path)? })
+            entry.proofs.push(SnapshotFile { path: leaf, text: body.clone() })
         }
     }
     let dest = lock_root(opt.project.clone() ?? opt.file.clone())?

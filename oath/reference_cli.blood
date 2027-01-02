@@ -32,7 +32,7 @@ fn pin_options(args: Vec<str>) -> Option<PinOptions> {
         else if args[i] == "--hash-only" && !opt.hash_only { opt.hash_only = true }
         else if args[i] == "--as" && opt.alias is .None && i+1 < args.len() {
             i += 1
-            if !args[i].split(".").all(|s| oath.proof.binder_name(s)) { return .None }
+            if !args[i].split(".").all(|s| symbol_component(s)) { return .None }
             opt.alias = .Some(args[i].clone())
         } else if args[i] == "--project" && opt.project is .None && i+1 < args.len() {
             i += 1
