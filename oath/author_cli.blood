@@ -1,15 +1,16 @@
 namespace oath
 
 const AUTHOR_USAGE: str = "Native proof authoring:
-  bloath guide [--json-version 2]
+  bloath guide [--json]
   bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath scaffold PATH [FUNCTION] [--reference REF]
   bloath diagnose|goals|check|explain PATH [FUNCTION] [--proof FILE] [--goal ID] [--json-version 2]
   bloath search PATH [FUNCTION] --goal ID [--limit N] [--json-version 2]
   bloath try PATH [FUNCTION] --goal ID --by METHOD [--json-version 2]
-  bloath prove PATH [FUNCTION] [--proof FILE] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] --json-version 2
-  bloath replay PATH [FUNCTION] FILE.okc [--proof FILE] [--budget 0] [--json-version 2]
-  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] --json-version 2
+  bloath prove PATH [FUNCTION] [--proof FILE | --safety] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] [--json]
+  bloath replay PATH [FUNCTION] FILE.okc|FILE.okp [--proof FILE | --safety] [--budget 0] [--json]
+  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] [--json]
+Native Check and Replay are the default. --native is optional. --json and --json-version 2 select the same protocol.
 PATH is a Blood source or package, or a headerless proof. Use --source PATH for a detached attachment.
 Select an @oath function or a pinned entry. --mode typed|contract|first|midpoint|u64 selects a linked profile.
 "
@@ -30,6 +31,8 @@ struct AuthorRequest {
     evidence: Option<str> = .None
     deterministic: bool = false
     safety: bool = false
+    costs: bool = false
+    dump: bool = false
     counter: bool = false
     limit: u64 = 20
     json: bool = false
@@ -38,13 +41,20 @@ struct AuthorRequest {
 fn author_route(args: Vec<str>) -> bool {
     if args.len() == 0 { return false }
     if args[0] is "try" | "search" | "explain" | "scaffold" | "emit" { return true }
-    if args[0] is "prove" | "replay" && args.contains("--safety") &&
-        (args.contains("--out") || args[0] == "replay" || args.contains("--replay")) { return true }
     if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay" | "refute") { return false }
-    args.contains("--json-version") || args.contains("--goal") || args.contains("--mode") ||
-        args.len() > 1 && args[1].ends_with(".proof") ||
-        args[0] is "check" | "goals" && (args.contains("--proof") || args.any(|a| a.ends_with(".proof"))) ||
-        args.any(|a| a.ends_with(".okc")) || args[0] == "check" && args.contains("--budget")
+    // Choose the consumer from explicit workflow options alone. A parser,
+    // link or proof failure must never retry with a different checker.
+    if args[0] == "diagnose" { return true }
+    if args.contains("--safety") && (args.contains("--out") || args.contains("--replay") || args[0] == "replay") {
+        return true
+    }
+    if args.contains("--native") || args.contains("--goal") || args.contains("--mode") ||
+       args.contains("--json-version") || args.len() > 1 && args[1].ends_with(".proof") { return true }
+    if args[0] == "check" && args.len() > 1 && args[1].ends_with(".oath") { return false }
+    if args[0] == "goals" && args.contains("--safety") { return false }
+    !args.any(|a| a is "--oath" | "--witness" | "--require-translation" | "--opt" | "--explain-opt" |
+        "--plan-out" | "--assume" | "--counterexample" | "--dump-obligations" | "--dump-callee" |
+        "--callee-proof" | "--emit-bir")
 }
 
 fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
@@ -61,6 +71,9 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if !flag.starts_with("-") { paths.push(flag.clone()); continue }
         if !flags.insert(flag.clone()) { return .None }
         if flag == "--json" { r.json = true; continue }
+        if flag == "--native" || r.op == "check" && flag is "--all-errors" | "--no-color" { continue }
+        if flag == "--costs" && r.op is "check" | "prove" | "replay" { r.costs = true; continue }
+        if flag == "--dump" && r.op is "prove" | "replay" { r.dump = true; continue }
         if flag == "--safety" && r.op is "prove" | "replay" { r.safety = true; continue }
         if r.op == "emit" && !(flag is "--out" | "--json-version") { return .None }
         let value = args.get_cloned(i) ?? return .None
@@ -161,6 +174,10 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
         if m.requires_import is .Some(name) { text.push("  import $name (${m.cost_preview.bytes} bytes)") }
         text.push("\n")
     }
+    if r.dump && view.skeleton is .Some(body) { text.push(body) }
+    if r.costs && s.bill is .Some(b) {
+        text.push("search: ${s.search} ticks; kernel: ${b.rows} rows, ${b.ticks} ticks\n")
+    }
     if r.focus is .None && r.op is "check" | "prove" | "replay" { text.push(if code == 0 { "PROVED\n" } else { "UNKNOWN\n" }) }
     AuthorReport { text, code }
 }
@@ -223,6 +240,10 @@ pub fn author_command(args: Vec<str>) -> Option<u8>
 {
     if native_guide(args) is .Some(code) { return .Some(code) }
     if !author_route(args) { return .None }
+    if args.len() == 2 && args[1] is "--help" | "-h" {
+        std.sys.Stdio.write_out("$AUTHOR_USAGE\n$USAGE$OPT_USAGE") ?? return .Some(2)
+        return .Some(0)
+    }
     let r = author_request(args) ?? {
         if args.contains("--json") || args.contains("--json-version") && args.contains("2") {
             let invalid = AuthorRequest { op: args[0].clone(), json: true,
@@ -231,7 +252,7 @@ pub fn author_command(args: Vec<str>) -> Option<u8>
             std.sys.Stdio.write_out(failure.text) ?? ()
             return .Some(2)
         }
-        std.sys.Stdio.write_err_bytes(AUTHOR_USAGE) ?? ()
+        std.sys.Stdio.write_err_bytes("UNKNOWN  invalid arguments for ${args[0]}\n$AUTHOR_USAGE") ?? ()
         return .Some(2)
     }
     let out = try { r.run()? } catch {

@@ -581,7 +581,7 @@ fn standalone_requests(opt: Options, root: str, lock: OathLock) -> Option<Vec<Op
     .Some(move requests)
 }
 
-fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn verify(request: Options, comparison: bool = false) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let opt = request.clone()
     try {
         let (root,prefix) = project_paths(opt.file)?
@@ -589,14 +589,16 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let lock = read_lock(root)?
         if standalone_requests(opt,root,lock)? is .Some(requests) {
             let reports: Vec<Report> = []
-            for selected in requests { reports.append_move(verify(selected)) }
+            for selected in requests { reports.append_move(verify(selected,comparison)) }
             return reports
         }
         let dir = blood.drive_core.scratch_work_dir("bloath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
-        let explicit = opt.optimization.explain || opt.ground.len() != 0
-        let targets = input.select(if explicit { .Edit } else { .Verify },lock,opt.target,opt.file)?
+        // Explicit equivalence and local plan inspection accept a named
+        // function. A verification request always needs a marker or pin.
+        let inspect = comparison || opt.inspect && opt.safety
+        let targets = input.select(if inspect { .Verify } else { .Edit },lock,opt.target,opt.file)?
         verify_capture(opt,input,targets,lock,dir)?
     } catch {
         Problem { why } => [Report { file: opt.file.clone(), target: opt.target.clone(), reason: why }]
@@ -645,14 +647,28 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    // Blood permits global format flags before check. Keep those requests
+    // on exactly the same consumer as `check PATH --json`.
+    if args.len() > 0 && args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check" {
+        let prefix: Vec<str> = ["check"]
+        let verb = false
+        for arg in args {
+            if !verb && arg == "check" { verb = true; continue }
+            prefix.push(arg.clone())
+        }
+        args = move prefix
+    }
+    if args.len() >= 3 && args[0] == "diagnose" && args[1] == "--json-version" && args[2] == "1" {
+        let request: Vec<str> = ["diagnose"]
+        for i in 3..args.len() { request.push(args[i].clone()) }
+        return diagnose_command(request)
+    }
     if author_command(args) is .Some(code) { return code }
     if args.len() > 0 && args[0] == "guide" { return guide_command(args) }
-    if args.len() > 0 && args[0] == "diagnose" { return diagnose_command(args) }
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
-    if args.len() > 0 && (args[0] == "check" ||
-       args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check") {
+    if args.len() > 0 && args[0] == "check" {
         if check_command(args) is .Some(code) { return code }
         return blood.drive.cli_entry(args)
     }
@@ -683,8 +699,8 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     verification_command(opt)
 }
 
-fn verification_command(opt: Options) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
-    print_reports(opt,verify(opt))
+fn verification_command(opt: Options, comparison: bool = false) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    print_reports(opt,verify(opt,comparison))
 }
 
 fn print_reports(opt: Options, move reports: Vec<Report>) -> u8 needs { std.sys.Stdio } {

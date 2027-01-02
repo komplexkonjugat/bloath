@@ -279,6 +279,6 @@ fn AuthorRequest.input(r: AuthorRequest) -> AuthorInput
     }
     let dir = blood.drive_core.scratch_work_dir("native-author") ?? fail Problem { why: "cannot create scratch directory" }
     defer { std.os.remove_all(dir) ?? () }
-    let tool = Compiler.open(dir)?
+    let tool = Compiler.open(dir,if r.op == "diagnose" { .ReadOnly } else { .ReadWrite })?
     r.link(mut tool,dir,path)?
 }

@@ -199,6 +199,25 @@ test "native scaffold derives typed entry requirements and anchors from the sele
     assert text == input.source.text && step.check(src,.None,.OKC1)?.verdict is .Proved
 }
 
+test "native CLI selects the same consumer by default, with JSON and with explicit native selection" {
+    for op in ["check","prove","goals","diagnose","explain","scaffold","refute"] {
+        let args: Vec<str> = [op.clone(),"reverse.blood","bit_reverse"]
+        let plain = author_request(args) ?? fail std.Malformed { at: 1 }
+        assert !plain.json && plain.function == "bit_reverse"
+        args.push("--json")
+        assert author_request(args) is .Some(AuthorRequest { json: true })
+        args.append_move(["--native","--json-version","2"])
+        assert author_request(args) is .Some(AuthorRequest { json: true })
+    }
+    assert author_request(["replay","reverse.blood","bit_reverse","reverse.okp","--budget","0"])
+        is .Some(AuthorRequest { deterministic: true, safety: false })
+    assert author_route(["check","reverse.blood","--proof","unreadable.proof"])
+    assert !author_route(["prove","reverse.blood","bit_reverse","--opt","0.1.1"])
+    assert !author_route(["goals","reverse.blood","bit_reverse","--safety","--plan-out","plan"])
+    assert !author_route(["replay","reverse.blood","bit_reverse","x.okp","--require-translation","x86_64","p","b"])
+    assert !author_route(["check","reverse.oath"])
+}
+
 test "native CLI keeps try scoped to one reason and rejects mixed requests" {
     let invalid: Vec<Vec<str>> = [
         ["try","elapsed.proof","--by","refl"],
