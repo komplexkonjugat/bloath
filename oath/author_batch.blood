@@ -7,6 +7,12 @@ fn AuthorRequest.requests(r: AuthorRequest) -> Vec<AuthorRequest>
 {
     if r.path.ends_with(".proof") { return [r.clone()] }
     let req = r.clone()
+    // Blood's bare check covers the enclosing checkout. Resolve it before
+    // discovery and linking so only an explicit path like "." narrows scope.
+    if req.whole_project {
+        let disk = blood.drive_core.system_disk()
+        req.path = blood.drive_core.pkg_root_above(mut disk,".") ?? "."
+    }
     // A single safety operand can be a relative directory or a function
     // in the current package. Resolve it before looking up the lock.
     if r.safety && r.function == "" && r.path != "." && r.path != ".." &&

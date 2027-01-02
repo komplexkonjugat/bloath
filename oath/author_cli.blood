@@ -32,6 +32,7 @@ struct AuthorRequest {
     deterministic: bool = false
     search_limit: u64 = oath_kernel.WORK_CAP
     implicit_check: bool = false
+    whole_project: bool = false
     safety: bool = false
     costs: bool = false
     dump: bool = false
@@ -68,7 +69,8 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         let path = names.get_cloned(0) ?? "."
         if path != "" && !path.ends_with(".proof") && !path.ends_with(".oath") &&
            (std.path.file_name_in(std.path.host_flavor(),path) ?? "") != "oath.lock" {
-            return .Some(AuthorRequest { op: "check", path, implicit_check: true, json: inv.format is .Json })
+            return .Some(AuthorRequest { op: "check", path, implicit_check: true,
+                                         whole_project: names.len() == 0, json: inv.format is .Json })
         }
     }
     let r = AuthorRequest { op: args[0].clone() }
