@@ -24,7 +24,12 @@ struct Report {
 }
 
 fn Report.exit_code(r: Report) -> u8 {
-    if r.verdict == "PROVED" { 0u8 } else { 2u8 }
+    // The verdict describes the source. The exit code covers every
+    // additional check the caller required.
+    if r.verdict != "PROVED" { return 2 }
+    if r.translation is .Some(t) && t.status != "VALIDATED" { return 2 }
+    if r.optimization is .Some(o) && o.reason != "" && o.stage != "complete" { return 2 }
+    0
 }
 
 fn Report.output(r: Report, json: bool) -> AuthorReport {
@@ -85,14 +90,10 @@ fn AuthorRequest.release_check(r: AuthorRequest, a: AuthorInput) -> AuthorReport
         defer batch.read.cs.close()
         let current = tool.link(mut batch,p.target,LinkOptions { single_file: input.single_file, typed: true })?
         proof.recheck(current)?
-        let audit = audit_translation(r,proof,mut batch,input,targets[0],lock,dir,s.cached == .Some(true))
-        if audit.status != "VALIDATED" { report.verdict = "UNKNOWN" }
-        report.translation = .Some(move audit)
+        report.translation = .Some(audit_translation(r,proof,mut batch,input,targets[0],lock,dir,s.cached == .Some(true)))
     } else {
         let opt = r.optimization.defaults(p,r.path)
-        let result = optimize(p,opt,proof)
-        if result.reason != "" && result.stage != "complete" { report.verdict = "UNKNOWN" }
-        report.optimization = .Some(move result)
+        report.optimization = .Some(optimize(p,opt,proof))
     }
     report.output(r.json)
 }

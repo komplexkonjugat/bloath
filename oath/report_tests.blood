@@ -1,5 +1,25 @@
 namespace oath
 
+test "a refused delivery or edit holds the exit code open after a source proof" {
+    let row = Report { file: "aac.blood", target: "aac.table_entry", mode: "safety", verdict: "PROVED" }
+    let audit = ground_report([GroundRequest { target: GROUND_NATIVE, pin: "pin", bundle: "bundle" }])
+    audit.targets[0].finish("missing checker",.Some(.Checker))
+    row.translation = .Some(audit.clone())
+    assert row.output(false).code == 2 && row.output(false).text.starts_with("PROVED  aac.table_entry\n")
+    audit.targets[0].finish("")
+    assert audit.complete()
+    row.translation = .Some(move audit)
+    assert row.output(true).code == 0
+    row.translation = .None
+    row.optimization = .Some(Optimization { stage: "inventory" })
+    assert row.output(false).code == 0
+    row.optimization = .Some(Optimization { stage: "proof", reason: "open check" })
+    let out = row.output(true)
+    assert out.code == 2 && std.json.Value.parse(out.text)?.get("verdict")?.as_str() == .Some("PROVED")
+    row.optimization = .Some(Optimization { stage: "complete", reason: "unchanged" })
+    assert row.output(true).code == 0
+}
+
 test "safety and release failures retain the requested report and all delivery targets" {
     let args: Vec<Vec<str>> = [
         ["goals","aac.blood","aac.table_entry","--safety","--json"],
