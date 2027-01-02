@@ -50,6 +50,24 @@ lemma right_bound(slot,inner,n) ensures order.Le(rest(slot,n),n); {
     finish by words.le_sum {x:divide.q(slot,n),y:rest(slot,n)};
 }
 
+lemma uneven(slot,inner,n) requires big: order.Le(words.two,n);
+ensures order.Lt(rest(slot,n),n); {
+    rewrite words.right_le {a:words.inc(rest(slot,n)),b:n} backward at lhs;
+    rewrite reconstruct backward at lhs;
+    have p: order.Le(words.one,divide.q(slot,n)) by positive;
+    have inc: order.Le(words.inc(rest(slot,n)),words.plus(words.one,rest(slot,n))) by {
+        rewrite words.fork_sum {tag:nil,x:nil,y:rest(slot,n)} forward at lhs;
+        rewrite words.nil_sum {x:rest(slot,n)} forward at lhs;
+        rewrite words.drop {x:rest(slot,n),y:words.nat(rest(slot,n))} forward at lhs;
+        finish by order.le_add {a:rest(slot,n),b:nil};
+    };
+    finish by order.le_trans {a:words.inc(rest(slot,n)),b:words.plus(words.one,rest(slot,n)),
+        c:words.plus(divide.q(slot,n),rest(slot,n))} where {
+        bc by words.plus_mono {a:words.one,b:rest(slot,n),c:divide.q(slot,n),d:rest(slot,n)}
+            where { bd by order.le_refl {a:rest(slot,n)}; };
+    };
+}
+
 // The recursive arm consults two strictly earlier ranks. This proof
 // covers the uneven cut as well as the exact half.
 lemma descent(slot,inner,n) requires h: divide.small(slot,n); requires big: order.Le(words.two,n);
@@ -60,22 +78,7 @@ ensures divide.small(slot,divide.q(slot,n)) && order.Lt(divide.q(slot,n),n) &&
         h by order.le_trans {a:words.one,b:words.two,c:n};
     };
     have c: divide.small(slot,rest(slot,n)) by divide.inside {m:rest(slot,n)} where { l by right_bound; };
-    have d: order.Lt(rest(slot,n),n) by {
-        rewrite words.right_le {a:words.inc(rest(slot,n)),b:n} backward at lhs;
-        rewrite reconstruct backward at lhs;
-        have p: order.Le(words.one,divide.q(slot,n)) by positive;
-        have inc: order.Le(words.inc(rest(slot,n)),words.plus(words.one,rest(slot,n))) by {
-            rewrite words.fork_sum {tag:nil,x:nil,y:rest(slot,n)} forward at lhs;
-            rewrite words.nil_sum {x:rest(slot,n)} forward at lhs;
-            rewrite words.drop {x:rest(slot,n),y:words.nat(rest(slot,n))} forward at lhs;
-            finish by order.le_add {a:rest(slot,n),b:nil};
-        };
-        finish by order.le_trans {a:words.inc(rest(slot,n)),b:words.plus(words.one,rest(slot,n)),
-            c:words.plus(divide.q(slot,n),rest(slot,n))} where {
-            bc by words.plus_mono {a:words.one,b:rest(slot,n),c:divide.q(slot,n),d:rest(slot,n)}
-                where { bd by order.le_refl {a:rest(slot,n)}; };
-        };
-    };
+    have d: order.Lt(rest(slot,n),n) by uneven;
     finish by congr using [a,b,c,d];
 }
 
@@ -133,14 +136,52 @@ ensures step(slot,n,recursion.yield_value(a),recursion.yield_value(b)) == recurs
     finish by refl;
 }
 
-// The certificate for depth k checks the unfolding equation at every
-// rank below k. A failed child hypothesis invalidates the entire prefix.
-fn issue(slot,n) = divide.check(evaluate(slot,divide.active(slot,n)),words.nat(divide.active(slot,n)));
-fn levels(slot,inner,k) = fold(k,nil,t,iteration.all(right(right(t)),issue(slot,right(left(t)))));
+// Store a checked prefix by its length and error flag: each value
+// equals its index. Reading beyond that prefix aborts, as does a
+// failed check at any earlier rank. The current result comes from
+// the actual two guarded child calls before extending the prefix.
+fn lookup(n,prior,j) = select(prior,select(order.lt(j,n),recursion.yield_value(j),recursion.abort(nil)),recursion.abort(nil));
+fn unfold(slot,n,prior) = step(slot,n,lookup(n,prior,divide.q(slot,n)),lookup(n,prior,rest(slot,n)));
+lemma earlier(slot,n,j) requires h: order.Lt(j,n);
+ensures lookup(n,nil,j) == recursion.yield_value(j); { rewrite h forward at lhs; finish by compute; }
+lemma recursive(slot,inner,n) requires big: order.Le(words.two,n);
+ensures unfold(slot,n,nil) == evaluate(slot,n); {
+    rewrite earlier {j:divide.q(slot,n)} forward at lhs where {
+        h by divide.smaller where { h by order.le_trans {a:words.one,b:words.two,c:n}; };
+    };
+    rewrite earlier {j:rest(slot,n)} forward at lhs where { h by uneven; };
+    finish by refl;
+}
+lemma positive_rank(slot,inner,x,r)
+ensures unfold(slot,fork(x,r),nil) == evaluate(slot,fork(x,r)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(y,k) => {
+            finish by recursive {n:fork(x,r)} where {
+                big by {
+                    rewrite order.drop_heads {a:words.one,b:r,x:nil,y:x} forward at lhs;
+                    rewrite order.drop_heads {a:nil,b:k,x:nil,y:y} forward at lhs;
+                    finish by words.zero_le {x:k};
+                };
+            };
+        }
+    }
+}
+lemma calls(slot,inner,n) ensures unfold(slot,n,nil) == evaluate(slot,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,r) => { finish by positive_rank; }
+    }
+}
+fn issue(slot,n,prior) = divide.check(unfold(slot,divide.active(slot,n),prior),words.nat(divide.active(slot,n)));
+fn extend(slot,n,prior) = iteration.all(prior,issue(slot,n,prior));
+fn levels(slot,inner,k) = fold(k,nil,t,extend(slot,right(left(t)),right(right(t))));
 
-lemma clear(slot,inner,n) ensures issue(slot,n) == nil; {
+lemma clear(slot,inner,n) ensures extend(slot,n,nil) == nil; {
+    rewrite calls {n:divide.active(slot,n)} forward at lhs;
     rewrite combine {n:divide.active(slot,n)} forward at lhs where { h by divide.domain; };
-    finish by divide.success {x:words.nat(divide.active(slot,n))};
+    rewrite divide.success {x:words.nat(divide.active(slot,n))} forward at lhs;
+    finish by compute;
 }
 
 lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
@@ -152,13 +193,12 @@ lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
                 levels(slot,inner,r) by compute;
             calc visit {
                 from levels(slot,inner,k);
-                == iteration.all(right(right(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))),
-                    issue(slot,right(left(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))))) by compute;
-                == iteration.all(levels(slot,inner,r),issue(slot,r)) by congr using [tail,prev];
+                == extend(slot,right(left(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))),
+                    right(right(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r)))))) by compute;
+                == extend(slot,r,levels(slot,inner,r)) by congr using [tail,prev];
                 == nil by {
                     rewrite r_ih forward at lhs;
-                    rewrite clear {n:r} forward at lhs;
-                    finish by compute;
+                    finish by clear {n:r};
                 };
             }
             finish by visit;
@@ -168,8 +208,8 @@ lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
 
 fn finish_count(slot,x) = divide.finish_sum(slot,x);
 fn invoke(slot,t) = select(left(t),divide.fault,finish_count(slot,right(t)));
-fn run(slot,inner,n,k) = select(order.lt(n,k),select(levels(slot,inner,k),
-    select(machine.I64NatBool(slot,n),divide.fault,invoke(slot,evaluate(slot,divide.active(slot,n)))),
+fn run(slot,inner,n,k) = select(order.lt(n,k),select(levels(slot,inner,n),
+    select(machine.I64NatBool(slot,n),divide.fault,invoke(slot,unfold(slot,n,levels(slot,inner,n)))),
     divide.fault),divide.fault);
 
 lemma total(slot,inner,outer,frame,n) requires h: divide.small(slot,n);
@@ -191,9 +231,9 @@ ensures loops.Terminates(spec.D(slot,n),loops.equal_to(spec.S(slot,n)),
         eq by {
             rewrite words.drop {x:n,y:n} forward at lhs;
             rewrite order.le_refl {a:n} forward at lhs;
-            rewrite all_levels {k:words.inc(n)} forward at lhs;
+            rewrite all_levels {k:n} forward at lhs;
             rewrite bounds.input_ok {x:n} forward at lhs;
-            rewrite divide.present forward at lhs;
+            rewrite calls forward at lhs;
             rewrite combine forward at lhs;
             rewrite end forward at lhs;
             rewrite divide.final_value forward at lhs;

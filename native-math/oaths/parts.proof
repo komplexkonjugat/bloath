@@ -71,12 +71,33 @@ ensures step(slot,n,recursion.yield_value(v)) == recursion.yield_value(parts(n))
     finish by combine;
 }
 
-// Check both projections at each earlier rank; a correct doubled
-// component alone would not justify resuming with this pair.
+// Each verified prefix represents pairs (j,j+j) at all earlier
+// ranks j. Check both projections before allowing the next lookup.
+fn lookup(n,prior,j) = select(prior,select(order.lt(j,n),recursion.yield_value(parts(j)),recursion.abort(z)),
+    recursion.abort(z));
+fn unfold(slot,n,prior) = step(slot,n,lookup(n,prior,divide.q(slot,n)));
+lemma earlier(slot,n,j) requires h: order.Lt(j,n);
+ensures lookup(n,nil,j) == recursion.yield_value(parts(j)); { rewrite h forward at lhs; finish by compute; }
+lemma calls(slot,inner,n) ensures unfold(slot,n,nil) == evaluate(slot,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite earlier {j:divide.q(slot,n)} forward at lhs where {
+                h by divide.smaller where {
+                    h by {
+                        rewrite order.drop_heads {a:nil,b:r,x:nil,y:x} forward at lhs;
+                        finish by words.zero_le {x:r};
+                    };
+                };
+            };
+            finish by refl;
+        }
+    }
+}
 fn pair_check(n,t) = iteration.all(divide.check(fork(left(t),left(right(t))),words.nat(n)),
     divide.check(fork(left(t),right(right(t))),words.plus(n,n)));
-fn issue(slot,n) = pair_check(divide.active(slot,n),evaluate(slot,divide.active(slot,n)));
-fn levels(slot,inner,k) = fold(k,nil,t,iteration.all(right(right(t)),issue(slot,right(left(t)))));
+fn extend(slot,n,prior) = iteration.all(prior,pair_check(divide.active(slot,n),unfold(slot,divide.active(slot,n),prior)));
+fn levels(slot,inner,k) = fold(k,nil,t,extend(slot,right(left(t)),right(right(t))));
 
 lemma pair_ok(slot,n) ensures pair_check(n,recursion.yield_value(parts(n))) == nil; {
     have a: left(recursion.yield_value(parts(n))) == words.one by compute;
@@ -90,9 +111,11 @@ lemma pair_ok(slot,n) ensures pair_check(n,recursion.yield_value(parts(n))) == n
     finish by compute;
 }
 
-lemma clear(slot,inner,n) ensures issue(slot,n) == nil; {
+lemma clear(slot,inner,n) ensures extend(slot,n,nil) == nil; {
+    rewrite calls {n:divide.active(slot,n)} forward at lhs;
     rewrite combine {n:divide.active(slot,n)} forward at lhs where { h by divide.domain; };
-    finish by pair_ok {n:divide.active(slot,n)};
+    rewrite pair_ok {n:divide.active(slot,n)} forward at lhs;
+    finish by compute;
 }
 
 lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
@@ -104,13 +127,12 @@ lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
                 levels(slot,inner,r) by compute;
             calc visit {
                 from levels(slot,inner,k);
-                == iteration.all(right(right(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))),
-                    issue(slot,right(left(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))))) by compute;
-                == iteration.all(levels(slot,inner,r),issue(slot,r)) by congr using [tail,prev];
+                == extend(slot,right(left(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))),
+                    right(right(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r)))))) by compute;
+                == extend(slot,r,levels(slot,inner,r)) by congr using [tail,prev];
                 == nil by {
                     rewrite r_ih forward at lhs;
-                    rewrite clear {n:r} forward at lhs;
-                    finish by compute;
+                    finish by clear {n:r};
                 };
             }
             finish by visit;
@@ -120,8 +142,8 @@ lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
 
 fn finish_pair(v) = fork(words.one,fork(nil,right(v)));
 fn invoke(t) = select(left(t),divide.fault,finish_pair(right(t)));
-fn run(slot,inner,n,k) = select(order.lt(n,k),select(levels(slot,inner,k),
-    select(machine.I64NatBool(slot,n),divide.fault,invoke(evaluate(slot,divide.active(slot,n)))),divide.fault),divide.fault);
+fn run(slot,inner,n,k) = select(order.lt(n,k),select(levels(slot,inner,n),
+    select(machine.I64NatBool(slot,n),divide.fault,invoke(unfold(slot,n,levels(slot,inner,n)))),divide.fault),divide.fault);
 
 lemma total(slot,inner,outer,frame,n) requires h: divide.small(slot,n);
 ensures loops.Terminates(spec.D(slot,n),loops.equal_to(spec.S(slot,n)),
@@ -130,9 +152,9 @@ ensures loops.Terminates(spec.D(slot,n),loops.equal_to(spec.S(slot,n)),
         eq by {
             rewrite words.drop {x:n,y:n} forward at lhs;
             rewrite order.le_refl {a:n} forward at lhs;
-            rewrite all_levels {k:words.inc(n)} forward at lhs;
+            rewrite all_levels {k:n} forward at lhs;
             rewrite bounds.input_ok {x:n} forward at lhs;
-            rewrite divide.present forward at lhs;
+            rewrite calls forward at lhs;
             rewrite combine forward at lhs;
             rewrite bounds.twice_value {x:n} backward at rhs;
             finish by compute;
