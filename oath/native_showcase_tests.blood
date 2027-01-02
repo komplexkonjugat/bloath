@@ -94,10 +94,14 @@ test "native linked slot thresholds agree with the raw quotient and ripple colum
 }
 
 @timeout(secs: 240)
-test "native linked loop contracts refuse exhaustion and checked overflow" provide {
+test "native linked locked contracts refuse exhaustion, invalid shifts and checked overflow" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    for (name,original,changed) in [("ilog","v >> 1","v >> 0"),("slots_of","size *= 2","size *= 8")] {
+    for (name,original,changed) in [("ilog","v >> 1","v >> 0"),
+                                    ("slots_of","size *= 2","size *= 8"),
+                                    ("frame_samples","48000 << config","48000 << (config + 63)"),
+                                    ("value_size","bits * 2","bits * 0x8000000000000000"),
+                                    ("varint_len","x >> 7u64","x >> 0u64")] {
         let dir = "release-examples/ecosystem/$name"
         let lock = read_lock(dir)?
         let entry = lock.entries[0]
@@ -106,6 +110,37 @@ test "native linked loop contracts refuse exhaustion and checked overflow" provi
         let proof = entry.proofs[0].text
         let g = NativeGoal.Contract(boundary_program(text,entry.function)?)
         let bad = NativeGoal.Contract(boundary_program(text.replace(original,changed),entry.function)?)
-        linked_receipt(g,bad,"${name}_reference",proof,"contract",true)?
+        if name != "value_size" {
+            linked_receipt(g,bad,"${name}_reference",proof,"contract",name != "frame_samples")?
+            continue
+        }
+        // The fixed eight visits also reduce by ordinary computation.
+        // Check the locked proof independently against the overflowing run.
+        assert g.check("attach entry { finish by logic; }",.OKP1)?.verdict is .Proved
+        assert g.check("attach entry { finish by refl; }",.OKP1)?.verdict == .Unknown
+        for format in [oath.declarative.Format.OKP1,.OKC1] {
+            let report = g.check(proof,format)?
+            let .Proved(a) = report.verdict else { fail std.Malformed { at: 2 } }
+            let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 3 }
+            assert nontrivial(s,true) && s.expected.external_policy.len() == 0
+            let bill = report.bill ?? fail std.Malformed { at: 4 }
+            assert g.replay(a,format,bill.ticks) is .Proved && g.replay(a,format,bill.ticks-1) == .Unknown
+            assert bad.check(proof,format)?.verdict == .Unknown && bad.replay(a,format) == .Unknown
+        }
     }
+}
+
+@timeout(secs: 240)
+test "native linked ilog attachment includes zero in both images" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let dir = "release-examples/ecosystem/ilog"
+    let goal = linked_pair("ilog","example.ilog",false)?
+    let .Equivalent { reference, candidate, .. } = goal else { fail std.Malformed { at: 1 } }
+    assert boundary_eval(reference,[.Bits(0)])? == .Ok(0)
+    assert boundary_eval(candidate,[.Bits(0)])? == .Ok(0)
+    let text = std.sys.Fs.read_text("$dir/ilog.blood")?
+    let changed = compile(text.replace("0x7f","0x3f"),"example.ilog")?
+    let wrong = NativeGoal.Equivalent { reference: reference.clone(), candidate: changed, positive: false }
+    linked_receipt(goal,wrong,"ilog_full",std.sys.Fs.read_text("$dir/ilog.proof")?,"reference",true)?
 }
