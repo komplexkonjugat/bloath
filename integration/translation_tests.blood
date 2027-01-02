@@ -194,6 +194,8 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.set_file_mode(fd,0o700)?
     let version = bootstrap.release_version()?
+    let license = "$stage/LICENSE"
+    std.sys.Fs.write_atomic(license,"Terms for this distribution\n")?
     let archive = ""
     provide { std.sys.Env.Test } {
         for path in ["","$stage/missing","$stage/plain"] {
@@ -205,14 +207,14 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
             assert error.contains("oath-replay executable unavailable")
         }
         std.sys.Env.Test.set("OATH_REPLAY","/bin/true")
-        let wrong = try { let _ = bootstrap.bundle_lean("$stage/bad-dist",version)?; "" } catch {
+        let wrong = try { let _ = bootstrap.bundle_lean("$stage/bad-dist",version,license)?; "" } catch {
             bootstrap.Error { message } => message
             _ => ?
         }
         assert wrong.contains("unexpected result from the unpacked oath-replay")
         std.sys.Env.Test.set("OATH_REPLAY","$stage/checker")
         bootstrap.install_replay(bin)?
-        archive = bootstrap.bundle_lean("$stage/dist",version)?
+        archive = bootstrap.bundle_lean("$stage/dist",version,license)?
     }
     assert (std.sys.Fs.stat("$bin/oath-replay")?.mode & 0o777u16) == 0o755u16
     assert archive == "bloath-lean-$version-blood-${bootstrap.RELEASE}-x86_64-unknown-linux-gnu.tar.gz"
@@ -226,10 +228,14 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
     assert (std.sys.Fs.stat(file)?.mode & 0o777u16) == 0o755u16
     assert std.sys.which(file,.BinaryOnly) == .Some(file.clone())
     assert std.sys.Fs.read(file)? == std.sys.Fs.read("$stage/checker")?
-    assert std.sys.Fs.read("$root/LICENSE")? == std.sys.Fs.read("LICENSE")?
+    assert std.sys.Fs.read("$root/LICENSE")? == std.sys.Fs.read(license)?
     let readme = std.sys.Fs.read_text("$root/README.md")?
-    assert readme.contains("OATH_REPLAY") && readme.contains("proofs/combined.okp") && readme.contains("--ocv") &&
-        readme.contains("--native-ground") && readme.contains("--wasm-ground")
+    assert readme.contains("OATH_REPLAY")
+    for mode in ["--okp1 mean/entry.oks mean/entry.okp","--okc1 mean/entry.oks mean/entry.okc",
+                 "--ocv failure.ocv failure.bir","--wasm","--x64","--native-ground","--wasm-ground"] {
+        assert readme.contains("bin/oath-replay $mode ")
+            || readme.contains("bin/oath-replay $mode\n")
+    }
 }
 
 // Pin an ordinary Blood release, then require an independent build of

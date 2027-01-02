@@ -740,14 +740,19 @@ bloath build . -o checked --require-translation x86_64 \"$$native_pin\" \"$$nati
 ## Run `oath-replay` offline
 
 ```sh
-env -i PATH=/nonexistent bin/oath-replay proofs/combined.okp
+env -i PATH=/nonexistent bin/oath-replay --okp1 mean/entry.oks mean/entry.okp
+env -i PATH=/nonexistent bin/oath-replay --okc1 mean/entry.oks mean/entry.okc
 env -i PATH=/nonexistent bin/oath-replay --ocv failure.ocv failure.bir \\
   --entry oath_input:PKG.FN --platform x86_64-unknown-linux-gnu \\
   --binding \"$$subject\" --point '[0]' --contract
-env -i PATH=/nonexistent bin/oath-replay --native-ground \"$$native_pin\" \"$$native_bundle\"
-env -i PATH=/nonexistent bin/oath-replay --wasm-ground \"$$wasm_pin\" \"$$wasm_bundle\"
+env -i PATH=/nonexistent bin/oath-replay --wasm \"$$wasm_pin\" \"$$wasm_bundle\"
+env -i PATH=/nonexistent bin/oath-replay --x64 \"$$native_pin\" \"$$native_bundle\"
+env -i PATH=/nonexistent bin/oath-replay --native-ground \"$$build_pin\" \"$$build_bundle\"
+env -i PATH=/nonexistent bin/oath-replay --wasm-ground \"$$web_build_pin\" \"$$web_build_bundle\"
 ```
 
+Supply a reviewed statement for each certificate. Use `--wasm` and `--x64`
+for a single export with OKS1, and the `-ground` modes for full build records.
 See `docs/OFFLINE.md` in the Bloath repository for full options and trust boundaries.
 "
 }
@@ -764,12 +769,12 @@ fn install_replay(dest: str) needs { std.sys.Env, std.sys.Fs } fails { Error, st
     std.sys.set_file_mode(fd,0o755)?
 }
 
-fn bundle_lean(stage: str, version: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+fn bundle_lean(stage: str, version: str, license: str = "LICENSE") -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/bloath-lean"
     let dest = "$root/bin"
     std.sys.Fs.make_dir_all(dest)?
     install_replay(dest)?
-    std.sys.Fs.write("$root/LICENSE", std.sys.Fs.read("LICENSE")?)?
+    std.sys.Fs.write("$root/LICENSE", std.sys.Fs.read(license)?)?
     std.sys.Fs.write_atomic("$root/README.md", lean_readme(version))?
     let name = "bloath-lean-$version-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz"
     let path = "$stage/$name"
