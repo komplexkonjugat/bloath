@@ -2,7 +2,8 @@
 
 A `.proof` file either proves reusable lemmas or supplies an argument for
 roles chosen by the consumer. Start directly with declarations or an
-attachment. There is no version header.
+attachment. There is no version header. For an older file, see
+[Migrating from 0.9 to 0.10](#migrating-from-09-to-010).
 
 ## Short attachments
 
@@ -14,12 +15,12 @@ checks. The entire native proof is:
 attach entry { finish by midpoint; }
 ```
 
-Save that line as `mean.proof`. With the [native driver](OFFLINE.md) built
-as `native` and its standard library selected, run from the repository root:
+Save that line as `mean.proof`. With [Bloath installed](OFFLINE.md#prepare-the-tools),
+run from the repository root:
 
 ```sh
-./native check midpoint example.midpoint examples/midpoint.blood mean.proof
-./native check midpoint example.midpoint_u32 examples/midpoint.blood mean.proof
+bloath check examples/midpoint.blood example.midpoint --mode midpoint --proof mean.proof --json
+bloath check examples/midpoint.blood example.midpoint_u32 --mode midpoint --proof mean.proof --json
 ```
 
 Read `targets[0].goals[0].need`, then `result.status` and the target
@@ -196,16 +197,46 @@ and [branch checking](../declarative/branches.blood).
 
 ## Attaching a proof to a Blood function
 
-An attachment must cover exactly the consumer's roles in order. The linked
-driver supplies `entry`. A site selector identifies a pre-existing obligation
+An attachment must cover exactly the consumer's roles in order. Bloath
+supplies `entry`. A site selector identifies a pre-existing obligation
 by side (`ref` or `impl`), kind (`loop`, `bounds`, `read`, `expr` or `call`)
 and source text between backticks. A doubled backtick escapes a backtick.
-An optional `within` selector narrows the source context. Each driver mode
-supplies its own sites; parsing a selector does not create one.
+An optional `within` selector narrows the source context. Each mode supplies
+its own sites; parsing a selector does not create one.
 
-For [the varint reference](../release-examples/ecosystem/varint_len/reference.blood)
-and [its replacement](../release-examples/ecosystem/varint_len/varint_len.blood),
-save this attachment as `length.proof`:
+### Migrating from 0.9 to 0.10
+
+Bloath makes **no backwards-compatibility guarantees across 0.x releases**.
+Replace each old `.proof` file in full with headerless 0.10.0 syntax.
+Run `bloath scaffold PATH FUNCTION` to see the roles and sites for the
+current code. Keep the same reviewed inputs and prove each goal again.
+
+| 0.9 | 0.10.0 |
+|---|---|
+| `proof 1;` | Remove the header. Start with an import, declaration or attachment. |
+| `attach entry := fn(...) =>` | `attach entry { ... }` uses the parameters of the selected function. |
+| `by_bv`, `by_word`, `by_finite`, `by_lanes`, `derive` | Use `summarize` for a loop, `have` for facts, `calc` for equations, `split` for cases, `rewrite` for substitutions and `finish` to close the goal. |
+| Positional `refl` tails | Give the method named fields such as `{ stride: 7, steps: 6, samples: 9 }`. |
+
+**Before (0.9):** `varint_len` combined a loop proof and a bitwise
+calculation in one expression.
+
+```text
+import loops
+import normalize
+import invariants
+import mersenne
+
+attach entry := fn(v,h) =>
+    let fit = in_domain64(v,h);
+    let p: pow2(7) == 128 = by_word;
+    rw(fit,symm(p),by_bv(stride_loop(64,v,6,7,9,1,fit,refl,refl,refl,refl)))
+```
+
+**After (0.10.0):** name the loop in the
+[reference](../release-examples/ecosystem/varint_len/reference.blood) and
+use its summary to check the [replacement](../release-examples/ecosystem/varint_len/varint_len.blood).
+Save the entire file below as `length.proof`:
 
 ```text
 attach entry {
@@ -217,11 +248,12 @@ attach entry {
 
 ```sh
 d=release-examples/ecosystem/varint_len
-./native check u64 example.pb_varint_len "$d/reference.blood" "$d/varint_len.blood" length.proof
+bloath check "$d/varint_len.blood" example.pb_varint_len --mode u64 --proof length.proof --json
 ```
 
-The reference removes seven bits per iteration. Inspect the `covered`,
-`shift`, `end` and `safe` obligations before the `length` summary and
+The example's `oath.lock` selects the reference loop, which removes seven
+bits per iteration. Inspect the `covered`, `shift`, `end` and `safe`
+obligations before the `length` summary and
 `finish` goal. In particular `64 <= (9 + 1) * 7` justifies coverage of the
 input width. `samples` does not restrict verification to nine inputs.
 The [scan attachment](BRIDGE.md#one-bounded-loop) uses an implementation
@@ -230,8 +262,8 @@ site and different methods. A typed contract or comparison instead uses
 
 ## Inspect proof costs
 
-The [JSON v2 snapshot](../declarative/json_v2.blood) reports `rev`, `scope`,
-`targets` and `exit`. For each target:
+The [report](../declarative/json_v2.blood) from `--json` includes `rev`,
+`scope`, `targets` and `exit`. For each target:
 
 1. Follow `roots` into `goals`. Read `vars`, `given` and `need`.
    `deps` lists dependencies and `blocked` identifies open prerequisites.
