@@ -85,6 +85,15 @@ test "proof and build outputs preserve locks, source files, directories and syml
     assert std.sys.Fs.read_text("$dir/package.lock")? == lock
     let _ = invoke(exe,dir,["build","-o","run"],0)?
     let image = std.sys.Fs.read("$dir/run")?
+    // Keep this alias outside the project so source discovery still succeeds.
+    let dests = std.r#test.TempDir.with_prefix("oath-proof-destination")?
+    defer std.r#test.TempDir.close_quiet(move dests)
+    let proof = "${dests.path()}/alias.okp"
+    std.sys.Fs.symlink("$dir/run",proof)?
+    let proof_link = std.sys.Fs.lstat(proof)?
+    let refused = target(exe,dir,["prove",".","modular.bit_reverse","--out",proof.clone()],2)?
+    assert std.json.encode(refused).contains("non-regular file: $proof")
+    assert std.sys.Fs.lstat(proof)? == proof_link && std.sys.Fs.read(proof)? == image
     std.sys.Fs.symlink("run","$dir/alias")?
     let link = std.sys.Fs.lstat("$dir/alias")?
     for dest in ["alias","package.blood","main.blood","oath.lock","run.state-abi.json"] {
