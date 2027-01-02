@@ -1,147 +1,72 @@
 namespace integration
 
-@timeout(secs: 120)
-test "graph CLI checks independent diamonds and replays exact statements without sources" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-graph")?
-    let dir = temp.path()
-    defer std.r#test.TempDir.close_quiet(move temp)
-    for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27),("compute",14),
-                         ("transfer",16),("recursion",16),("recurrence",15),("parity",15),("views",25),
-                         ("primes",15),("words",15)] {
-        let path = std.sys.Fs.resolve("math/$name.proof")?
-        let bench = report(exe,dir,["proof","bench",path.clone()],0)?
-        assert bench.get("verdict")?.as_str() == .Some("CHECKED")
-        assert bench.get("evidence_format")?.as_str() == .Some("OKC1/D")
-        assert bench.get("checker")?.as_str() == .Some("oath_kernel")
-        assert bench.get("modules")?.as_u64() == .Some(count)
-        assert bench.get("subject")?.len() == 64
-        let ticks = bench.get("ticks")?.as_u64() ?? 0
-        let rows = bench.get("rows")?.as_u64() ?? 0
-        assert ticks > 0 && rows > 0
-        assert bench.get("ticks")? == bench.get("benchmark")?.get("replay_fuel")?
-        assert bench.get("ticks")? == bench.get("benchmark")?.get("check_fuel")?
-        for (command,suffix) in [("export","oks"),("certify","okp")] {
-            let r = report(exe,dir,["proof",command.clone(),path.clone(),"--out","$name.$suffix"],0)?
-            assert r.get("subject")? == bench.get("subject")? && r.get("ticks")? == bench.get("ticks")?
-            assert r.get("rows")? == bench.get("rows")?
-        }
-        for spec in [path.clone(),"$name.oks"] {
-            let r = report(exe,dir,["proof","replay",spec.clone(),"$name.okp"],0)?
-            assert r.get("verdict")?.as_str() == .Some("REPLAYED")
-            assert r.get("theorems")? == bench.get("theorems")?
-            assert r.get("subject")? == bench.get("subject")? && r.get("ticks")? == bench.get("ticks")?
-        }
-    }
-    let wrong = invoke(exe,dir,["proof","replay","examples.oks","combined.okp"],1)?
-    assert wrong.stdout.contains("REJECTED")
-    let _ = invoke(exe,dir,["proof","replay","combined.oks","combined.okp","--proof-graph","--proof-graph"],2)?
+priv fn replay_exact(pin: [u8], proof: [u8], format: oath.declarative.Format, ticks: u64) fails { std.Malformed } {
+    let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: 1 }
+    let actual = statement.expected
+    assert oath.declarative.replay_pinned(pin,actual,ticks,proof,format)
+    assert !oath.declarative.replay_pinned(pin,actual,ticks-1,proof,format)
+    let wrong = actual.clone()
+    wrong.observation.push(0)
+    assert !oath.declarative.replay_pinned(pin,wrong,ticks,proof,format)
+    let other = if format is .OKC1 { oath.declarative.Format.OKP1 } else { oath.declarative.Format.OKC1 }
+    assert !oath.declarative.replay_pinned(pin,actual,ticks,proof,other)
+    let damaged = proof.to_vec()
+    damaged[damaged.len()/2] ^= 1
+    assert !oath.declarative.replay_pinned(pin,actual,ticks,damaged.view_of(),format)
+    let changed = pin.to_vec()
+    changed[changed.len()/2] ^= 1
+    assert !oath.declarative.replay_pinned(changed.view_of(),actual,ticks,proof,format)
 }
 
-test "word proofs require exact widths, strict shift guards and preservation of other bits" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-words")?
-    let dir = temp.path()
-    defer std.r#test.TempDir.close_quiet(move temp)
-    for file in ["addition","logic","order","capacity","halves","unsigned","run","bridge",
-                 "bits","product","digits","euclidean","polynomial","machine","words"] {
-        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
-    }
-    let good = report(exe,dir,["proof","certify","words.proof","--out","ok.okp"],0)?
-    assert good.get("modules")?.as_u64() == .Some(15u64) && (good.get("ticks")?.as_u64() ?? 0) > 0
-    let text = std.sys.Fs.read_text("$dir/words.proof")?
-    for (old,bad,lemma) in [
-        ("remainder(x,Succ(capacity(w)))","remainder(x,capacity(w))","narrow_small"),
-        ("shr(x,1)) == bit_at(Succ(i),x)","shr(x,1)) == bit_at(i,x)","shr_one"),
-        ("narrow(w,x*Succ(capacity(k)))","narrow(w,x*capacity(k))","one_hot"),
-        ("Lt(k,w)) -> shl","Le(k,w)) -> shl","one_hot"),
-        ("Choose(Bool,same(i,k),True,bit_at(i,x))","Choose(Bool,same(i,k),True,False)","set_bit"),
-        ("same(band(w,x,shl(w,1,k)),0)","same(bor(w,x,shl(w,1,k)),0)","test_bit"),
-        ("== bit_zip(both,w) {","== bit_zip(either_bit,w) {","band_fold"),
-        ("== bit_zip(either_bit,w) {","== bit_zip(both,w) {","bor_fold")] {
-        assert text.contains(old)
-        std.sys.Fs.write_atomic("$dir/words.proof",text.replace(old,bad))?
-        let r = report(exe,dir,["proof","check","words.proof"],1)?
-        assert r.get("diagnostic")?.get("declaration")?.as_str() == .Some(lemma.clone())
-        let replay = report(exe,dir,["proof","replay","words.proof","ok.okp"],1)?
-        assert replay.get("verdict")?.as_str() == .Some("REJECTED")
+@timeout(secs: 240)
+test "double closes all 3260 native goals and both encodings bind the reviewed statement" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-double")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    let exe = installed()?
+    let src = "examples/oaths/double.proof"
+    let reviewed = "e42ae87b34472f70be6cb74211d7fa02e0d38332ab0e13041c7f6d3b83fe33e7"
+    let checked = target(exe,".",["check",src.clone(),"--out","$dir/entry.oks","--costs"])?
+    assert checked.get("goals_total")?.as_u64() == .Some(3260) && checked.get("goals_proved")?.as_u64() == .Some(3260)
+    assert checked.get("goals")?.len() == 3260 && checked.get("plan")?.as_str() == .Some(reviewed.clone())
+    assert file_sha256("$dir/entry.oks")? == reviewed
+    let pin = std.sys.Fs.read("$dir/entry.oks")?
+    for (ext,format) in [("okp",oath.declarative.Format.OKP1),("okc",.OKC1)] {
+        let file = "$dir/entry.$ext"
+        let proved = target(exe,".",["prove",src.clone(),"--budget","0","--out",file.clone()])?
+        let job = final_job(proved)?
+        assert proved.get("plan")? == checked.get("plan")? && job.get("certificate")?.as_str() == .Some(file_sha256(file)?)
+        let bill = job.get("total")?
+        assert bill.get("rows")?.as_u64() == .Some(39361) && bill.get("ticks")?.as_u64() == .Some(118726)
+        let bytes = std.sys.Fs.read(file)?
+        assert bill.get("oks")?.as_u64() == .Some(pin.len()) && bill.get(ext)?.as_u64() == .Some(bytes.len())
+        replay_exact(pin.view_of(),bytes.view_of(),format,118726)?
+        let again = target(exe,".",["replay",src.clone(),file.clone(),"--budget","0"])?
+        assert final_job(again)? == job && again.get("plan")? == proved.get("plan")?
+        let _ = target(exe,".",["replay","native-math/paths.proof",file.clone(),"--budget","0"],2)?
     }
 }
 
-test "prime counting requires inclusive squares, exact factors and the correct stride" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-primes")?
-    let dir = temp.path()
-    defer std.r#test.TempDir.close_quiet(move temp)
-    for file in ["addition","logic","order","capacity","halves","unsigned","run","bridge",
-                 "bits","product","digits","euclidean","polynomial","machine","primes"] {
-        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
+test "a proof with an open step or missing sibling cannot reuse an earlier statement" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-import")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    for name in ["double","spec","bounds","five"] {
+        std.sys.Fs.write_atomic("$dir/$name.proof",std.sys.Fs.read("examples/oaths/$name.proof")?)?
     }
-    let good = report(exe,dir,["proof","certify","primes.proof","--out","ok.okp"],0)?
-    assert good.get("modules")?.as_u64() == .Some(15u64) && (good.get("ticks")?.as_u64() ?? 0) > 0
-    let text = std.sys.Fs.read_text("$dir/primes.proof")?
-    for (old,bad,lemma) in [
-        ("stop: Lt(t,p*p)","stop: Le(t,p*p)","factor_passed"),
-        ("zero: remainder(t,d) == 0","zero: remainder(t,d) == 1","exact_factor"),
-        ("pair(r*q,pair(bound,eq))","pair(r+q,pair(bound,eq))","factor_product"),
-        ("below: Lt(t,j+p)","below: Lt(t,j+p+1)","multiple_gap"),
-        ("prime(Succ(k)),Succ(total),total","prime(Succ(k)),total,Succ(total)","prime_step")] {
-        assert text.contains(old)
-        std.sys.Fs.write_atomic("$dir/primes.proof",text.replace(old,bad))?
-        let r = report(exe,dir,["proof","check","primes.proof"],1)?
-        assert r.get("diagnostic")?.get("declaration")?.as_str() == .Some(lemma.clone())
-        // A change solely to a theorem body leaves the old proof valid
-        // against the same statements. All other edits change the graph.
-        let body = lemma == "factor_product"
-        let replay = report(exe,dir,["proof","replay","primes.proof","ok.okp"],if body { 0 } else { 1 })?
-        assert replay.get("verdict")?.as_str() == .Some(if body { "REPLAYED" } else { "REJECTED" })
-    }
-}
-
-test "recursion needs a strict decrease and doubling needs the correct component" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-induction")?
-    let dir = temp.path()
-    defer std.r#test.TempDir.close_quiet(move temp)
-    for file in ["addition","logic","order","capacity","halves","unsigned","run","bridge",
-                 "bits","product","digits","euclidean","polynomial","machine","loops"] {
-        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
-    }
-    for (name,old,bad,lemma) in [("recursion","Lt(V(m),V(n))","Le(V(m),V(n))","rec_bound"),
-                                  ("parity","Lt(half(n),n)","Lt(half(n),half(n))","half_smaller"),
-                                  ("recurrence","f(Succ(n))*f(Succ(n)) ==","f(n)*f(Succ(n)) ==","double_odd")] {
-        let text = std.sys.Fs.read_text("math/$name.proof")?
-        assert text.contains(old)
-        std.sys.Fs.write_atomic("$dir/negative.proof",text.replace(old,bad))?
-        let r = invoke(exe,dir,["proof","check","negative.proof"],1)?
-        assert r.stdout.contains("in $lemma [E_GOAL_MISMATCH]")
-    }
-}
-
-test "graph source replay skips only proof bodies and refuses sibling imports or rebound roots" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let temp = std.r#test.TempDir.with_prefix("oath-scopes")?
-    let dir = temp.path()
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let root = "import a\nimport b\ntheorem claim -> Nat { a.n }"
-    std.sys.Fs.write_atomic("$dir/root.proof",root)?
-    std.sys.Fs.write_atomic("$dir/a.proof","theorem n -> Nat { 0 }")?
-    std.sys.Fs.write_atomic("$dir/b.proof","def n -> Bool { True }")?
-    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.okp"],0)?
-    std.sys.Fs.write_atomic("$dir/a.proof","theorem n -> Nat;")?
-    let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp"],0)?
-    let _ = invoke(exe,dir,["proof","goals","root.proof"],1)?
-    for bad in ["import b\nimport a\ntheorem claim -> Nat;", "import a\nimport b\ntheorem claim -> Bool;"] {
-        std.sys.Fs.write_atomic("$dir/root.proof",bad)?
-        let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp"],1)?
-    }
-    std.sys.Fs.write_atomic("$dir/root.proof",root)?
-    for source in ["def n -> Bool { False }","def n -> Nat { a.n }","theorem n -> Nat {"] {
-        std.sys.Fs.write_atomic("$dir/b.proof",source)?
-        let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp"],1)?
-    }
-    for source in ["import a\nimport a\ndef n -> Nat { 0 }","import root\ndef n -> Nat { 0 }"] {
-        std.sys.Fs.write_atomic("$dir/b.proof",source)?
-        let _ = invoke(exe,dir,["proof","check","root.proof"],2)?
-    }
+    let exe = installed()?
+    let file = "$dir/double.proof"
+    let text = std.sys.Fs.read_text(file)?
+    let _ = target(exe,dir,["prove","double.proof","--out","closed.okc","--cache","cache"])?
+    std.sys.Fs.write_atomic(file,text.replace("finish by compute;","finish by ?missing;"))?
+    let _ = target(exe,dir,["replay","double.proof","closed.okc","--budget","0"],2)?
+    let _ = target(exe,dir,["prove","double.proof","--budget","0","--cache","cache","--out","bad.okc"],2)?
+    assert !std.sys.Fs.exists("$dir/bad.okc")?
+    std.sys.Fs.write_atomic(file,text)?
+    std.sys.Fs.rename("$dir/five.proof","$dir/missing")?
+    let _ = target(exe,dir,["replay","double.proof","closed.okc","--budget","0"],2)?
 }

@@ -173,7 +173,7 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     let _ = compare_goals("singleton",dir)?
     for name in ["midpoint","midpoint_u32","first","index"] {
         let cmd = std.sys.command(EXE)
-        cmd.env = .Some(["PATH=/nonexistent"])
+        cmd.env = .Some(["PATH=/nonexistent","TMPDIR=${std.sys.Fs.resolve(dir)?}"])
         if name == "index" { cmd.args = ["replay","native-math/index.proof","$PROOFS/index.okp"] }
         else {
             let checked = compare_goals(name,dir)?
