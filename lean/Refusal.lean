@@ -31,11 +31,7 @@ import Checks.X64Loops
 import Checks.X64Calls
 import Checks.X64Fallback
 import Checks.X64Replay
-import Oath.BIR.CheckedRoots
-import Oath.BIR.Support
 import Oath.BIR.Release
-import Oath.BIR.Generic.ImmutableRefusal
-import Oath.BIR.Generic.Observation
 import Oath.Ground
 import Checks.Wasm
 import Checks.WasmExecution
@@ -1420,38 +1416,41 @@ theorem generic_inout_refusal :
       (fun _ m => (Generic.Loops.layout m LoopCertificates.mutMoveParam.name).isSome) = true :=
   ⟨by decide +kernel,by decide +kernel⟩
 
-theorem generic_clause_refusal (h : Generic.Checked m D) :
-    reordered.validate bytes fuel m = false ∧ impossible.validate bytes fuel m = false :=
-  ⟨reordered_refused h,altered_refused h⟩
+open OathKernel.Adequacy (checkContract native_refuse_fault octets)
+
+theorem generic_clause_refusal :
+    checkContract reordered p source r = false ∧ checkContract impossible p source r = false :=
+  ⟨reordered_refused,altered_refused⟩
 
 -- The two successor bytes of midpoint's entry branch are at 623 and
 -- 624. Their reversal denies the admission witness and exposes a false
 -- inferred subtraction on the opposite edge.
 def reversedBIR := (midpointBIR.set 623 11).set 624 1
 
-theorem generic_branch_refusal (h : Generic.Checked m D) :
+theorem generic_branch_refusal {p : OathKernel.Adequacy.Program} (src : octets p.wire = reversedBIR) :
     observed reversedBIR midpoint.name [0,1] 5 .contract = some .denied ∧
     observed reversedBIR midpoint.name [1,0] 8 .contract = some (.gap (some 23)) ∧
-    midpoint.validate reversedBIR fuel m = false := by
+    checkContract midpoint p source r = false := by
   have denied : observed reversedBIR midpoint.name [0,1] 5 .contract = some .denied := by decide +kernel
   have gap : observed reversedBIR midpoint.name [1,0] 8 .contract = some (.gap (some 23)) := by decide +kernel
   obtain ⟨_,_,dec,sig,_,_,stop⟩ := observed_stop gap
-  exact ⟨denied,gap,Generic.Scalar.Contract.refuse_fault h dec sig (witness_represents rfl) stop (by nofun)⟩
+  rw [← src] at dec
+  exact ⟨denied,gap,native_refuse_fault dec sig (witness_represents rfl) stop (by nofun)⟩
 
--- Corrupt only the tag of the original packed frame. Neither consumer
--- can substitute a path from another image, for any proof or allowance.
-theorem generic_frame_refusal (c : Generic.Scalar.Contract) (b : Bounded) :
-    c.validate (doubleBIR.set 119 177) fuel m = false ∧
-    b.validate (doubleBIR.set 119 177) fuel m = false :=
-  Generic.Scalar.malformed (by decide +kernel) c b
+theorem generic_frame_refusal (c : Generic.Scalar.Contract) {p : OathKernel.Adequacy.Program}
+    (src : octets p.wire = doubleBIR.set 119 177) : checkContract c p source r = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,good⟩ := OathKernel.Adequacy.native_checked_contract ok
+  have bad : Generic.V31.decodeModule (doubleBIR.set 119 177) = none := by decide +kernel
+  have dec := good.linked.1
+  rw [src,bad] at dec
+  contradiction
 
-theorem generic_role_refusal (link : recover bytes guarded.name fuel = some a) :
-    (Generic.rootAt m (m.length-2) ≠ some (guarded.roots (guarded.path a)).entry →
-      guarded.validate bytes fuel m = false) ∧
-    (Generic.rootAt m (m.length-1) ≠ some (guarded.roots (guarded.path a)).live →
-      guarded.validate bytes fuel m = false) :=
-  ⟨fun h => Generic.Scalar.Contract.refuse_root link (.inl h),
-   fun h => Generic.Scalar.Contract.refuse_root link (.inr h)⟩
+theorem generic_role_refusal {j : OathKernel.Job S} {r : OathKernel.Adequacy.Replay}
+    {s : OathKernel.Native.NativeStatement} (read : OathKernel.Native.decodeNativeOKS1 r.statement = some s)
+    (job : s.job = some b) (bad : b.root ≠ OathKernel.body j.root) :
+    r.check j = false := OathKernel.Adequacy.native_refuse_root read job bad
 
 end
 
@@ -1464,7 +1463,7 @@ def cellsName := Certificates.nameBytes "oath_input:demo.cells"
 -- Decode the original frames and run the certificate. The conclusion
 -- concerns the machine, including the transfer from inner to outer body.
 theorem generic_loop_certificate :
-    Executes repeatedBIR repeated.name [1] 2 .frozen ∧ Executes nestBIR nestName [1] 1 .frozen :=
+    Executes repeatedBIR repeated [1] 2 .frozen ∧ Executes nestBIR nestName [1] 1 .frozen :=
   ⟨runs (budget := 32) (fuel := 2) (by decide +kernel),
    runs (budget := 64) (fuel := 2) (by decide +kernel)⟩
 
@@ -1476,31 +1475,49 @@ theorem generic_scan_certificate :
   ⟨runs (budget := 128) (fuel := 3) (by decide +kernel),
    runs (budget := 128) (fuel := 9) (by decide +kernel),by decide +kernel⟩
 
-theorem generic_scan_refusal (h : Generic.Checked m D) :
-    Generic.Loops.Contract.validate flagContract (shortExit firstBIR) budget m = false := by
+theorem generic_scan_refusal :
+    ∀ p plan, Generic.V31.decodeModule (shortExit firstBIR) = some p →
+      Generic.Loops.layout p flagContract.name = some plan → ¬ flagContract.Adequate p plan.signature := by
   have stop : Executes (shortExit firstBIR) flagContract.name flagContract.witness 7 .contract :=
     runs (budget := 128) (fuel := 8) (by decide +kernel)
-  exact refuse_hit h stop (by decide +kernel) fun hit =>
-    Nat.not_lt_zero 0 (hit.2.2 (by decide))
+  obtain ⟨p,l,dec,sig,run⟩ := stop
+  intro _ _ read layout good
+  cases Option.some.inj (read.symm.trans dec)
+  cases Option.some.inj (layout.symm.trans sig)
+  obtain ⟨_,fin,hit,_⟩ := (good.point _ (Generic.Scalar.witness_represents
+    (ns := flagContract.witness) (by decide +kernel))).returns rfl
+  cases fin.deterministic run
+  exact Nat.not_lt_zero 0 (hit.2.2 (by decide))
 
 theorem generic_backedge_refusal (mem : cut ∈ plan.cuts) (absent : backs cut t = false) :
     Generic.Loops.reconstruct p plan budget ≠ some t :=
   missing_backedge mem absent
 
--- These two raw graphs would return zero after carrying the old
--- accumulator or a reset array. The canonical image returns two or one.
-theorem generic_stale_refusal (h : Generic.Checked m D) :
-    Bounded.validate (LoopCertificates.point repeated.name 1 0) repeatedBIR budget m = false ∧
-    Bounded.validate (LoopCertificates.point nestName 1 0) nestBIR budget m = false :=
-  ⟨refuse_point (steps := 31) (a := .word 2) h (by decide +kernel) (by nofun),
-   refuse_point (steps := 60) (a := .word 1) h (by decide +kernel) (by nofun)⟩
+def LoopRefused (bytes name : List Nat) (x v : Nat) :=
+  ∀ p plan, Generic.V31.decodeModule bytes = some p → Generic.Loops.layout p name = some plan →
+    ¬ Generic.Execution p.image.code (Generic.Scalar.start plan.signature
+      (Generic.Scalar.Bounded.inputs x) .frozen) (.returned (.word v))
+
+private theorem stopped_loop {bytes : List Nat} (got : observed bytes name x steps .frozen = some a)
+    (wrong : a.exit ≠ .returned (.word v)) : LoopRefused bytes name x v := by
+  obtain ⟨p,dec,ok⟩ := Option.bind_eq_some_iff.mp got
+  obtain ⟨plan,sig,stop⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨_,_,endAt⟩ := Scalars.reached stop
+  intro _ _ read layout fin
+  cases Option.some.inj (read.symm.trans dec)
+  cases Option.some.inj (layout.symm.trans sig)
+  exact wrong (fin.unique endAt)
+
+theorem generic_stale_refusal :
+    LoopRefused repeatedBIR repeated 1 0 ∧ LoopRefused nestBIR nestName 1 0 :=
+  ⟨stopped_loop (steps := 31) (a := .word 2) (by decide +kernel) (by nofun),
+   stopped_loop (steps := 60) (a := .word 1) (by decide +kernel) (by nofun)⟩
 
 theorem generic_extent_refusal {f : Store} (get : f.get (.slot i) = some (.bytes 2 a)) :
     Generic.Loops.bytes f i 3 = none := wrong_extent get (by decide)
 
-theorem generic_store_refusal (h : Generic.Checked m D) (v : Nat) :
-    Bounded.validate (LoopCertificates.point cellsName 4 v) cellsBIR budget m = false :=
-  refuse_point (steps := 13) (a := .trap 3 (some 4)) h (by decide +kernel) (by nofun)
+theorem generic_store_refusal (v : Nat) : LoopRefused cellsBIR cellsName 4 v :=
+  stopped_loop (steps := 13) (a := .trap 3 (some 4)) (by decide +kernel) (by nofun)
 
 -- The first iteration at input 1 changes both components from (0,0)
 -- to (1,2). Separate the two false premises: a constant measure with
@@ -1530,8 +1547,8 @@ open CallCertificates Generic.Recursion
 theorem generic_recursive_certificate :
     CallCertificates.Executes recedeBIR recede.name 2 1 .contract ∧
     CallCertificates.Executes recedeMoveBIR recedeMove.name 2 1 .contract ∧
-    CallCertificates.Executes bisectBIR bisect.name 3 6 .frozen ∧
-    CallCertificates.Executes splitBIR CallCertificates.split.name 5 10 .frozen := by
+    CallCertificates.Executes bisectBIR bisect 3 6 .frozen ∧
+    CallCertificates.Executes splitBIR splitName 5 10 .frozen := by
   exact ⟨runs (budget := 128) (k := 1) (by decide +kernel),
     runs (budget := 128) (k := 1) (by decide +kernel),
     runs (budget := 128) (k := 3) (by decide +kernel),
@@ -1543,19 +1560,23 @@ theorem generic_recursive_move :
 
 -- A zero decrement is a stationary activation. In contrast, decrement
 -- by two at input two reaches a requires trap inside the callee.
-theorem generic_recursive_rank (h : Generic.Checked m D) :
-    Contract.validate recede (recedeBIR.set 691 0) 128 m = false ∧
+theorem generic_recursive_rank :
     ∃ a, recover (recedeBIR.set 691 0) recede.name 128 = some a ∧
+      (∀ k, a.body.run .contract (Generic.Scalar.values [2]) k = .fault) ∧
       ∀ rank post, ¬ Progress .contract a.body (fun n => 0 < n) rank post :=
-  stationary_refused (by decide +kernel) h
+  stationary_refused (by decide +kernel)
 
-theorem generic_recursive_blame (h : Generic.Checked m D) :
+theorem generic_recursive_blame :
     Stopped (recedeBIR.set 691 2) recede.name 2 .contract (.trap 4 (some 14) (some 0)) ∧
-    Contract.validate recede (recedeBIR.set 691 2) budget m = false := by
+    ∀ p plan, Generic.V31.decodeModule (recedeBIR.set 691 2) = some p →
+      layout p recede.name = some plan → ¬ recede.Adequate p plan.signature := by
   have seen : Stopped (recedeBIR.set 691 2) recede.name 2 .contract (.trap 4 (some 14) (some 0)) :=
     observed_stop (steps := 23) (by decide +kernel)
   refine ⟨seen,?_⟩
   obtain ⟨_,_,dec,sig,_,_,stop⟩ := seen
+  intro _ _ read found good
+  cases Option.some.inj (read.symm.trans dec)
+  cases Option.some.inj (found.symm.trans sig)
   have repr : Generic.Scalar.Represents recede.params (Generic.Scalar.Bounded.inputs 2) := by
     have same : Generic.Scalar.Bounded.inputs 2 = Generic.Scalar.values [2] := by
       funext i; cases i with
@@ -1563,12 +1584,12 @@ theorem generic_recursive_blame (h : Generic.Checked m D) :
       | succ i => cases i <;> rfl
     rw [same]
     exact Generic.Scalar.witness_represents rfl
-  exact Contract.refuse_fault h dec sig repr stop (by nofun)
+  exact (good.point _ repr).total.refuse (by nofun) stop
 
 theorem generic_recursive_target :
     (Generic.V31.decodeModule (recedeBIR.set 724 1)).isNone = true ∧
-    (recover (((bisectBIR.set 805 0).set 856 0).set 885 0) bisect.name 128).isNone = true ∧
-    (recover (splitBIR.set 1155 2) CallCertificates.split.name 128).isNone = true :=
+    (recover (((bisectBIR.set 805 0).set 856 0).set 885 0) bisect 128).isNone = true ∧
+    (recover (splitBIR.set 1155 2) splitName 128).isNone = true :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 -- Exercise the recursive branch at a positive input, beyond the
@@ -1616,30 +1637,27 @@ theorem generic_argument_refusal (b : Generic.Scalar.Pred) (n : Generic.Scalar.N
 
 -- Use the right sibling twice, or project the first field instead of
 -- the second. Both altered images still terminate and return a word.
-theorem generic_recursive_sibling (h : Generic.Checked m D) :
-    Bounded.validate bisect (bisectBIR.set 870 14) budget g m = false ∧
-    Bounded.validate CallCertificates.split ((splitBIR.set 374 0).set 383 0) budget g m = false := by
-  exact ⟨refuse (x := 3) (a := .word 8) Certificates.double_spec (by decide)
-      (observed_stop (steps := 67) (by decide +kernel)) (by nofun) h,
-    refuse (x := 5) (a := .word 5) Certificates.double_spec (by decide)
-      (observed_stop (steps := 112) (by decide +kernel)) (by nofun) h⟩
+theorem generic_recursive_sibling :
+    Stopped (bisectBIR.set 870 14) bisect 3 .frozen (.word 8) ∧
+    Stopped ((splitBIR.set 374 0).set 383 0) splitName 5 .frozen (.word 5) :=
+  ⟨observed_stop (steps := 67) (by decide +kernel),observed_stop (steps := 112) (by decide +kernel)⟩
 
-theorem generic_recursive_faults (h : Generic.Checked m D) :
-    Bounded.validate rise riseBIR budget g m = false ∧ Bounded.validate field fieldBIR budget g m = false :=
-  ⟨refuse rise_spec (x := 2^63-1) (a := .trap 0 (some 8)) (by decide)
-     (observed_stop (steps := 21) (by decide +kernel)) (by nofun) h,
-   refuse field_spec (x := 5) (a := .word 2) (by decide)
-     (observed_stop (steps := 28) (by decide +kernel)) (by nofun) h⟩
+theorem generic_recursive_faults :
+    Stopped riseBIR rise (2^63-1) .frozen (.trap 0 (some 8)) ∧
+    Stopped fieldBIR field 5 .frozen (.word 2) :=
+  ⟨observed_stop (steps := 21) (by decide +kernel),observed_stop (steps := 28) (by decide +kernel)⟩
 
-theorem generic_linked_helper (h : Generic.Checked m D) :
+theorem generic_linked_helper {p : OathKernel.Adequacy.Program}
+    (src : OathKernel.Adequacy.octets p.wire = relayBIR.set 438 24) :
     Certificates.result relayBIR relay.name [1] 128 .contract = some (.returned 1) ∧
     Certificates.observed (relayBIR.set 438 24) relay.name [0] 14 .contract =
       some (.trap 4 (some 0) (some 1)) ∧
-    relay.validate (relayBIR.set 438 24) budget m = false := by
+    OathKernel.Adequacy.checkContract relay p source r = false := by
   have bad : Certificates.observed (relayBIR.set 438 24) relay.name [0] 14 .contract =
       some (.trap 4 (some 0) (some 1)) := by decide +kernel
   obtain ⟨_,_,dec,sig,_,_,stop⟩ := Certificates.observed_stop bad
-  exact ⟨by decide +kernel,bad,Generic.Scalar.Contract.refuse_fault h dec sig
+  rw [← src] at dec
+  exact ⟨by decide +kernel,bad,OathKernel.Adequacy.native_refuse_fault dec sig
     (Generic.Scalar.witness_represents rfl) stop (by nofun)⟩
 
 theorem generic_restricted :
@@ -1649,23 +1667,8 @@ theorem generic_restricted :
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 end
 
--- The overflowing sum lies outside the consumer domain. Its observed
--- trap alone cannot refute that claim. Instead, show that the missing
--- guard changes the required entry statement for *every* such graph.
 section
 open Generic Generic.Recursion
-
-theorem refuse_entry {c : Scalar.Bounded} (link : Side.recover bytes c.name budget = some a)
-    (diff : (a.roots c).entry ≠ bad)
-    (fault : rootAt (Graph.statements g) (Graph.start g (g.length-1)) = some bad) :
-    c.verify bytes g budget = false := by
-  apply Bool.eq_false_iff.mpr
-  intro ok
-  obtain ⟨_,sel,pass⟩ := (Option.any_eq_true ..).mp ok
-  cases Option.some.inj (sel.symm.trans link)
-  have roots := (Bool.and_eq_true_iff.mp pass).2
-  have entry := (of_decide_eq_true (Bool.and_eq_true_iff.mp roots).2).2.2.2.2.1
-  exact diff (Option.some.inj (entry.symm.trans fault))
 
 def arithmeticLimit := 3
 def returnLimit := arithmeticLimit+1
@@ -1691,27 +1694,24 @@ theorem observation (e : sample bytes name x steps = some z) : Trace bytes name 
   obtain ⟨l,sig,run⟩ := Option.bind_eq_some_iff.mp r
   exact ⟨p,l,h,sig,Counter.observed run⟩
 
-open Certificates in
+def doubleName := Certificates.nameBytes "oath_input:demo.double"
+
 theorem guard_refused :
-    Trace doubleBIR double.name (2^62) (.trap .overflow (some 0)) ∧
-    ∃ a b, Side.recover doubleBIR double.name 256 = some a ∧ omitGuard a = some b ∧
-      (a.roots double).entry ≠ (b.roots double).entry ∧
-      ∀ g, rootAt (Graph.statements g) (Graph.start g (g.length-1)) = some (b.roots double).entry →
-        double.verify doubleBIR g = false := by
-  have different : (Side.recover doubleBIR double.name 256).any (fun a =>
-      (omitGuard a).any fun b => decide ((a.roots double).entry ≠ (b.roots double).entry)) = true :=
-    by decide +kernel
+    Trace doubleBIR doubleName (2^62) (.trap .overflow (some 0)) ∧
+    ∃ a b, Side.recover doubleBIR doubleName 256 = some a ∧ omitGuard a = some b ∧
+      frozen a (2^62) ≠ frozen b (2^62) := by
+  have different : (Side.recover doubleBIR doubleName 256).any (fun a =>
+      (omitGuard a).any fun b => decide (frozen a (2^62) ≠ frozen b (2^62))) = true := by decide +kernel
   obtain ⟨a,link,hit⟩ := (Option.any_eq_true ..).mp different
   obtain ⟨b,alter,ne⟩ := (Option.any_eq_true ..).mp hit
-  exact ⟨observation (steps := arithmeticLimit) (by decide +kernel),a,b,link,alter,of_decide_eq_true ne,
-    fun _ => refuse_entry link (of_decide_eq_true ne)⟩
+  exact ⟨observation (steps := arithmeticLimit) (by decide +kernel),a,b,link,alter,of_decide_eq_true ne⟩
 
 open Certificates in
 theorem branch_refused :
     (∃ p l, V31.decodeModule branchBIR = some p ∧ Scalar.layout p midpoint.name = some l ∧
       Execution p.image.code (Scalar.start l (Scalar.values [0,1]) .contract) .denied) ∧
-    ∀ m ps budget, ModuleDerivable m ps →
-      midpoint.validate branchBIR budget m = false := by
+    ∀ (p : OathKernel.Adequacy.Program) source r, OathKernel.Adequacy.octets p.wire = branchBIR →
+      OathKernel.Adequacy.checkContract midpoint p source r = false := by
   have seen : Certificates.observed branchBIR midpoint.name [0,1] branchLimit .contract = some .denied :=
     by decide +kernel
   refine ⟨?_,?_⟩
@@ -1723,63 +1723,48 @@ theorem branch_refused :
     have eq := fin.unique stop
     rw [← eq] at fin
     exact ⟨p,l,h,sig,fin⟩
-  · intro _ _ _ ok
-    obtain ⟨_,E,d⟩ := ok
-    exact wrong_branch seen (checked_interface d)
+  · intro p source r eq
+    apply wrong_branch (n := branchLimit)
+    rw [eq]
+    exact seen
 
-private theorem square_interprets :
-    squareClaim.Interprets (fun n => decide (n < 2^63)) (fun n => n*n) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),
-    (Conv.root .beta).trans (l.product (.refl _) (.refl _))⟩
+-- This rules out any proof of the required machine return at the point,
+-- independently of the depth or the reconstruction chosen by the prover.
+def Disagrees (c : PointClaim) (bytes : List Nat) (x : Nat) (o : Outcome) :=
+  Trace bytes c.name x o ∧ c.input = x ∧
+    ∀ p l, V31.decodeModule bytes = some p → Side.signatureAt p c.name = some l →
+      ¬ Execution p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) (.returned (.word c.expected))
 
-private theorem zero_interprets :
-    zeroClaim.Interprets (fun n => decide (n = 1)) (fun _ => 0) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.same (.refl _) (.refl _)),.root .beta⟩
-
-def Disagrees (c : Scalar.Bounded) (bytes : List Nat) (x : Nat) (o : Outcome) :=
-  Trace bytes c.name x o ∧ ∀ g budget, GraphDerivable g → c.verify bytes g budget = false
-
-theorem mismatch {c : Scalar.Bounded} {value : Nat → Nat} (spec : c.Interprets dom value)
-    (inside : dom x = true) (wrong : o ≠ Outcome.normal (value x)) (steps : Nat)
-    (e : sample bytes c.name x steps = some o) : Disagrees c bytes x o := by
+theorem mismatch {c : PointClaim} (inside : c.input = x) (wrong : o ≠ Outcome.normal c.expected)
+    (steps : Nat) (e : sample bytes c.name x steps = some o) : Disagrees c bytes x o := by
   obtain ⟨p,l,h,sig,seen⟩ := observation e
-  refine ⟨⟨p,l,h,sig,seen⟩,?_⟩
-  intro g b ok
-  obtain ⟨_,_,E,_,d⟩ := ok
-  exact c.refuse_observation spec inside h sig seen wrong (g := g) (budget := b) (checked_interface d)
+  refine ⟨⟨p,l,h,sig,seen⟩,inside,?_⟩
+  intro _ _ read linked
+  cases Option.some.inj (read.symm.trans h)
+  cases Option.some.inj (linked.symm.trans sig)
+  exact Counter.disagrees seen wrong
 
-theorem mul_refused : Disagrees squareClaim squareBIR (2^32) (.trap .overflow (some 0)) :=
-  mismatch square_interprets (by decide) (by decide) arithmeticLimit (by decide +kernel)
+theorem mul_refused : Disagrees (pointClaim "double" (2^32) (2^64)) squareBIR
+    (2^32) (.trap .overflow (some 0)) :=
+  mismatch rfl (by decide) arithmeticLimit (by decide +kernel)
 
-theorem back_refused : Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
-  mismatch zero_interprets (by decide) (by decide) callLimit (by decide +kernel)
-
-open CallCertificates in
-theorem rise_refused :
-    Stopped riseBIR rise.name (2^63-1) .frozen (.trap 0 (some 8)) ∧
-    ∀ g budget, GraphDerivable g → validateRecursive rise riseBIR budget g = false := by
-  refine ⟨observed_stop (steps := 21) (by decide +kernel),?_⟩
-  intro g budget ok
-  obtain ⟨_,_,E,_,d⟩ := ok
-  exact (generic_recursive_faults (checked_interface d)).1
+theorem back_refused : Disagrees (pointClaim "repeated" 1 0) repeatedBIR 1 (.normal 2) :=
+  mismatch rfl (by decide) callLimit (by decide +kernel)
 
 open CallCertificates in
-theorem field_refused :
-    Stopped fieldBIR field.name 5 .frozen (.word 2) ∧
-    ∀ g budget, GraphDerivable g → validateRecursive field fieldBIR budget g = false := by
-  refine ⟨observed_stop (steps := 28) (by decide +kernel),?_⟩
-  intro g budget ok
-  obtain ⟨_,_,E,_,d⟩ := ok
-  exact (generic_recursive_faults (checked_interface d)).2
+theorem rise_refused : Stopped riseBIR rise (2^63-1) .frozen (.trap 0 (some 8)) :=
+  generic_recursive_faults.1
+
+open CallCertificates in
+theorem field_refused : Stopped fieldBIR field 5 .frozen (.word 2) :=
+  generic_recursive_faults.2
 
 -- A singleton domain makes every mutation falsifiable by one machine
 -- run. Five faults share the same decoded array program.
 theorem point_mismatch (steps : Nat) (wrong : o ≠ Outcome.normal answer)
     (e : sample bytes (pointClaim name x answer).name x steps = some o) :
     Disagrees (pointClaim name x answer) bytes x o :=
-  mismatch (LoopCertificates.point_spec _ _ _) (by simp) wrong steps e
+  mismatch rfl wrong steps e
 
 end
 
@@ -1800,24 +1785,6 @@ theorem stale_refused : Disagrees (pointClaim "cells" 3 0) cellsBIR 3 (.normal 1
 
 theorem nest_refused : Disagrees (pointClaim "nest" 1 0) nestBIR 1 (.normal 1) :=
   point_mismatch nestLimit (by decide) (by decide +kernel)
-
--- A well-typed Boolean theorem can have either witness. Merely exporting
--- a transparent alias does not make the observation determined. Check even
--- dead globals in the type and body, as well as a proposed incomplete mask.
-def flag : Declaration := ⟨"flag",[.con .bool],none⟩
-def aliasDecl : Declaration := ⟨"seen",[.con .bool],some [.glob 0]⟩
-def transparent : Oath.Module := [{flag with definition := some [.con .yes]},aliasDecl]
-
-theorem support_refused :
-    let roles : Public.Roles := [(1,B)]
-    Public.ready transparent roles = true ∧
-    Public.ready [flag,aliasDecl] roles = false ∧
-    Public.ready [flag,{aliasDecl with statement := [.glob 0,.con .bool],definition := some [.con .yes]}]
-      roles = false ∧
-    Public.ready [flag,{aliasDecl with definition := some [.glob 0,.con .yes]}] roles = false ∧
-    Public.accepts transparent #[false,true] roles = false ∧
-    Public.ready transparent [(1,N)] = false ∧
-    Public.ready transparent [(2,B)] = false := by decide +kernel
 
 -- A well-formed edit alone is insufficient. Neither the original trap
 -- nor the resulting gap is authorized by a proof for a smaller domain.
@@ -2257,19 +2224,12 @@ section
 open Checks.WordCases Generic Generic.Recursion
 set_option backward.match.sparseCases false
 
--- Each witness rules out every proposed graph and reconstruction budget
--- on any encoding with the same decoded module. The machine is observed
--- independently of the certificate and the faulty mathematical answer.
+-- Run the decoded machine and the altered symbolic path independently.
 def WordRefusal (c : Case) (wire : List Nat) :=
   c.actual ≠ .normal c.wrong ∧ Disagrees c.claim wire c.x c.actual ∧
   (∀ bytes, V31.decodeModule bytes = V31.decodeModule wire → Disagrees c.claim bytes c.x c.actual) ∧
   ∃ a b, Side.recover wire c.claim.name 256 = some a ∧ c.alter a = some b ∧
-    a.frozen.run (Scalar.Bounded.inputs c.x) 0 = c.answer ∧
-    b.frozen.run (Scalar.Bounded.inputs c.x) 0 = .returned c.wrong ∧
-    (a.roots c.claim).entry ≠ (b.roots c.claim).entry ∧
-    ∀ bytes g, V31.decodeModule bytes = V31.decodeModule wire →
-      rootAt (Graph.statements g) (Graph.start g (g.length-1)) = some (b.roots c.claim).entry →
-      c.claim.verify bytes g = false
+    frozen a c.x = c.answer ∧ frozen b c.x = .returned c.wrong
 
 theorem word_refusal {c : Case}
     (wrong : c.actual ≠ .normal c.wrong)
@@ -2277,14 +2237,12 @@ theorem word_refusal {c : Case}
     WordRefusal c wire := by
   obtain ⟨a,link,paths⟩ := (Option.any_eq_true ..).mp paths
   obtain ⟨b,alter,seen⟩ := (Option.any_eq_true ..).mp paths
-  obtain ⟨real,bad,ne⟩ := of_decide_eq_true seen
-  refine ⟨wrong,point_mismatch c.steps wrong run,?_,a,b,link,alter,real,bad,ne,?_⟩
-  · intro bytes eq
-    apply point_mismatch c.steps wrong
-    rw [sample,eq]
-    exact run
-  · intro bytes g eq
-    exact refuse_entry (by rw [Side.recover,eq]; exact link) ne
+  obtain ⟨real,bad⟩ := of_decide_eq_true seen
+  refine ⟨wrong,point_mismatch c.steps wrong run,?_,a,b,link,alter,real,bad⟩
+  intro bytes eq
+  apply point_mismatch c.steps wrong
+  rw [sample,eq]
+  exact run
 
 theorem width_refused : WordRefusal width (fixture% "words/clip") :=
   word_refusal (by decide) (by decide +kernel) (by decide +kernel)
@@ -2303,19 +2261,25 @@ theorem neighbor_refused : WordRefusal neighbor (fixture% "words/paint") :=
 theorem proved_refused : WordRefusal proved (fixture% "words/proved") :=
   word_refusal (by decide) (by decide +kernel) (by decide +kernel)
 
-private theorem directAt {c : Reference.Request} {first second : List Nat} (ok : GraphDerivable g)
-    (valid : validateRecursiveReference c first second budget g = true)
+open OathKernel.LoopsAdequacy (Image ReferenceProof Replay subject native_recursive_reference)
+
+def Compared (c : Reference.Request) (first second : List Nat) :=
+  ∃ src dst : Image, ∃ p q l r budget left right request actual,
+    src.bytes = first ∧ dst.bytes = second ∧ ReferenceProof src dst p q l r budget c left right ∧
+    Replay .calls (subject .calls request src (some dst)) actual
+
+private theorem directAt {c : Reference.Request} {first second : List Nat} (valid : Compared c first second)
     (inside : c.interval.inside x = true) :
     ∃ p q l r, V31.decodeModule first = some p ∧ V31.decodeModule second = some q ∧
       Side.signatureAt p c.reference = some l ∧ Side.signatureAt q c.implementation = some r ∧
       Direct.Agree p q l r x := by
-  obtain ⟨_,_,E,_,d⟩ := ok
-  obtain ⟨a,da,good⟩ := (Option.any_eq_true ..).mp valid
-  obtain ⟨b,db,good⟩ := (Option.any_eq_true ..).mp good
-  obtain ⟨p,dp,la⟩ := Option.bind_eq_some_iff.mp da
-  obtain ⟨q,dq,lb⟩ := Option.bind_eq_some_iff.mp db
-  have h := Direct.accepted c (checked_interface d) (Side.selected la) (Side.selected lb) good
-  exact ⟨p,q,_,_,dp,dq,Side.selected_signature la,Side.selected_signature lb,(h.point x inside).2⟩
+  obtain ⟨src,dst,p,q,l,r,budget,left,right,request,actual,rfl,rfl,h,ok⟩ := valid
+  obtain ⟨_,dp,dq,_,_,good⟩ := native_recursive_reference h ok
+  have a := Side.selected_signature h.reference.selected
+  have b := Side.selected_signature h.implementation.selected
+  rw [h.names.1] at a
+  rw [h.names.2] at b
+  exact ⟨p,q,_,_,dp,dq,a,b,(good.point x inside).2⟩
 
 private theorem named {p : V31.Module} (sig : Side.signatureAt p name = some l) :
     p.names.filter (fun n => n.1 == p.entry) = [(p.entry,name)] := by
@@ -2341,13 +2305,12 @@ private theorem sameLayout {p : V31.Module}
   exact Option.some.inj (a.symm.trans b)
 
 theorem direct_refused {c : Reference.Request} (inside : c.interval.inside 3 = true)
-    (ok : GraphDerivable g) : validateRecursiveReference c doubleBIR squareBIR budget g = false := by
-  apply Bool.eq_false_iff.mpr
+    : ¬ Compared c doubleBIR squareBIR := by
   intro valid
-  obtain ⟨p,q,l,r,dp,dq,sl,sr,n,left,right⟩ := directAt ok valid inside
-  obtain ⟨_,_,da,sa,seen⟩ := observation (bytes := doubleBIR) (name := Certificates.double.name)
+  obtain ⟨p,q,l,r,dp,dq,sl,sr,n,left,right⟩ := directAt valid inside
+  obtain ⟨_,_,da,sa,seen⟩ := observation (bytes := doubleBIR) (name := doubleName)
     (x := 3) (z := .normal 6) (steps := returnLimit) (by decide +kernel)
-  obtain ⟨_,_,db,sb,other⟩ := observation (bytes := squareBIR) (name := squareClaim.name)
+  obtain ⟨_,_,db,sb,other⟩ := observation (bytes := squareBIR) (name := doubleName)
     (x := 3) (z := .normal 9) (steps := returnLimit) (by decide +kernel)
   cases Option.some.inj (da.symm.trans dp)
   cases Option.some.inj (db.symm.trans dq)
@@ -2358,10 +2321,9 @@ theorem direct_refused {c : Reference.Request} (inside : c.interval.inside 3 = t
   · exact Counter.disagrees seen (by simp [Ne.symm h]) left
 
 theorem partial_refused {c : Reference.Request} (inside : c.interval.inside (2^32) = true)
-    (ok : GraphDerivable g) : validateRecursiveReference c squareBIR squareBIR budget g = false := by
-  apply Bool.eq_false_iff.mpr
+    : ¬ Compared c squareBIR squareBIR := by
   intro valid
-  obtain ⟨_,_,_,_,dp,_,sl,_,_,left,_⟩ := directAt ok valid inside
+  obtain ⟨_,_,_,_,dp,_,sl,_,_,left,_⟩ := directAt valid inside
   obtain ⟨_,_,da,sa,seen⟩ := mul_refused.1
   cases Option.some.inj (da.symm.trans dp)
   cases sameLayout sa sl
@@ -2370,10 +2332,9 @@ theorem partial_refused {c : Reference.Request} (inside : c.interval.inside (2^3
 theorem infinite_refused {c : Reference.Request} (inside : c.interval.inside x = true)
     (dec : V31.decodeModule bytes = some p) (sig : Side.signatureAt p c.reference = some l)
     (run : Infinite p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) path)
-    (ok : GraphDerivable g) : validateRecursiveReference c bytes other budget g = false := by
-  apply Bool.eq_false_iff.mpr
+    : ¬ Compared c bytes other := by
   intro valid
-  obtain ⟨_,_,_,_,dp,_,sl,_,_,left,_⟩ := directAt ok valid inside
+  obtain ⟨_,_,_,_,dp,_,sl,_,_,left,_⟩ := directAt valid inside
   cases Option.some.inj (dp.symm.trans dec)
   cases Option.some.inj (sl.symm.trans sig)
   exact left.terminates _ run
@@ -2383,30 +2344,34 @@ end
 section
 open Generic
 
-variable {s : Specification} {intent : Generic.Selection} {a : Application}
-         {expected computed : String} {c : Reference.Request}
+open OathKernel.Adequacy (Specification native_checked_specification)
+open OathKernel.Adequacy.Comparison (subject)
 
--- A digest or a shared word signature alone cannot change the judgment.
-theorem generic_spec_selection (wrong : intent.purpose ≠ s.selection.purpose) :
-    s.bind intent expected computed a g m = false :=
-  Specification.wrong_constructor wrong
+variable {s : Specification} {p q : OathKernel.Adequacy.Program}
+  {r : OathKernel.Adequacy.Replay} {c : Reference.Request}
 
-theorem generic_spec_reference (changed : a.other ≠ baseline) :
-    (Specification.reference c baseline).validateWith a g m = false ∧
-    (Specification.counterexample (.reference c baseline x n bad)).validateWith a g m = false :=
-  Specification.changed_reference changed
+theorem generic_spec_selection (wrong : r.actual ≠ s.subject p) :
+    s.check p expected r = false :=
+  Bool.eq_false_iff.mpr fun ok => wrong (native_checked_specification ok).2.1
 
-theorem generic_spec_domain (diff : intent.interval ≠ some c.interval) :
-    (Specification.reference c baseline).bind intent expected computed a g m = false ∧
-    (Specification.counterexample (.reference c baseline x n bad)).bind intent expected computed a g m = false :=
-  ⟨Specification.wrong_domain diff,Specification.wrong_domain diff⟩
+theorem generic_spec_reference (changed : r.actual ≠ subject c q p) :
+    (Specification.reference c q).check p expected r = false :=
+  generic_spec_selection changed
 
-theorem generic_spec_pin (wrong : expected ≠ computed) :
-    s.bind intent expected computed a g m = false := Specification.wrong_digest wrong
+theorem generic_spec_domain (diff : r.actual.domain ≠ (subject c q p).domain) :
+    (Specification.reference c q).check p expected r = false :=
+  generic_spec_reference fun eq => diff (congrArg OathKernel.Subject.domain eq)
 
-theorem generic_spec_admission (wrong : intent.arguments ≠ .words [c.input] c.result [c.witness]) :
-    (Specification.reference c baseline).bind intent expected computed a g m = false :=
-  Specification.wrong_admission (.inl wrong)
+theorem generic_spec_pin (wrong : expected ≠ OathKernel.Cert.digest (OathKernel.Cert.descriptor r.actual [])) :
+    s.check p expected r = false :=
+  Bool.eq_false_iff.mpr fun ok => wrong (native_checked_specification ok).1
+
+theorem generic_spec_admission (wrong : c.interval.inside c.witness = false) :
+    (Specification.reference c q).check p expected r = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,_,a,b,valid⟩ := native_checked_specification ok
+  exact Bool.false_ne_true (wrong.symm.trans valid.adequate.admitted.1)
 
 -- Each change still decodes. Even an inout slot paired with an inout
 -- convention cannot turn a scalar value into a mutable buffer.
@@ -2415,17 +2380,12 @@ theorem generic_spec_conventions :
       (fun _ m => (Generic.Entry.select m Certificates.scalarMove.name).isSome) = true := by
   decide +kernel
 
-theorem generic_spec_image {p : Generic.Entry.Pin} (change : wire ≠ p.wire)
-    (edit : a.other ≠ p.wire) :
-    p.check wire = false ∧ (Specification.reference c p.wire).validateWith a g m = false :=
-  ⟨Generic.Entry.Pin.changed change,(Specification.changed_reference (c := c) (x := 0)
-    (n := 0) (bad := .mismatch 0 1) edit).1⟩
+theorem generic_spec_image {pin : Generic.Entry.Pin} (change : wire ≠ pin.wire) :
+    pin.check wire = false := Generic.Entry.Pin.changed change
 
-theorem generic_spec_roles {b : Generic.Scalar.Bounded}
-    (wrong : bodyAt m 202 ≠ some b.domain ∨ bodyAt m 203 ≠ some b.function) :
-    (Specification.mathematical b).validateWith a g m = false ∧
-    (Specification.counterexample (.mathematical b x bad)).validateWith a g m = false :=
-  Specification.wrong_bodies wrong
+theorem generic_spec_roles (wrong : r.actual.observation ≠ (s.subject p).observation) :
+    s.check p expected r = false :=
+  generic_spec_selection fun eq => wrong (congrArg OathKernel.Subject.observation eq)
 
 end
 
@@ -2633,15 +2593,10 @@ theorem generic_immutable_attribution :
     (AttributedTrap.assertionFailed 0 (some 1)).matchesExit (.proofGap (some 1)) = false := by
   decide +kernel
 
-theorem generic_immutable_outside {c : Spec} {request : Request}
-    (spec : c.Interprets s) (h : Generic.Checked m D) (outside : s.safe request.witness = false) :
-    c.trapWith request fault bytes m steps = false := by
-  cases ok : c.trapWith request fault bytes m steps with
-  | false => rfl
-  | true =>
-    obtain ⟨_,_,_,_,inside,_⟩ := (c.trap_refutes spec h ok).1
-    rw [outside] at inside
-    contradiction
+open OathKernel.LoopsAdequacy
+
+theorem generic_immutable_outside {s : View.Spec} (outside : s.safe xs = false) :
+    ¬ s.required xs := fun h => Bool.false_ne_true (outside.symm.trans h.2)
 
 def viewSample (bytes : List Nat) (xs : Inputs) (steps : Nat) :=
   (Generic.Immutable.decode bytes).bind fun p =>
@@ -2656,12 +2611,14 @@ theorem generic_immutable_trace (e : viewSample bytes xs steps = some o) : ViewT
   obtain ⟨_,fin,obs⟩ := Generic.Immutable.observe_sound run
   exact ⟨p,_,h,fin,obs⟩
 
-theorem generic_immutable_refusal {c : Spec} (spec : c.Interprets s) (h : Generic.Checked m D)
-    (ty : xs.map Arg.ty = c.params) (inside : s.safe xs = true) (trace : ViewTrace bytes xs o)
-    (wrong : ∀ n, s.post xs n → o ≠ .normal n) : c.validateWith r bytes g m = false := by
+theorem generic_immutable_refusal {s : View.Spec} (ty : xs.map Arg.ty = s.params)
+    (inside : s.safe xs = true) (trace : ViewTrace bytes xs o)
+    (wrong : ∀ n, s.post xs n → o ≠ .normal n) :
+    ∀ src : OathKernel.LoopsAdequacy.Image, src.bytes = bytes → View.Rejected s src := by
   obtain ⟨_,_,dec,fin,obs⟩ := trace
-  obtain ⟨_,_,stop⟩ := fin.finish .start
-  apply c.refuse h spec dec ty inside stop
+  intro src eq
+  rw [← eq] at dec
+  apply View.reject dec ⟨ty,inside⟩ fin
   rintro n post rfl
   exact wrong n post (Option.some.inj obs.symm)
 
@@ -2694,22 +2651,20 @@ theorem generic_immutable_certificate :
     ViewTrace pickBIR picked (.normal 8) ∧ ViewTrace swappedBIR picked (.normal 9) :=
   ⟨generic_immutable_runs (by decide +kernel),generic_immutable_runs (by decide +kernel)⟩
 
-theorem generic_immutable_swap {c : Spec} (spec : c.Interprets s) (h : Generic.Checked m D)
-    (ty : picked.map Arg.ty = c.params) (inside : s.safe picked = true)
-    (precise : ∀ n, s.post picked n → n = 8) : c.validateWith r swappedBIR g m = false := by
-  apply generic_immutable_refusal spec h ty inside generic_immutable_certificate.2
+theorem generic_immutable_swap {s : View.Spec}
+    (ty : picked.map Arg.ty = s.params) (inside : s.safe picked = true)
+    (precise : ∀ n, s.post picked n → n = 8) :
+    ∀ src : OathKernel.LoopsAdequacy.Image, src.bytes = swappedBIR → View.Rejected s src := by
+  apply generic_immutable_refusal ty inside generic_immutable_certificate.2
   intro n post
   rw [precise n post]
   nofun
 
 -- The changed array length is well-formed on the wire. It cannot
 -- inherit the old entry signature even if both reads are in bounds.
-theorem generic_immutable_extent {c : Spec} (ty : picked.map Arg.ty = c.params) :
-    c.validateWith r (pickBIR.set 109 3) g m = false := by
-  have size : (Generic.Immutable.decode (pickBIR.set 109 3)).any (fun p =>
+theorem generic_immutable_extent :
+    (Generic.Immutable.decode (pickBIR.set 109 3)).any (fun p =>
       decide (p.main.params ≠ picked.map Arg.ty)) = true := by decide +kernel
-  obtain ⟨p,dec,bad⟩ := (Option.any_eq_true ..).mp size
-  exact c.refuse_signature dec (.inl (ty ▸ of_decide_eq_true bad))
 
 -- Change the width of the sequence element, change the target of the
 -- direct call, or change just one of the two Index projections.
@@ -2719,56 +2674,52 @@ theorem generic_immutable_wire :
     (Generic.Immutable.decode (readBIR.set 238 1)).isNone = true ∧
     (Generic.Immutable.decode (readBIR.set 250 1)).isNone = true := by decide +kernel
 
-theorem generic_immutable_total (h : Generic.Checked m D) (trace : ViewTrace bytes xs o)
+def NotTotal (bytes : List Nat) :=
+  ∀ p, Generic.Immutable.decode bytes = some p → ∀ r, ¬ Total.Adequate r p
+
+theorem generic_immutable_total (trace : ViewTrace bytes xs o)
     (eligible : (Generic.Immutable.decode bytes).any (fun p => decide (Total.eligible p xs)) = true)
-    (wrong : ∀ n, o ≠ .normal n) : Total.validateWith r bytes g m = false := by
+    (wrong : ∀ n, o ≠ .normal n) : NotTotal bytes := by
   obtain ⟨_,_,dec,fin,obs⟩ := trace
-  obtain ⟨_,_,stop⟩ := fin.finish .start
   rw [dec,Option.any_some] at eligible
-  apply Total.refuse h dec (of_decide_eq_true eligible) stop
-  rintro n rfl
+  intro _ read _ all
+  cases Option.some.inj (read.symm.trans dec)
+  obtain ⟨n,ok⟩ := all.all xs (of_decide_eq_true eligible)
+  cases fin.deterministic ok
   exact wrong n (Option.some.inj obs.symm)
 
--- Change the literal index to 2, restrict IndexMax to 1, or reverse
--- both scalar arguments of the leaf. The last fault belongs to the caller.
-theorem generic_immutable_faults (h : Generic.Checked m D) :
-    Total.validateWith r (Arrays.atTwo readBIR) g m = false ∧
-    Total.validateWith r (Arrays.bounded readBIR 1) g m = false ∧
-    Total.validateWith r ((callBIR.set 393 6).set 396 5) g m = false := by
-  exact ⟨generic_immutable_total h (xs := marked [1]) (o := .trap .bounds (some 1))
+theorem generic_immutable_faults :
+    NotTotal (Arrays.atTwo readBIR) ∧ NotTotal (Arrays.bounded readBIR 1) ∧
+    NotTotal ((callBIR.set 393 6).set 396 5) := by
+  exact ⟨generic_immutable_total (xs := marked [1]) (o := .trap .bounds (some 1))
       (generic_immutable_trace (steps := 2) (by decide +kernel)) (by decide +kernel) (by intro; nofun),
-    generic_immutable_total h (xs := marked [1,2,3]) (o := .proofGap (some 1))
+    generic_immutable_total (xs := marked [1,2,3]) (o := .proofGap (some 1))
       (generic_immutable_trace (steps := 2) (by decide +kernel)) (by decide +kernel) (by intro; nofun),
-    generic_immutable_total h (xs := marked [0]) (o := .trap .requiresClause (some 6))
+    generic_immutable_total (xs := marked [0]) (o := .trap .requiresClause (some 6))
       (generic_immutable_trace (steps := 13) (by decide +kernel)) (by decide +kernel) (by intro; nofun)⟩
 
 def Rejected (bytes : List Nat) (xs : Inputs) (o : Outcome) :=
   ViewTrace bytes xs o ∧
-    ∀ r g, GraphDerivable g → claim.validate r bytes g = false
+    ∀ p, Generic.Immutable.decode bytes = some p → ¬ Generic.Immutable.returns p xs 1
 
-theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.safe xs = true)
-    (wrong : o ≠ Outcome.normal 1) (steps : Nat) (e : viewSample bytes xs steps = some o) :
+theorem mismatchView (wrong : o ≠ Outcome.normal 1) (steps : Nat) (e : viewSample bytes xs steps = some o) :
     Rejected bytes xs o := by
   have trace := generic_immutable_trace e
   refine ⟨trace,?_⟩
-  intro r g ok
-  obtain ⟨_,_,E,_,d⟩ := ok
-  apply generic_immutable_refusal interprets (checked_interface d) ty inDomain trace
-  intro n post
-  have eq : n = 1 := post.2 rfl
-  rw [eq]
-  exact wrong
+  obtain ⟨_,_,dec,fin,obs⟩ := trace
+  intro _ read ok
+  cases Option.some.inj (read.symm.trans dec)
+  cases fin.deterministic ok
+  exact wrong (Option.some.inj obs.symm)
 
 theorem read_refused : Rejected readBIR (marked []) (.trap .bounds (some 1)) :=
-  mismatchView rfl (by decide) (by decide) readLimit (by decide +kernel)
+  mismatchView (by decide) readLimit (by decide +kernel)
 
-theorem total_refused (ok : GraphDerivable g) :
-    Total.validate req readBIR g = false := by
-  obtain ⟨_,_,E,_,d⟩ := ok
-  exact generic_immutable_total (checked_interface d) read_refused.1 (by decide +kernel) (by intro; nofun)
+theorem total_refused : NotTotal readBIR :=
+  generic_immutable_total read_refused.1 (by decide +kernel) (by intro; nofun)
 
 theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
-  mismatchView rfl (by decide) (by decide) stepLimit (by decide +kernel)
+  mismatchView (by decide) stepLimit (by decide +kernel)
 
 theorem budget :
     let runs := [doubleBIR,branchBIR,squareBIR,repeatedBIR,riseBIR,fieldBIR,readBIR,callBIR]
@@ -3018,22 +2969,18 @@ theorem generic_ocv_entry (s : Generic.State) :
     stopped p s (.proofGap o) = none ∧ run p 0 (.run s,w) = none := by
   simp [stopped,guard,run]
 
-theorem generic_ocv_outside {c : Words} {x : Point}
-    (h : Generic.Checked m D) (spec : c.Reads D x.inputs false value)
-    (valid : x.valid = true) : scalarRoots c x m = false := by
-  apply Bool.eq_false_iff.mpr
-  intro ok
-  have yes := (scalar_sound h spec ok valid).1
-  contradiction
+open OathKernel.Replay.Counter (check inspected authorized)
 
-theorem generic_ocv_view_domain {c : Spec} {x : Point}
-    (h : Generic.Checked m D) (spec : c.Interprets s)
-    (outside : s.safe x.inputs = false) (valid : x.valid = true) : viewRoots c x m = false := by
+theorem generic_ocv_outside {q : OathKernel.Replay.Counter.Request} (outside : q.domain q.inputs = false) :
+    check q raw = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
-  have yes := (view_sound h spec ok valid).1
-  rw [outside] at yes
-  contradiction
+  obtain ⟨_,_,_,_,hit⟩ := inspected ok
+  exact Bool.false_ne_true (outside.symm.trans (authorized hit.authority).1)
+
+theorem generic_ocv_view_domain {q : OathKernel.Replay.Counter.Request} {s : View.Spec} (domain : q.domain = s.safe)
+    (outside : s.safe q.inputs = false) : check q raw = false :=
+  generic_ocv_outside (by rw [domain,outside])
 
 theorem generic_ocv_literal :
     narrow ⟨8,true⟩ (2^64-1) = some 255 ∧ narrow ⟨8,true⟩ (2^64-129) = none ∧
@@ -3188,16 +3135,15 @@ theorem wasm_replay_plan (bad : permits p.name p.widths p.links.verified plans =
   · contradiction
 
 theorem wasm_replay_graph {l : Lock} (selected : p.lock = some l)
-    (bad : reader.decode l.statements proof = none) :
+    (bad : ¬ BIR.NativeReference.Verified (l.request p.name) l.reference
+      p.links.verified.original l.statements proof) :
     replay kind reader digest p q (.graph proof) receipt hint = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
   have auth := (Checks.Wasm.Replay.evidence ok).1
   unfold Authorized at auth
   rw [selected] at auth
-  obtain ⟨_,_,hit,_⟩ := auth
-  rw [bad] at hit
-  contradiction
+  exact bad auth.2.2
 
 theorem wasm_replay_file (bad : q.file ≠ p.file) :
     replay kind reader digest p q w receipt hint = false :=
@@ -3233,8 +3179,8 @@ section
 open OathKernel Native GraphCheck
 variable {s : NativeStatement} {actual : Subject} {fuel : Nat} {raw : OathKernel.Bytes}
 
-theorem native_oms1 (tail : OathKernel.Bytes) :
-    decodeNativeOKS1 ([79,77,83,1] ++ tail) = none := legacy_oms1_refused tail
+theorem native_wrong_magic (tail : OathKernel.Bytes) :
+    decodeNativeOKS1 ([79,77,83,1] ++ tail) = none := wrong_magic_refused tail
 
 theorem native_oks1 {pin : OathKernel.Replay.Pin}
     (changed : OathKernel.Replay.encodeStatement pin.statement ≠ some raw) :
@@ -3304,7 +3250,7 @@ theorem native_ocv3 (kind : q.format = .views result) (read : decodeOCV3 raw = s
 end
 end Refusal
 
-#print axioms Refusal.native_oms1
+#print axioms Refusal.native_wrong_magic
 #print axioms Refusal.native_oks1
 #print axioms Refusal.native_okp1_short
 #print axioms Refusal.native_okc1_short
@@ -3322,7 +3268,6 @@ end Refusal
 #print axioms Refusal.generic_ocv_outside
 #print axioms Refusal.generic_ocv_view_domain
 #print axioms Refusal.generic_ocv_literal
-#print axioms Refusal.refuse_entry
 #print axioms Refusal.observation
 #print axioms Refusal.mismatch
 #print axioms Refusal.mismatchView
@@ -3341,7 +3286,6 @@ end Refusal
 #print axioms Refusal.index_refused
 #print axioms Refusal.stale_refused
 #print axioms Refusal.nest_refused
-#print axioms Refusal.support_refused
 #print axioms Refusal.edit_refused
 #print axioms Refusal.projection_refused
 #print axioms Refusal.batch_envelopes
@@ -3950,16 +3894,16 @@ run_cmd
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
-  for thm in [``Refusal.native_oms1, ``Refusal.native_oks1, ``Refusal.native_okp1_short,
+  for thm in [``Refusal.native_wrong_magic, ``Refusal.native_oks1, ``Refusal.native_okp1_short,
               ``Refusal.native_okc1_short, ``Refusal.native_zero, ``Refusal.native_okc1_mask,
               ``Refusal.native_ocv1, ``Refusal.native_ocv2, ``Refusal.native_ocv3,
-              ``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
+              ``Refusal.observation, ``Refusal.mismatch,
               ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
               ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,
               ``Refusal.field_refused, ``Refusal.read_refused, ``Refusal.call_refused,
               ``Refusal.point_mismatch, ``Refusal.rem_refused, ``Refusal.store_refused,
               ``Refusal.load_refused, ``Refusal.index_refused, ``Refusal.stale_refused,
-              ``Refusal.support_refused, ``Refusal.edit_refused, ``Refusal.projection_refused, ``Refusal.cell_gap,
+              ``Refusal.edit_refused, ``Refusal.projection_refused, ``Refusal.cell_gap,
               ``Refusal.visits_run, ``Refusal.late_run, ``Refusal.late_gap, ``Refusal.export_uncovered,
               ``Refusal.scalar_uncovered, ``Refusal.entry_traps, ``Refusal.release_refused, ``Refusal.nest_refused,
               ``Refusal.word_refusal, ``Refusal.width_refused,

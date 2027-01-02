@@ -1,6 +1,5 @@
 import Oath
 import OathKernel
-import OathKernel.Dependent.Bridge
 import Oath.BIR.Validate
 import Oath.BIR.Counting
 import Checks.Multisite
@@ -51,57 +50,6 @@ import Lean.Util.CollectAxioms
 
 /- Human-readable reports plus a failing check. The allowlist excludes
    admitted proofs and every compiler or native evaluation oracle. -/
-#print axioms Oath.Par.diamond
-#print axioms Oath.Red.join
-#print axioms Oath.Conv.piInj
-#print axioms Oath.Conv.univInj
-#print axioms Oath.Conv.boolNe
-#print axioms Oath.Conv.vectorInj
-#print axioms Oath.Conv.listInj
-#print axioms Oath.Conv.idInj
-#print axioms Oath.Conv.sigmaInj
-#print axioms Oath.preservation
-#print axioms Oath.Red.preserves
-#print axioms Oath.Root.preserves
-#print axioms Oath.Model.Code.coherent
-#print axioms Oath.Model.below_spec
-#print axioms Oath.Model.primitive
-#print axioms Oath.Model.fundamental
-#print axioms Oath.consistency
-#print axioms Oath.extension_consistency
-#print axioms Oath.module_consistency
-#print axioms Oath.signature_formed
-#print axioms Oath.Derives.counts
-#print axioms Oath.action_replace
-#print axioms Oath.action_up
-#print axioms Oath.Red.betaMany
-#print axioms Oath.ReplayCheck.spine_sound
-#print axioms Oath.Ty.appMany
-#print axioms Oath.Derives.no_contradiction
-#print axioms Oath.Valid.delta
-#print axioms Oath.Red.opaqueSlot
-#print axioms Oath.opaque_ne_rigid
-#print axioms Oath.Term.reloc_rename
-#print axioms Oath.Term.reloc_sub
-#print axioms Oath.Term.reloc_inst
-#print axioms Oath.Embedding.extend
-#print axioms Oath.Embedding.widen
-#print axioms Oath.Embedding.definition
-#print axioms Oath.Embedding.opaque
-#print axioms Oath.Lookup.relocate
-#print axioms Oath.Par.relocate
-#print axioms Oath.Red.relocate
-#print axioms Oath.Conv.relocate
-#print axioms Oath.Ty.relocate
-#print axioms Oath.table_reloc
-#print axioms Oath.table_bound
-#print axioms Oath.LocalTables.reflect
-#print axioms Oath.LocalTables.counts
-#print axioms Oath.Derives.relocate
-#print axioms Oath.Derives.prefixOf
-#print axioms Oath.Derives.binding
-#print axioms Oath.Derives.transparency
-#print axioms Oath.Graph.Block.bounds
 #print axioms OathKernel.GraphCheck.zero_refused
 #print axioms OathKernel.GraphCheck.remaining_ok
 #print axioms OathKernel.GraphCheck.preflight_ok
@@ -141,12 +89,6 @@ import Lean.Util.CollectAxioms
 #print axioms OathKernel.GroundBridge.Wasm.residual
 #print axioms OathKernel.GroundBridge.Wasm.sound
 #print axioms OathKernel.GroundBridge.Wasm.replayed
-#print axioms OathKernel.Dependent.replay_sound
-#print axioms OathKernel.Dependent.Ty.toSurface
-#print axioms OathKernel.Dependent.Checks.toSurface
-#print axioms OathKernel.Dependent.PrefixOK.toValid
-#print axioms OathKernel.Dependent.graphDerivable_toSurface
-#print axioms OathKernel.Dependent.replay_derives
 
 -- Public proofs of the native wire, expressiveness, adequacy and replay modules.
 #print axioms OathKernel.Native.ExactBinding.accepted
@@ -159,8 +101,8 @@ import Lean.Util.CollectAxioms
 #print axioms OathKernel.Native.native_okp1_short_budget_refused
 #print axioms OathKernel.Native.native_okc1_short_budget_refused
 #print axioms OathKernel.Native.non_native_header_refused
-#print axioms OathKernel.Native.legacy_oms1_refused
-#print axioms OathKernel.Native.legacy_oks1_refused
+#print axioms OathKernel.Native.wrong_magic_refused
+#print axioms OathKernel.Native.missing_tag_refused
 #print axioms OathKernel.Native.expand_unique
 #print axioms OathKernel.Native.decodeNativeOKP1_unique
 #print axioms OathKernel.Native.refuse
@@ -389,88 +331,11 @@ import Lean.Util.CollectAxioms
 #print axioms OathKernel.Replay.substituted
 #print axioms OathKernel.Replay.wrong_digest
 
--- Pin the exact target type so namespace shadowing can never weaken replay_derives.
-example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
-    (h : (OathKernel.Dependent.replay g budget pin proof).isSome = true) :
-    ∃ e, OathKernel.GraphCheck.checkGraph budget pin proof = some e ∧ e.residual = [] ∧
-      _root_.Oath.GraphDerivable g ∧ e.state.batch.ticks ≤ budget :=
-  OathKernel.Dependent.replay_derives h
-#print axioms Oath.Model.sound
 #print axioms Oath.BIR.denied_iff
-#print axioms Oath.BIR.checked_def
-#print axioms Oath.BIR.checked_root
-#print axioms Oath.BIR.canonical_number
-#print axioms Oath.BIR.canonical_bit
-#print axioms Oath.BIR.canonical_pair
-#print axioms Oath.BIR.path_number
-#print axioms Oath.BIR.path_bit
-#print axioms Oath.BIR.library_of_checked
-#print axioms Oath.BIR.Library.product
-#print axioms Oath.BIR.Library.remainder
-#print axioms Oath.BIR.Library.guarded_rem
-#print axioms Oath.BIR.Library.number
-#print axioms Oath.BIR.Library.put_denotes
 #print axioms Oath.BIR.load_store_same
 #print axioms Oath.BIR.load_store_other
-#print axioms Oath.BIR.Words.sub_fold
-#print axioms Oath.BIR.Words.power_denotes
-#print axioms Oath.BIR.Words.narrow_denotes
-#print axioms Oath.BIR.Words.fold_denotes
-#print axioms Oath.BIR.Words.bit
-#print axioms Oath.BIR.Words.mask_test
-#print axioms Oath.BIR.Words.store_bit
-#print axioms Oath.BIR.Library.quotient
-#print axioms Oath.BIR.Library.total
-#print axioms Oath.BIR.Library.correct
-#print axioms Oath.BIR.Library.admitted
-#print axioms Oath.BIR.Library.onDomain
-#print axioms Oath.BIR.Library.mean
-#print axioms Oath.BIR.Signed.digit_denotes
-#print axioms Oath.BIR.Signed.product
-#print axioms Oath.BIR.Loop.pins_of_checked
-#print axioms Oath.BIR.Loop.witness
-#print axioms Oath.BIR.Loop.Pins.finite
-#print axioms Oath.BIR.Loop.Pins.terminates
-#print axioms Oath.BIR.Loop.Pins.exactRun
-#print axioms Oath.BIR.Loop.Pins.live
-#print axioms Oath.BIR.Loop.Pins.equalRuns
-#print axioms Oath.BIR.checked_interface
-#print axioms Oath.BIR.checked_contract
-#print axioms Oath.BIR.checked_bounded
-#print axioms Oath.BIR.checked_loop_contract
-#print axioms Oath.BIR.checked_loop_bounded
-#print axioms Oath.BIR.checked_recursive_contract
-#print axioms Oath.BIR.checked_recursive_bounded
-#print axioms Oath.BIR.checked_recursive_equiv
-#print axioms Oath.BIR.checked_recursive_reference
-#print axioms Oath.BIR.checked_source
-#print axioms Oath.BIR.checked_specification
-#print axioms Oath.BIR.Pin.verified
 #print axioms Oath.BIR.Pin.entry_bound
-#print axioms Oath.BIR.Pin.wrong_digest
-#print axioms Oath.BIR.bodyAt_eq
-#print axioms Oath.BIR.checked_immutable
-#print axioms Oath.BIR.checked_immutable_pair
-#print axioms Oath.BIR.checked_immutable_total
-#print axioms Oath.BIR.checked_immutable_counter
-#print axioms Oath.BIR.Public.covered
-#print axioms Oath.BIR.Public.table_uses
-#print axioms Oath.BIR.Public.has_role
-#print axioms Oath.BIR.Public.checked_equations
-#print axioms Oath.BIR.Public.statement
-#print axioms Oath.BIR.Public.Realizes.transport
-#print axioms Oath.BIR.Public.Scalar.unique
-#print axioms Oath.BIR.Public.scalar_read
-#print axioms Oath.BIR.Public.recursive
-#print axioms Oath.BIR.Public.recursivePair
-#print axioms Oath.BIR.Public.recursiveEdit
-#print axioms Oath.BIR.Public.recursiveReferenceEdit
-#print axioms Oath.BIR.Public.View.unique
-#print axioms Oath.BIR.Public.view_read
-#print axioms Oath.BIR.Public.enrich_pinned
-#print axioms Oath.BIR.Public.synthesize
-#print axioms Oath.BIR.Public.view
-#print axioms Oath.BIR.Public.viewPair
+#print axioms Oath.BIR.NativeReference.verified
 #print axioms Oath.BIR.Opt.Release.web_extent
 #print axioms Oath.BIR.Opt.Release.linux_extent
 #print axioms Oath.BIR.Opt.Release.Export.single
@@ -1015,9 +880,6 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Execution.no_request
 #print axioms Oath.BIR.Generic.Execution.first_fault
 #print axioms Oath.BIR.Generic.Execution.selected
-#print axioms Oath.BIR.Generic.Checked.roots
-#print axioms Oath.BIR.Generic.Checked.mean
-#print axioms Oath.BIR.Generic.Roots.unique
 #print axioms Oath.BIR.Generic.Safety.Write.framed
 #print axioms Oath.BIR.Generic.Safety.Write.transport_sound
 #print axioms Oath.BIR.Generic.Safety.Write.alias_sound
@@ -1224,47 +1086,11 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Scalar.reconstructed
 #print axioms Oath.BIR.Generic.Scalar.initial_valid
 #print axioms Oath.BIR.Generic.Scalar.reconstruct_sound
-#print axioms Oath.BIR.Generic.Scalar.compact_denotes
-#print axioms Oath.BIR.Generic.Scalar.half
-#print axioms Oath.BIR.Generic.Scalar.capacity
-#print axioms Oath.BIR.Generic.Scalar.fits
-#print axioms Oath.BIR.Generic.Scalar.division
-#print axioms Oath.BIR.Generic.Scalar.divmod
-#print axioms Oath.BIR.Generic.Scalar.power
-#print axioms Oath.BIR.Generic.Scalar.narrow
-#print axioms Oath.BIR.Generic.Scalar.zip
-#print axioms Oath.BIR.Generic.Scalar.Num.denotes
-#print axioms Oath.BIR.Generic.Scalar.Pred.denotes
-#print axioms Oath.BIR.Generic.Scalar.branch_denotes
-#print axioms Oath.BIR.Generic.Scalar.sub_render
-#print axioms Oath.BIR.Generic.Scalar.render_denotes
-#print axioms Oath.BIR.Generic.Scalar.admitted
-#print axioms Oath.BIR.Generic.Scalar.correct
-#print axioms Oath.BIR.Generic.Scalar.onDomain
-#print axioms Oath.BIR.Generic.Scalar.Promise.sound
 #print axioms Oath.BIR.Generic.Scalar.witness_represents
-#print axioms Oath.BIR.Generic.Scalar.instantiate
 #print axioms Oath.BIR.Generic.Scalar.linked
 #print axioms Oath.BIR.Generic.Scalar.Total.refuse
 #print axioms Oath.BIR.Generic.Scalar.Total.closed
 #print axioms Oath.BIR.Generic.Scalar.Contract.Point.total
-#print axioms Oath.BIR.Generic.Scalar.Contract.sound
-#print axioms Oath.BIR.Generic.Scalar.Contract.adequate
-#print axioms Oath.BIR.Generic.Scalar.Bounded.sound
-#print axioms Oath.BIR.Generic.Scalar.Bounded.adequate
-#print axioms Oath.BIR.Generic.Scalar.malformed
-#print axioms Oath.BIR.Generic.Scalar.different_roots
-#print axioms Oath.BIR.Generic.Scalar.reject_root
-#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_root
-#print axioms Oath.BIR.Generic.Scalar.Contract.at_link
-#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_denied
-#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_undefined
-#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_promise
-#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_fault
-#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_request
-#print axioms Oath.BIR.Generic.Scalar.Bounded.refuse_root
-#print axioms Oath.BIR.Generic.Scalar.Bounded.refuse
-#print axioms Checks.Certificates.double_spec
 #print axioms Checks.Certificates.order
 #print axioms Checks.Certificates.reordered_refused
 #print axioms Checks.Certificates.altered_refused
@@ -1276,12 +1102,6 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Loops.Item.lift_valid
 #print axioms Oath.BIR.Generic.Loops.Item.lift_datum
 #print axioms Oath.BIR.Generic.Loops.indexGuard_iff
-#print axioms Oath.BIR.Generic.Loops.Word.sub_code
-#print axioms Oath.BIR.Generic.Loops.Bytes.sub_code
-#print axioms Oath.BIR.Generic.Loops.Cond.sub_code
-#print axioms Oath.BIR.Generic.Loops.Word.denotes
-#print axioms Oath.BIR.Generic.Loops.Bytes.denotes
-#print axioms Oath.BIR.Generic.Loops.Cond.denotes
 #print axioms Oath.BIR.Generic.Loops.Agrees.goto
 #print axioms Oath.BIR.Generic.Loops.Agrees.write
 #print axioms Oath.BIR.Generic.Loops.Agrees.drop
@@ -1296,9 +1116,6 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Loops.Element.loaded_word
 #print axioms Oath.BIR.Generic.Loops.Agrees.flagArgs
 #print axioms Oath.BIR.Generic.Loops.Agrees.data
-#print axioms Oath.BIR.Generic.Loops.FirstHit.sub_code
-#print axioms Oath.BIR.Generic.Loops.FirstHit.read
-#print axioms Oath.BIR.Generic.Loops.FirstHit.sound
 #print axioms Oath.BIR.Generic.Loops.gather_read
 #print axioms Oath.BIR.Generic.Loops.Agrees.snapshot
 #print axioms Oath.BIR.Generic.Loops.Agrees.num
@@ -1313,28 +1130,7 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Loops.Resumes.iterate_sound
 #print axioms Oath.BIR.Generic.Loops.walk_sound
 #print axioms Oath.BIR.Generic.Loops.reconstruct_sound
-#print axioms Oath.BIR.Generic.Loops.Item.sub_code
-#print axioms Oath.BIR.Generic.Loops.sub_tuple
-#print axioms Oath.BIR.Generic.Loops.tuple_reads
-#print axioms Oath.BIR.Generic.Loops.sub_render
-#print axioms Oath.BIR.Generic.Loops.sub_family
-#print axioms Oath.BIR.Generic.Loops.iterate_denotes
-#print axioms Oath.BIR.Generic.Loops.render_denotes
-#print axioms Oath.BIR.Generic.Loops.family_denotes
-#print axioms Oath.BIR.Generic.Loops.pins_of_checked
-#print axioms Oath.BIR.Generic.Loops.witness
-#print axioms Oath.BIR.Generic.Loops.finite
-#print axioms Oath.BIR.Generic.Loops.terminates
-#print axioms Oath.BIR.Generic.Loops.exactRun
-#print axioms Oath.BIR.Generic.Loops.live
-#print axioms Oath.BIR.Generic.Loops.equalRuns
-#print axioms Oath.BIR.Generic.Loops.quote_sound
 #print axioms Oath.BIR.Generic.Loops.guarded_eval
-#print axioms Oath.BIR.Generic.Loops.Contract.goal_sub
-#print axioms Oath.BIR.Generic.Loops.Contract.sound
-#print axioms Oath.BIR.Generic.Loops.Contract.adequate
-#print axioms Oath.BIR.Generic.Loops.Bounded.sound
-#print axioms Oath.BIR.Generic.Loops.Bounded.adequate
 #print axioms Oath.BIR.Generic.Loops.Progress.bound
 #print axioms Oath.BIR.Generic.Loops.Progress.finite
 #print axioms Oath.BIR.Generic.Loops.Progress.decreases
@@ -1348,25 +1144,8 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Loops.missing_live
 #print axioms Oath.BIR.Generic.Loops.wrong_extent
 #print axioms Oath.BIR.Generic.Loops.outside
-#print axioms Oath.BIR.Generic.Loops.Contract.refuse_root
-#print axioms Oath.BIR.Generic.Loops.Contract.at_link
-#print axioms Oath.BIR.Generic.Loops.Contract.refuse_infinite
-#print axioms Oath.BIR.Generic.Loops.Bounded.refuse_root
-#print axioms Oath.BIR.Generic.Loops.Bounded.at_link
-#print axioms Oath.BIR.Generic.Loops.Bounded.refuse
-#print axioms Oath.BIR.Generic.Loops.Bounded.refuse_infinite
-#print axioms Checks.LoopCertificates.repeated_spec
-#print axioms Checks.LoopCertificates.point_spec
 #print axioms Checks.LoopCertificates.runs
-#print axioms Checks.LoopCertificates.first_adequate
-#print axioms Checks.LoopCertificates.refuse_hit
-#print axioms Checks.LoopCertificates.refuse_point
 #print axioms Checks.LoopCertificates.probe_refuses
-#print axioms Oath.BIR.Generic.Family.goal_sub
-#print axioms Oath.BIR.Generic.Family.contract_sound
-#print axioms Oath.BIR.Generic.Family.sub_args
-#print axioms Oath.BIR.Generic.Family.Sound.finish
-#print axioms Oath.BIR.Generic.Family.bounded_sound
 #print axioms Oath.BIR.Generic.Execution.safe
 #print axioms Oath.BIR.Generic.Execution.edited
 #print axioms Oath.BIR.Generic.Recursion.read
@@ -1402,30 +1181,7 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Recursion.entry_sound
 #print axioms Oath.BIR.Generic.Recursion.reconstruct_sound
 #print axioms Oath.BIR.Generic.Recursion.close_sound
-#print axioms Oath.BIR.Generic.Recursion.pins_of_checked
-#print axioms Oath.BIR.Generic.Recursion.sub_render
-#print axioms Oath.BIR.Generic.Recursion.Body.sub_stepTerm
-#print axioms Oath.BIR.Generic.Recursion.Body.sub_entryTerm
-#print axioms Oath.BIR.Generic.Recursion.Body.sub_withDepth
-#print axioms Oath.BIR.Generic.Recursion.Body.sub_family
-#print axioms Oath.BIR.Generic.Recursion.apply_next
-#print axioms Oath.BIR.Generic.Recursion.Body.apply_entry
-#print axioms Oath.BIR.Generic.Recursion.Body.apply_step
-#print axioms Oath.BIR.Generic.Recursion.Body.apply_family
-#print axioms Oath.BIR.Generic.Recursion.render_denotes
-#print axioms Oath.BIR.Generic.Recursion.recur_denotes
-#print axioms Oath.BIR.Generic.Recursion.Body.denotes
-#print axioms Oath.BIR.Generic.Recursion.quote_sound
-#print axioms Oath.BIR.Generic.Recursion.Contract.adequate
-#print axioms Oath.BIR.Generic.Recursion.checked_extensions
-#print axioms Oath.BIR.Generic.Recursion.Bounded.sound
-#print axioms Oath.BIR.Generic.Recursion.Bounded.adequate
-#print axioms Oath.BIR.Generic.Recursion.Comparison.sound
-#print axioms Oath.BIR.Generic.Recursion.Comparison.adequate
 #print axioms Oath.BIR.Generic.Recursion.Side.linked
-#print axioms Oath.BIR.Generic.Recursion.Side.constant_sound
-#print axioms Oath.BIR.Generic.Recursion.Side.quote_sound
-#print axioms Oath.BIR.Generic.Recursion.Side.sound
 #print axioms Oath.BIR.Generic.Recursion.Endpoint.scalar_eval
 #print axioms Oath.BIR.Generic.Recursion.Endpoint.loop_eval
 #print axioms Oath.BIR.Generic.Recursion.Prefix.branch_refuses
@@ -1436,16 +1192,6 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Recursion.Prefix.loop
 #print axioms Oath.BIR.Generic.Recursion.Prefix.calls
 #print axioms Oath.BIR.Generic.Recursion.Side.denies
-#print axioms Oath.BIR.Generic.Scalar.Num.code_cached
-#print axioms Oath.BIR.Generic.Loops.Word.quoteAt_cached
-#print axioms Oath.BIR.Generic.Loops.Word.code_cached
-#print axioms Oath.BIR.Generic.Loops.Bytes.code_cached
-#print axioms Oath.BIR.Generic.Recursion.Side.constant_lifted
-#print axioms Oath.BIR.Generic.Sharing.compact_sound
-#print axioms Oath.BIR.Generic.Recursion.Direct.expand
-#print axioms Oath.BIR.Generic.Recursion.Direct.wrong_runs
-#print axioms Oath.BIR.Generic.Recursion.Direct.sound
-#print axioms Oath.BIR.Generic.Recursion.Direct.adequate
 #print axioms Oath.BIR.Generic.Recursion.demanded
 #print axioms Oath.BIR.Generic.Recursion.Progress.bound
 #print axioms Oath.BIR.Generic.Recursion.Progress.decreases
@@ -1453,22 +1199,10 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Recursion.unchanged
 #print axioms Oath.BIR.Generic.Recursion.sibling
 #print axioms Oath.BIR.Generic.Recursion.wrong_caller
-#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_root
-#print axioms Oath.BIR.Generic.Recursion.Contract.at_link
-#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_infinite
-#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_fault
-#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_depth
-#print axioms Oath.BIR.Generic.Recursion.Bounded.refuse_root
-#print axioms Oath.BIR.Generic.Recursion.Bounded.at_link
-#print axioms Oath.BIR.Generic.Recursion.Bounded.refuse
-#print axioms Oath.BIR.Generic.Recursion.Bounded.refuse_infinite
 #print axioms Checks.CallCertificates.observed_stop
 #print axioms Checks.CallCertificates.runs
 #print axioms Checks.CallCertificates.recede_point
 #print axioms Checks.CallCertificates.stationary_refused
-#print axioms Checks.CallCertificates.rise_spec
-#print axioms Checks.CallCertificates.field_spec
-#print axioms Checks.CallCertificates.refuse
 #print axioms Oath.BIR.Generic.Immutable.decoded
 #print axioms Oath.BIR.Generic.Immutable.narrow_iff
 #print axioms Oath.BIR.Generic.Immutable.Borrowed.stable
@@ -1487,54 +1221,15 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Immutable.walk_sound
 #print axioms Oath.BIR.Generic.Immutable.visits_sound
 #print axioms Oath.BIR.Generic.Immutable.recover_sound
-#print axioms Oath.BIR.Generic.Immutable.pins_of_checked
-#print axioms Oath.BIR.Generic.Immutable.quote_has
-#print axioms Oath.BIR.Generic.Immutable.quote_closed
-#print axioms Oath.BIR.Generic.Immutable.Pins.sequence
-#print axioms Oath.BIR.Generic.Immutable.Pins.length
-#print axioms Oath.BIR.Generic.Immutable.Pins.elements
-#print axioms Oath.BIR.Generic.Immutable.Pins.read
-#print axioms Oath.BIR.Generic.Immutable.Pins.trunc
-#print axioms Oath.BIR.Generic.Immutable.Pins.readTest
-#print axioms Oath.BIR.Generic.Immutable.Pins.callTest
-#print axioms Oath.BIR.Generic.Immutable.Pins.legal
-#print axioms Oath.BIR.Generic.Immutable.Pins.specialize
-#print axioms Oath.BIR.Generic.Immutable.sub_render
-#print axioms Oath.BIR.Generic.Immutable.Effect.denotes
-#print axioms Oath.BIR.Generic.Immutable.render_denotes
-#print axioms Oath.BIR.Generic.Immutable.Body.sub_family
-#print axioms Oath.BIR.Generic.Immutable.Body.apply_family
-#print axioms Oath.BIR.Generic.Immutable.Body.denotes
-#print axioms Oath.BIR.Generic.Immutable.leaf_denotes
 #print axioms Oath.BIR.Generic.Immutable.leaf_implements
-#print axioms Oath.BIR.Generic.Immutable.Callee.selected
 #print axioms Oath.BIR.Generic.Immutable.Callee.covered
-#print axioms Oath.BIR.Generic.Immutable.Callee.sound
-#print axioms Oath.BIR.Generic.Immutable.linked
-#print axioms Oath.BIR.Generic.Immutable.family_denotes
-#print axioms Oath.BIR.Generic.Immutable.Spec.specialize
-#print axioms Oath.BIR.Generic.Immutable.Spec.post_sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.safe_denotes
-#print axioms Oath.BIR.Generic.Immutable.Spec.sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.roots_sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.adequate
-#print axioms Oath.BIR.Generic.Immutable.Spec.refuse
-#print axioms Oath.BIR.Generic.Immutable.Spec.swap_sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.substitution
 #print axioms Oath.BIR.Generic.Immutable.observe_sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.counter_sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.refutes
 #print axioms Oath.BIR.Generic.Immutable.AttributedTrap.exact_exit
 #print axioms Oath.BIR.Generic.Immutable.runTrap_sound
-#print axioms Oath.BIR.Generic.Immutable.Spec.trap_refutes
-#print axioms Oath.BIR.Generic.Immutable.Total.specialize
-#print axioms Oath.BIR.Generic.Immutable.Total.adequate
-#print axioms Oath.BIR.Generic.Immutable.Total.refuse
 #print axioms Oath.BIR.Generic.Execution.transport
 #print axioms Oath.BIR.Generic.Immutable.dispatch_relative
 #print axioms Oath.BIR.Generic.Immutable.relocate
 #print axioms Oath.BIR.Generic.Immutable.Callee.relocate
-#print axioms Oath.BIR.Generic.Immutable.Spec.Adequate.relocate
 #print axioms Oath.BIR.Generic.Immutable.Total.Adequate.relocate
 #print axioms Oath.BIR.Generic.Immutable.batch_change
 #print axioms Oath.BIR.Generic.Immutable.Change.preserve
@@ -1545,12 +1240,6 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Immutable.read_operands
 #print axioms Oath.BIR.Generic.Immutable.stale_read
 #print axioms Oath.BIR.Generic.Immutable.above_maximum
-#print axioms Oath.BIR.Generic.Immutable.Callee.refuse_leaf
-#print axioms Oath.BIR.Generic.Immutable.Spec.at_link
-#print axioms Oath.BIR.Generic.Immutable.Spec.refuse_root
-#print axioms Oath.BIR.Generic.Immutable.Spec.refuse_signature
-#print axioms Oath.BIR.Generic.Immutable.Total.refuse_root
-#print axioms Oath.BIR.Generic.Immutable.Spec.refuse_caller
 #print axioms Oath.BIR.Generic.Entry.Pin.bound
 #print axioms Oath.BIR.Generic.Entry.Pin.changed
 #print axioms Oath.BIR.Generic.Entry.Pin.wrong_signature
@@ -1559,27 +1248,10 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Entry.convention
 #print axioms Oath.BIR.Generic.Entry.wrong_convention
 #print axioms Oath.BIR.Generic.Entry.wrong_slot
-#print axioms Oath.BIR.Generic.Recursion.Side.contract_sound
-#print axioms Oath.BIR.Generic.Recursion.Side.mathematical_sound
-#print axioms Oath.BIR.Generic.Recursion.Side.mathematical_pins
 #print axioms Oath.BIR.Generic.Counter.observed
 #print axioms Oath.BIR.Generic.Counter.disagrees
 #print axioms Oath.BIR.Generic.Counter.linked
 #print axioms Oath.BIR.Generic.Counter.contract_trap
-#print axioms Oath.BIR.Generic.Counter.point_sound
-#print axioms Oath.BIR.Generic.Counter.mathematical_failure
-#print axioms Oath.BIR.Generic.Counter.reference_failure
-#print axioms Oath.BIR.Generic.Specification.adequate
-#print axioms Oath.BIR.Generic.Specification.bound
-#print axioms Oath.BIR.Generic.Specification.sound
-#print axioms Oath.BIR.Generic.Specification.changed_reference
-#print axioms Oath.BIR.Generic.Specification.wrong_constructor
-#print axioms Oath.BIR.Generic.Specification.wrong_admission
-#print axioms Oath.BIR.Generic.Specification.wrong_domain
-#print axioms Oath.BIR.Generic.Specification.wrong_digest
-#print axioms Oath.BIR.Generic.Specification.wrong_bodies
-#print axioms Oath.BIR.Generic.Specification.wrong_roots
-#print axioms Oath.BIR.Generic.Specification.wrong_equality
 #print axioms Oath.Ground.join
 #print axioms Oath.Ground.first
 #print axioms Oath.Ground.track
@@ -1791,12 +1463,9 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Checks.Wasm.Structural.recursive_result
 #print axioms Checks.Wasm.Structural.overflow_result
 #print axioms Oath.BIR.Generic.Recursion.Side.selected_signature
-#print axioms Oath.BIR.Generic.Recursion.Direct.interval_truth
 #print axioms Oath.BIR.Generic.Recursion.Direct.mismatch
 #print axioms Oath.BIR.Generic.Recursion.Direct.fault
 #print axioms Oath.BIR.Generic.Recursion.Direct.diverges
-#print axioms Oath.BIR.Generic.Recursion.Direct.refuse
-#print axioms Oath.BIR.Generic.Recursion.Direct.refuted
 #print axioms Oath.BIR.Generic.Recursion.scalar_entry
 #print axioms Oath.BIR.Generic.Recursion.loop_entry
 #print axioms Oath.BIR.Generic.Recursion.call_entry
@@ -1808,36 +1477,21 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.Batch.Edit.denial
 #print axioms Oath.BIR.Generic.Batch.Preserves.excludes_gap
 #print axioms Oath.BIR.Generic.Batch.uncovered
-#print axioms Oath.BIR.Public.scalar
-#print axioms Oath.BIR.Public.scalarEdit
-#print axioms Oath.BIR.Public.viewEdit
-#print axioms Oath.BIR.Public.totalEdit
 #print axioms Oath.BIR.Validate.covers
 #print axioms Oath.BIR.Validate.requested
-#print axioms Oath.BIR.Validate.directEdit
 #print axioms Oath.BIR.Opt.Release.relative_execution
 #print axioms Oath.BIR.Generic.guard_passed
 #print axioms Oath.BIR.Generic.project_read
 #print axioms Oath.BIR.Generic.project_exact
-#print axioms Oath.BIR.Opt.Release.Bound.scalar
 #print axioms Oath.BIR.Opt.Release.Bound.direct
 #print axioms Oath.BIR.Opt.Release.Bound.views
 #print axioms Oath.BIR.Opt.Release.Bound.preserve
 #print axioms Oath.BIR.Opt.Release.Bound.denial
-#print axioms Oath.BIR.checked_claim
-#print axioms Oath.BIR.Generic.Scalar.Bounded.checked
-#print axioms Oath.BIR.Generic.Scalar.Bounded.refuse_observation
-#print axioms Oath.BIR.Generic.Scalar.Bounded.refuted
 #print axioms Oath.BIR.Opt.Release.exact_candidate
 #print axioms Oath.BIR.Opt.Release.exact_link
 #print axioms Oath.BIR.Counting.pairs_iff
 #print axioms Oath.BIR.Counting.primeSucc_iff
 #print axioms Oath.BIR.Counting.recurrence
-#print axioms Oath.BIR.Counting.count_denotes
-#print axioms Oath.BIR.Counting.factor_test
-#print axioms Oath.BIR.Counting.bounded_spec
-#print axioms Oath.BIR.Counting.substitution
-#print axioms Oath.BIR.Counting.point_refusal
 #print axioms Oath.BIR.Counting.small_counts
 #print axioms Oath.Wasm.Structural.Linear.extent
 #print axioms Oath.Wasm.Structural.Linear.mapped_index
@@ -3218,10 +2872,6 @@ example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
 #print axioms Oath.BIR.Generic.OCV.confirmed
 #print axioms Oath.BIR.Generic.OCV.excludes
 #print axioms Oath.BIR.Generic.OCV.reference_diff
-#print axioms Oath.BIR.Generic.OCV.scalar_sound
-#print axioms Oath.BIR.Generic.OCV.view_sound
-#print axioms Oath.BIR.Generic.OCV.scalar_refutes
-#print axioms Oath.BIR.Generic.OCV.view_refutes
 #print axioms Oath.X64.LLVM.choice
 #print axioms Oath.X64.LLVM.all_replies
 #print axioms Oath.X64.LLVM.limited
@@ -3611,14 +3261,12 @@ run_cmd
       origin == `Checks.X64Replay ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
-      (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||
-      origin == `Oath.BIR.Preservation || origin == `Oath.BIR.CheckedEdits ||
+      origin == `Oath.BIR.Preservation || origin == `Oath.BIR.NativeReference ||
       origin == `Oath.BIR.Validate ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       origin == `Checks.Simd || origin == `Checks.Certificates || origin == `Checks.LoopCertificates ||
       origin == `Checks.CallCertificates || origin == `Checks.SafetyPlans ||
-      [``Oath.BIR.Counting.bounded_spec,``Oath.BIR.Counting.count_denotes,``Oath.BIR.Counting.factor_test,
-        ``Oath.BIR.Generic.Recursion.Side.selected_signature].contains name ||
+      origin == `Oath.BIR.Counting ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || isOathKernel || constructive do continue
     for ax in ← collectAxioms name do
@@ -3638,9 +3286,8 @@ run_cmd
     throwError "unexpected growth in OathKernel Classical.choice internal match splitters: {kernelChoiceSplitters}"
   logInfo m!"Audited {count} declarations in Oath, OathKernel and the generic BIR checks ({kernelChoiceSplitters}/{kernelSplitters} internal splitters use Classical.choice)"
 
--- Non-exported migration checks. Rewriting the old statements with
--- these identities covers the 17 optional lookups, four defaulted
--- lookups and three bit observations, including out-of-range indices.
+-- Compare bounded lookups and bit observations with stock operations,
+-- including out-of-range indices. These checks are outside the export.
 section
 open Oath.BIR
 
@@ -3656,51 +3303,12 @@ private theorem digit_eq (n i : Nat) : n.testBit i = Generic.digit n i :=
   Nat.testBit_eq_decide_div_mod_eq
 
 example (op : Bool) (w a b : Nat) :
-    Words.bits op w a b = (if op then a ||| b else a &&& b) % 2^w := by
+    Generic.bits (if op then or else and) w a b = (if op then a ||| b else a &&& b) % 2^w := by
   apply Nat.eq_of_testBit_eq
   intro i
-  rw [digit_eq,Words.bit,Nat.testBit_mod_two_pow,← digit_eq,← digit_eq]
-  cases op <;> simp only [Words.combine,ite_true,Bool.false_eq_true,ite_false,
+  rw [digit_eq,Generic.bits_digit,Nat.testBit_mod_two_pow,← digit_eq,← digit_eq]
+  cases op <;> simp only [ite_true,Bool.false_eq_true,ite_false,
     Nat.testBit_and,Nat.testBit_or]
-end
-
--- Compiler substitutions for framing only. These comparisons necessarily
--- mention stock bitwise operators; no exported proof depends on them.
-section
-open Oath.SHA256 Oath.BIR.Generic
-
-private theorem word_eq (op : Bool → Bool → Bool) (x y z : UInt32)
-    (h : ∀ i, z.toNat.testBit i = op (x.toNat.testBit i) (y.toNat.testBit i)) :
-    word op x y = z := by
-  apply UInt32.toNat_inj.mp
-  rw [Oath.SHA256.word,UInt32.toNat_ofNatLT]
-  apply Nat.eq_of_testBit_eq
-  intro i
-  have d (a : Nat) : a.testBit i = digit a i := Nat.testBit_eq_decide_div_mod_eq
-  rw [d,bits_digit,← d,← d,← h,← Nat.testBit_mod_two_pow,Nat.mod_eq_of_lt z.toNat_lt]
-
-example : band = UInt32.land := by
-  funext x y
-  exact word_eq _ _ _ _ (Nat.testBit_and x.toNat y.toNat)
-
-example : bor = UInt32.lor := by
-  funext x y
-  exact word_eq _ _ _ _ (Nat.testBit_or x.toNat y.toNat)
-
-example : bxor = UInt32.xor := by
-  funext x y
-  exact word_eq _ _ _ _ (Nat.testBit_xor x.toNat y.toNat)
-
-example : bnot = UInt32.complement := by
-  funext x
-  rw [bnot,← UInt32.toNat_not,UInt32.ofNat_toNat]; rfl
-
-open Lean in
-run_cmd
-  for (spec,impl) in [(``band,``UInt32.land),(``bor,``UInt32.lor),
-      (``bxor,``UInt32.xor),(``bnot,``UInt32.complement)] do
-    unless Compiler.getImplementedBy? (← getEnv) spec == some impl do
-      throwError "unexpected implementation of {spec}"
 end
 
 -- The audit above runs during elaboration. With --run, exercise the
