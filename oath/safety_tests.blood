@@ -980,26 +980,58 @@ test "unmodeled terminators are reported once per kind in encounter order" provi
     }
 }
 
-test "only the live slice length on the selected comparison edge can cover the read" provide {
+priv fn check_length_edge(body: str, proved: bool)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let p = compile_view("fn read(b: [u8], other: [u8]) -> u8 { $body }","read")?
+    let src = p.module.bytes.view_of()
+    let image = safety_image(src)?
+    let review = review_safety(src,image,p.sources[0],propose_safety(src,image,0)?)?
+    assert review.complete() == proved
+    assert review.inferred.len()+review.checked.len()+review.stock_only.len()+review.remaining.len() == 1
+    if proved { assert review.fuel > 0 }
+}
+
+test "an exact length covers the read on the equal edge" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    for (body,proved) in [
-        ("if b.len() == 8 { b[7] } else { 0 }",true),
-        ("if b.len() >= 8 { b[7] } else { 0 }",true),
-        ("if b.len() > 7 { b[7] } else { 0 }",true),
-        ("if b.len() < 8 { return 0 }; b[7]",true),
-        ("if b.len() < 8 { b[7] } else { 0 }",false),
-        ("if other.len() != 8 { return 0 }; b[7]",false),
-        ("if b.len() >= 8 || other.len() == 0 { b[7] } else { 0 }",false)
-    ] {
-        let p = compile_view("fn read(b: [u8], other: [u8]) -> u8 { $body }","read")?
-        let src = p.module.bytes.view_of()
-        let image = safety_image(src)?
-        let review = review_safety(src,image,p.sources[0],propose_safety(src,image,0)?)?
-        assert review.complete() == proved
-        assert review.inferred.len()+review.checked.len()+review.stock_only.len()+review.remaining.len() == 1
-        if proved { assert review.fuel > 0 }
-    }
+    check_length_edge("if b.len() == 8 { b[7] } else { 0 }",true)?
+}
+
+test "an inclusive lower bound on length covers the read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() >= 8 { b[7] } else { 0 }",true)?
+}
+
+test "a strict lower bound on length covers the read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() > 7 { b[7] } else { 0 }",true)?
+}
+
+test "returning on short inputs covers the fallthrough read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() < 8 { return 0 }; b[7]",true)?
+}
+
+test "the short input edge leaves the read uncovered" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() < 8 { b[7] } else { 0 }",false)?
+}
+
+test "the length of another slice leaves the read uncovered" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if other.len() != 8 { return 0 }; b[7]",false)?
+}
+
+test "an alternative to the length check leaves the read uncovered" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    check_length_edge("if b.len() >= 8 || other.len() == 0 { b[7] } else { 0 }",false)?
 }
 
 test "a claimed ninth byte must follow from the incoming edge even with a fresh certificate" provide {
