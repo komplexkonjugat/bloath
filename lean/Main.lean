@@ -533,11 +533,11 @@ private def native (action : IO UInt32) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
-    | "--native-okp1" :: rest => return ← native (OathKernel.Replay.CLI.certificate false rest)
-    | "--native-okc1" :: rest => return ← native (OathKernel.Replay.CLI.certificate true rest)
-    | "--ocv" :: rest | "--native-ocv" :: rest => return ← native (OathKernel.Replay.CLI.counter rest)
-    | "--native-wasm" :: rest => return ← native (OathKernel.Replay.CLI.ground true rest)
-    | "--native-x64" :: rest => return ← native (OathKernel.Replay.CLI.ground false rest)
+    | "--okp1" :: rest => return ← native (OathKernel.Replay.CLI.certificate false rest)
+    | "--okc1" :: rest => return ← native (OathKernel.Replay.CLI.certificate true rest)
+    | "--ocv" :: rest => return ← native (OathKernel.Replay.CLI.counter rest)
+    | "--wasm" :: rest => return ← native (OathKernel.Replay.CLI.ground true rest)
+    | "--x64" :: rest => return ← native (OathKernel.Replay.CLI.ground false rest)
     | "--native-ground" :: rest => return ← NativeReplay.run rest
     | "--wasm-ground" :: rest => return ← WasmReplay.run rest
     | "--descriptor" :: rest =>
@@ -560,10 +560,10 @@ def main (args : List String) : IO UInt32 := do
     | _ => pure ()
     IO.eprintln "Usage: oath-replay PIN.pin PROOF.pay [--fuel N] (0 ≤ N ≤ 16000000)"
     IO.eprintln "       oath-replay --compact PIN.pin COMPACT.1 COMPACT.2 [--fuel N] (0 ≤ N ≤ 16000000)"
-    IO.eprintln "       oath-replay {--native-okp1|--native-okc1} STATEMENTS.oks PROOF [[--scalar|--views|--point] --expect-oath HASH] [--fuel N]"
-    IO.eprintln "       oath-replay {--native-okp1|--native-okc1} STATEMENTS.oks PROOF --reference REF.bir IMPL.bir --reference-entry PKG:NAME --entry PKG:NAME --domain L:H --witness N --expect-oath HASH [--fuel N]"
-    IO.eprintln "       oath-replay {--ocv|--native-ocv} FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON {--contract|--scalar EXPECTED|--views EXPECTED} [--fuel N] (EXPECTED = N or trap)"
-    IO.eprintln "       oath-replay {--native-wasm|--native-x64} PIN_DIR BUNDLE_DIR [--structural] [--cached] [--fuel N]"
+    IO.eprintln "       oath-replay {--okp1|--okc1} STATEMENTS.oks PROOF [[--scalar|--views|--point] --expect-oath HASH] [--fuel N]"
+    IO.eprintln "       oath-replay {--okp1|--okc1} STATEMENTS.oks PROOF --reference REF.bir IMPL.bir --reference-entry PKG:NAME --entry PKG:NAME --domain L:H --witness N --expect-oath HASH [--fuel N]"
+    IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON {--contract|--scalar EXPECTED|--views EXPECTED} [--fuel N] (EXPECTED = N or trap)"
+    IO.eprintln "       oath-replay {--wasm|--x64} PIN_DIR BUNDLE_DIR [--structural] [--cached] [--fuel N]"
     IO.eprintln "       oath-replay --native-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME [--edited EDITED.bir] [--inferred INFERRED.plan] [DEFINITION.BLOCK.PC ...]"

@@ -148,7 +148,7 @@ priv fn native_target(dir: str, web: bool, symbol: str, structural: bool, cached
     let target = if web { "Wasm32" } else { "x86-64" }
     let route = if structural { "structural" } else { "llvm" }
     let mode = if cached { "cached" } else { "fresh" }
-    let args: Vec<str> = [if web { "--native-wasm" } else { "--native-x64" },"$dir/pin","$dir/bundle"]
+    let args: Vec<str> = [if web { "--wasm" } else { "--x64" },"$dir/pin","$dir/bundle"]
     if structural { args.push("--structural") }
     if cached { args.push("--cached") }
     receipt(lean,args,"native $target $symbol $route $mode","native replay",checked)?
