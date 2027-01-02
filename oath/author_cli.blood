@@ -30,6 +30,7 @@ struct AuthorRequest {
     output: Option<str> = .None
     evidence: Option<str> = .None
     deterministic: bool = false
+    search_limit: u64 = oath_kernel.WORK_CAP
     safety: bool = false
     costs: bool = false
     dump: bool = false
@@ -91,6 +92,10 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
             "--expect-oath" if value.len == 64 => r.expected = .Some(move value)
             "--cache" if r.op is "prove" | "check" => r.cache = .Some(move value)
             "--budget" if value == "0" && r.op is "prove" | "check" | "replay" | "refute" => r.deterministic = true
+            "--budget" if r.op is "prove" | "check" | "refute" => {
+                r.search_limit = value.parse_u64() ?? return .None
+                if r.search_limit == 0 || r.search_limit > MAX_SEARCH { return .None }
+            }
             "--out" if r.op == "refute" && value.ends_with(".ocv") => r.output = .Some(move value)
             "--out" if r.op is "prove" | "check" && (value.ends_with(".okc") || value.ends_with(".oks") ||
                                                      value.ends_with(".okp")) => r.output = .Some(move value)
@@ -121,7 +126,8 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
     r.counter = r.op == "refute" || r.evidence is .Some(e) && e.ends_with(".ocv")
     if r.evidence is .Some(path) {
         if !path.ends_with(".okc") && !path.ends_with(".okp") && !path.ends_with(".ocv") ||
-           r.counter && !path.ends_with(".ocv") || r.cache is .Some || r.output is .Some { return .None }
+           r.counter && !path.ends_with(".ocv") || r.cache is .Some || r.output is .Some ||
+           r.search_limit != oath_kernel.WORK_CAP { return .None }
         r.deterministic = true
     }
     if paths.len() > 2 || r.reference_fn is .Some && r.reference is .None ||

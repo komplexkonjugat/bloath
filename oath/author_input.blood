@@ -123,20 +123,21 @@ fn AuthorInput.law_subject(a: AuthorInput) -> oath_kernel.Subject {
 }
 
 fn AuthorInput.check(a: AuthorInput, sources: oath.declarative.Sources, focus: Option<str>, format: oath.declarative.Format,
-                     deterministic: bool = false)
+                     deterministic: bool = false, search_limit: u64 = oath_kernel.WORK_CAP)
     -> oath.declarative.Snapshot fails { Problem, oath.declarative.Diagnostic }
 {
     let src = a.source
     let file = Option.Some(src.name.clone())
     if a.goal is .Some(g) {
         let job = g.lower()?
-        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources,deterministic)?
+        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources,
+                                                      deterministic,search_limit)?
         g.triage(mut snapshot,src.name)
         return snapshot
     }
     let subject = a.law_subject()
     let req = oath.declarative.Request { expected: subject.clone(), actual: subject, format, file,
-        sources: sources.clone(), focus: focus.clone(), deterministic }
+        sources: sources.clone(), focus: focus.clone(), deterministic, search_limit }
     oath.declarative.check(oath.declarative.Source { name: a.name.clone(), text: src.text.clone() },req)?
 }
 

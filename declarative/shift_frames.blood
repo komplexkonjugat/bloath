@@ -115,6 +115,6 @@ fn Checker.close_cut(mut c: Checker, decl: Declaration, i: u16) -> Option<u16> {
     let proof = c.s.proof.slice(last) ?? return .None
     if proof.bind_imports() != .Some(decl.imports.clone()) { return .None }
     c.exports.push(Export { unit: c.lib.units.len()-1, decl: decl.clone(), proof })
-    c.s = Search { ticks: c.s.ticks }
+    c.reset_frame()
     .Some(last)
 }

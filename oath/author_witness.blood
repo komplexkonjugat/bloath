@@ -14,7 +14,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
         Evidence { body: raw.view_of().to_vec() }
     } else {
         if r.deterministic { fail bad }
-        contract_counter(p,MAX_SEARCH) ?? fail bad
+        contract_counter(p,std.num.min(MAX_SEARCH,r.search_limit)) ?? fail bad
     }
     let meter = Meter {}
     let .Refuted(v) = meter.replay(p,e) ?? fail bad else { fail bad }

@@ -88,8 +88,8 @@ priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference, identit
 }
 
 // A frame has its own fact numbers. Theorems cross frames only by grant.
-priv fn Checker.reset_frame(mut c: Checker) {
-    c.s = Search { ticks: c.s.ticks }
+fn Checker.reset_frame(mut c: Checker) {
+    c.s = Search { ticks: c.s.ticks, limit: std.num.min(c.request.search_limit,oath_kernel.WORK_CAP) }
 }
 
 priv fn Checker.invalid(mut c: Checker, unit: u64, name: str, e: Diagnostic) -> Reference {
@@ -268,6 +268,7 @@ fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<O
     let out = Snapshot { name: source.name.clone(), revision: digest(revision.view_of()),
         focus: request.focus.clone(), format: request.format, attachment: request.roles.len() != 0 }
     let c = Checker { lib, request: request.clone(), out, d, linked }
+    c.reset_frame()
     for i in 0..root { c.library(i) }
     let first = c.exports.len()
     c.library(root)

@@ -82,7 +82,7 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
         a.replay(sources,raw.view_of().to_vec(),format)?
     } else {
         if r.deterministic && !a.authored { fail miss }
-        a.check(sources,r.focus,format,r.deterministic)?
+        a.check(sources,r.focus,format,r.deterministic,r.search_limit)?
     }
     if snapshot.verdict is .Proved(artifact) {
         if evidence is .None && cache is .Some(path) && r.cache is .Some(dir) {

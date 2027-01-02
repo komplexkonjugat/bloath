@@ -6,11 +6,12 @@ struct Search {
     proof: Derivation = Derivation {}
     normal: Map<(u32,u32),(u32,u16)> = Map.new()
     ticks: u64 = 0
+    limit: u64 = oath_kernel.WORK_CAP
     depth: u64 = 0
 }
 
 fn Search.enter(mut s: Search) -> bool {
-    if s.depth >= 384 || s.ticks >= oath_kernel.WORK_CAP || s.proof.facts.len() >= oath_kernel.CAP-1 {
+    if s.depth >= 384 || s.ticks >= s.limit || s.proof.facts.len() >= oath_kernel.CAP-1 {
         return false
     }
     s.depth += 1

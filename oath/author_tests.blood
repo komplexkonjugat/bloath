@@ -105,6 +105,9 @@ test "native budget zero consumes current bit reversal evidence and rejects stal
     let a = g.attachment(g.describe("check",.None)?,file,.None)?
     let src = oath.declarative.Sources {}
     let r = author_request(["check",file,"--cache","$dir/cache","--json-version","2"]) ?? fail std.Malformed { at: 1 }
+    let bounded = author_request(["prove",r.path.clone(),"--budget","1"]) ?? fail std.Malformed { at: 2 }
+    let short = bounded.verify(a,src)?
+    assert short.verdict == .Unknown && short.search <= 1
     let initial = r.verify(a,src)?
     let .Proved(art) = initial.verdict else { fail std.Malformed { at: 2 } }
     let cert = oath_kernel.decode_cert(art.evidence.view_of()) ?? fail std.Malformed { at: 3 }

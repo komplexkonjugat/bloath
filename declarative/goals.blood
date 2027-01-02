@@ -28,6 +28,7 @@ pub struct Request {
     pub focus: Option<str> = .None
     // Search policy is independent of the positive kernel reservation.
     pub deterministic: bool = false
+    pub search_limit: u64 = oath_kernel.WORK_CAP
     /// CLI locations are independent of the consumer's declaration identity.
     pub file: Option<str> = .None
 }
