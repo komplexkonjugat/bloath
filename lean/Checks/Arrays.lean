@@ -240,18 +240,29 @@ def recursiveEntry (bytes : List Nat) (steps dst pc : Nat) : Bool := Id.run do
     (self.frame.get (.slot 0) matches some (.word 5)) &&
     (V31.closeCalls m.eligible m.eligible.length).isEmpty
 
--- These larger links live in the distributed proof corpus.
-def distribution (dir : System.FilePath) : IO Unit := do
-  let load := fun name => do
-    let b ← Oath.BIR.Files.readFile (dir / s!"{name}.bir") 65536
+-- Prefer a supplied link. For examples outside the archive, export the
+-- actual program into a private directory without changing the corpus.
+def distribution (dir : System.FilePath) (bin : Option String) : IO Unit :=
+    IO.FS.withTempDir fun tmp => do
+  let load := fun (name source entry : String) => do
+    let path := dir / s!"{name}.bir"
+    let file ← if ← path.pathExists then pure path else do
+      let some cmd := bin | throw (IO.userError s!"missing {path}; supply the bloath executable")
+      let out := tmp / s!"{name}.bir"
+      let r ← IO.Process.output {cmd, args := #["emit", source, entry, "--out", out.toString]}
+      unless r.exitCode == 0 do
+        throw (IO.userError s!"bloath emit {source} {entry}: {r.stderr}{r.stdout}")
+      pure out
+    let b ← Oath.BIR.Files.readFile file 65536
     return b.data.toList.map UInt8.toNat
-  let sieve ← load "sieve"
-  let lower ← load "lower"
+  let sieve ← load "sieve" "../examples/primes/sieve.blood" "demo.sieve"
+  -- binary_search.blood calls midpoint_u32 from midpoint.blood.
+  let lower ← load "lower" "../examples" "example.binary_search"
   X64StorageExec.distribution sieve lower
-  let diff ← load "first_diff"
-  let split ← load "split"
-  let bisect ← load "bisect"
-  let countdown ← load "countdown"
+  let diff ← load "first_diff" "../examples/first_diff.blood" "example.first_diff"
+  let split ← load "split" "../examples/oaths/split.blood" "demo.split"
+  let bisect ← load "bisect" "../examples/oaths/bisect.blood" "demo.bisect"
+  let countdown ← load "countdown" "../examples/countdown.blood" "demo.countdown"
   require "recursive helper saves its own destination above the linked entry"
     (recursiveEntry bisect 17 10 6 && recursiveEntry split 15 11 4)
   require "generic split pair, bisect calls and countdown loop"

@@ -115,5 +115,5 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   Floats.tests faultBytes
   Simd.tests faultBytes
   if let some path := args.head? then
-    Arrays.distribution path
+    Arrays.distribution path args[1]?
   IO.println "Checked OathKernel, BIR, Source, Wasm, x86-64 and acceptance suites"
