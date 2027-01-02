@@ -293,7 +293,7 @@ fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
 }
 
 fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declarative.Snapshot,oath.declarative.Display)
-    needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic }
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
     let s = r.verify(a,inputs.sources)?

@@ -1,6 +1,26 @@
-/// The legacy proof reader and the native parser have distinct module
-/// formats and independent catalogs. Never interpret one as the other.
+/// Offline proof imports use project siblings and a pinned library.
 namespace oath.math
+
+fn valid_name(s: str) -> bool {
+    if s.len == 0 || s.len > 64 || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len {
+        if s.byte(i) != '_' && !std.text.is_ascii_alnum(s.byte(i)) { return false }
+    }
+    true
+}
+
+// Installed binaries live in PREFIX/bin, source builds in PROJECT/build/bin.
+priv fn library_root() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Process.self_path() ?? return .None
+    let flavor = std.path.host_flavor()
+    let bin = std.path.parent_in(flavor,exe) ?? return .None
+    let root = std.path.parent_in(flavor,bin) ?? return .None
+    if (std.path.file_name_in(flavor,root) ?? "") == "build" &&
+       !(std.sys.Fs.exists(std.path.join(root,"native-math")) ?? return .None) {
+        return (try std.path.parent_in(flavor,root)).ok()
+    }
+    .Some(root)
+}
 
 // sha256sum native-math/*.proof | sha256sum (bytewise filename order).
 // Bind every name as well as every byte. Even the source-tree fallback
@@ -27,9 +47,9 @@ priv fn catalog(dir: str) -> Option<Vec<oath.declarative.Source>> needs { std.sy
     .Some(move modules)
 }
 
-pub fn native_catalog() -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs } {
-    if library_root() is .Some(legacy) && (try std.path.parent_in(std.path.host_flavor(),legacy)) is .Ok(root) &&
-       catalog("$root/native-math") is .Some(files) { return .Some(move files) }
+pub fn native_catalog() -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs, std.sys.Process } {
+    if library_root() is .Some(root) &&
+       catalog(std.path.join(root,"native-math")) is .Some(files) { return .Some(move files) }
     catalog("native-math")
 }
 
@@ -40,7 +60,7 @@ pub struct NativeSources {
 }
 
 pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
-    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+    needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic }
 {
     let dir = std.path.parent_in(std.path.host_flavor(),file) ?? "."
     let bad = oath.declarative.Diagnostic { at: oath.declarative.Position {}, code: "import",

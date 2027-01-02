@@ -79,19 +79,11 @@ fn problem(code: str, message: str) -> oath.declarative.Diagnostic {
     oath.declarative.Diagnostic { at: oath.declarative.Position {}, code: code.clone(), message: message.clone() }
 }
 
-fn native_name(s: str) -> bool {
-    if s.len == 0 || s.len > 64 || std.text.is_ascii_digit(s.byte(0)) { return false }
-    for i in 0..s.len {
-        if s.byte(i) != '_' && !std.text.is_ascii_alnum(s.byte(i)) { return false }
-    }
-    true
-}
-
 fn module_name(path: str) -> Option<str> {
     let leaf = std.path.file_name_in(std.path.host_flavor(),path) ?? return .None
     if !leaf.ends_with(".proof") { return .None }
     let name = leaf[..leaf.len-6].clone()
-    if !native_name(name) { return .None }
+    if !valid_name(name) { return .None }
     .Some(move name)
 }
 
@@ -109,7 +101,7 @@ fn law_subject_of(s: oath_kernel.Subject) -> Option<oath_kernel.Subject> {
        s.domain.len() != 0 || s.observation != std.bytes.of_str("closed declarations") ||
        s.external_policy.len() != 0 { return .None }
     let name = std.bytes.to_str(s.entry.view_of()) ?? return .None
-    if !native_name(name) { return .None }
+    if !valid_name(name) { return .None }
     .Some(law_subject(name))
 }
 
@@ -148,6 +140,8 @@ priv struct Report {
     verdict: str
     action: str
     checker: str = CHECKER
+    // Closed statements reject external grants and require Accepted([]).
+    axioms: Vec<str> = []
     evidence_format: str = FORMAT
     file: str
     format: str = ""
@@ -216,7 +210,7 @@ fn first_open(s: oath.declarative.Snapshot) -> oath.declarative.Diagnostic {
 }
 
 fn load_snapshot(r: ProofRequest, format: oath.declarative.Format)
-    -> oath.declarative.Snapshot needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+    -> oath.declarative.Snapshot needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic }
 {
     let name = module_name(r.file) ?? fail problem("input","expected a .proof file")
     let text = read_text(r.file)?
@@ -228,7 +222,7 @@ fn load_snapshot(r: ProofRequest, format: oath.declarative.Format)
     oath.declarative.check(oath.declarative.Source { name, text },req)?
 }
 
-fn check_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+fn check_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic } {
     let format: oath.declarative.Format = if r.out.ends_with(".okp") { .OKP1 } else { .OKC1 }
     let s = load_snapshot(r,format)?
     let .Proved(artifact) = s.verdict else { return (1u8,reject_text(r,first_open(s))) }
@@ -254,7 +248,7 @@ fn check_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.
     (0u8,report_text(r,report))
 }
 
-fn goals_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+fn goals_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic } {
     let s = load_snapshot(r,.OKC1)?
     let lines = [GoalLine { id: g.id.clone(), path: g.path.clone(), status: status_name(g.status),
                             need: g.need.clone(), code: g.code.clone(), detail: g.detail.clone() }
@@ -290,7 +284,7 @@ fn replay_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath
     (0u8,report_text(r,report))
 }
 
-fn execute(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
+fn execute(r: ProofRequest) -> (u8,str) needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic } {
     match r.action {
         "check" => check_command(r)?
         "goals" => goals_command(r)?
@@ -300,13 +294,13 @@ fn execute(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declar
 }
 
 /// A small driver for developing the language without linking Blood's compiler.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args: Vec<str> = ["proof"]
     args.append_move(std.os.args())
     command(args)
 }
 
-pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
         std.sys.Stdio.write_out(HELP) ?? return 2
         return 0

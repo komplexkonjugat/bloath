@@ -105,7 +105,7 @@ priv fn ground_target(request: GroundRequest, args: blood.drive.CliInvocation, w
 }
 
 priv fn install_ground(builds: Vec<GroundBuild>, files: Vec<OptFile>)
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let pr = builds[0].project
     let d = pr.destination
