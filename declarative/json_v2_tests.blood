@@ -1,5 +1,33 @@
 namespace oath.declarative
 
+test "native utilization holes and rigid misses show ranked hints and instantiated conclusions" provide { std.sys.SystemFs } {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    for name in ["logic","addition","order"] {
+        r.sources.installed.push(Source { name: name.clone(), text: std.sys.Fs.read_text("native-math/$name.proof")? })
+    }
+    let file = sample("import order
+        lemma elapsed(slot,busy,total) requires h: order.Le(busy,total);
+        ensures order.Le(busy,fork(nil,busy)); {
+            have open: order.Le(busy,fork(nil,busy)) by ?;
+            have wrong: order.Le(busy,fork(nil,busy)) by h;
+            finish by order.le_refl { a: total };
+        }")
+    let s = check(file,r)?
+    s.suggest("busy.proof",file,r.sources)
+    let rows = std.json.Value.parse(s.json_v2())?.get("targets")?.at(0)?.get("goals")?
+    let start = rows.len()-3
+    for i in start..rows.len() {
+        let result = rows.at(i)?.get("result")?
+        let hints = result.get("hints")?
+        assert hints.len() > 0 && hints.len() <= 3 && (hints.at(0)?.as_str() ?? "").starts_with("order.le_next ")
+        if i == start { assert result.get("status")?.as_str() == .Some("hole"); continue }
+        assert result.get("code")?.as_str() == .Some("match.rigid")
+        let actual = if i == start+1 { "order.Le(busy, total)" } else { "order.Le(total, total)" }
+        assert result.get("diff")?.as_str() == .Some("expected: order.Le(busy, fork(nil, busy))\nactual: $actual")
+    }
+}
+
 test "native utilization probes obey the hypotheses and report the exact failing calc input" {
     let r = utilization()
     r.file = .Some("busy.proof")

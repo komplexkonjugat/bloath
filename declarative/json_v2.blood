@@ -145,7 +145,8 @@ priv fn Goal.result_v2(g: Goal) -> ResultV2 {
                 return .Proved { via: g.via.clone(), certificate: hash.clone(), bill: cost }
             }
         }
-        .Hole => return .Hole { name: g.hole.clone(), sort: "proof", missing: [], diff: .None, hints: [] }
+        .Hole => return .Hole { name: g.hole.clone(), sort: "proof", missing: [], diff: .None,
+            hints: if g.hints.len() == 0 { [repair("hole")] } else { g.hints.clone() } }
         .Falsified => {
             if g.witness is .Some(w) {
                 let parts: (Vec<(str,str)>,str,str,Vec<str>,str) = match w {
@@ -164,7 +165,8 @@ priv fn Goal.result_v2(g: Goal) -> ResultV2 {
             }
         }
         .Unproved => return .Unproved { phase: g.phase.clone(), code: g.code.clone(),
-            detail: g.detail.clone(), missing: g.blocked.clone(), diff: .None, hints: [repair(g.code)] }
+            detail: g.detail.clone(), missing: g.blocked.clone(), diff: g.diff.clone(),
+            hints: if g.hints.len() == 0 { [repair(g.code)] } else { g.hints.clone() } }
     }
     .Unproved { phase: "internal", code: "internal.disagreement", detail: "missing receipt",
         missing: [], diff: .None, hints: [] }

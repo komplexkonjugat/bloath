@@ -33,7 +33,7 @@ pub struct Suggestion {
 }
 
 priv fn qualified(f: Script, owner: str, op: str) -> str {
-    if f.definitions.any(|def| def.name.text == op) { "$owner.$op" } else { op.clone() }
+    if owner != "" && f.definitions.any(|def| def.name.text == op) { "$owner.$op" } else { op.clone() }
 }
 
 priv fn unify(law: Script, owner: str, lemma: Lemma, query: Script, root: u64) -> Option<Map<str,u64>> {
@@ -55,7 +55,7 @@ priv fn unify(law: Script, owner: str, lemma: Lemma, query: Script, root: u64) -
     .Some(move args)
 }
 
-priv fn premise(f: Script, owner: str, values: Map<str,str>, root: u64, depth: u64 = 0) -> Option<str> {
+fn premise(f: Script, owner: str, values: Map<str,str>, root: u64, depth: u64 = 0) -> Option<str> {
     if depth >= MAX_DEPTH { return .None }
     let t = f.terms[root]
     let op = qualified(f,owner,t.head.text)
@@ -173,4 +173,23 @@ pub fn Snapshot.discover(s: Snapshot, id: str, source: Source, sources: Sources,
     })
     for j in 0..hits.len() { hits[j].rank = j+1 }
     move hits
+}
+
+// Rank only after checking. Discovery cannot affect the context, the
+// certificate or the verdict, even if an optional catalog is unavailable.
+pub fn Snapshot.suggest(mut s: Snapshot, file: str, source: Source, sources: Sources) {
+    for i in 0..s.goals.len() {
+        let g = s.goals[i]
+        if g.file != file || !(g.status is .Hole | .Unproved) || s.focus is .Some(id) && g.id != id { continue }
+        let hits = s.discover(g.id,source,sources) ?? continue
+        let hints: Vec<str> = []
+        for hit in hits {
+            let hint = hit.method.clone()
+            if hit.requires_import is .Some(name) { hint.push(" (import $name)") }
+            if hit.unmet is .Some(need) { hint.push(" (missing $need)") }
+            hints.push(move hint)
+            if hints.len() == 3 { break }
+        }
+        s.goals[i].hints = move hints
+    }
 }

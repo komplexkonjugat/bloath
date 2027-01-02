@@ -155,7 +155,16 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
         t.inputs.push(name.clone())
         t.dep(r)
         if t.claim == INVALID { t.claim = r.claim }
-        if t.claim != r.claim { return t.reject("match.rigid","fact has a different conclusion") }
+        if t.claim != r.claim {
+            let actual = if r.origin is .Some(i) { c.out.goals[i].need.clone() } else {
+                for j in 0..scope.given.len() {
+                    let (label,text) = scope.given[scope.given.len()-1-j]
+                    if label == name { break text.clone() }
+                } else { name.clone() }
+            }
+            t.diff = .Some("expected: ${t.need}\nactual: $actual")
+            return t.reject("match.rigid","fact has a different conclusion")
+        }
         return r.fact
     }
     if t.claim == INVALID { return t.reject("match.rigid","expected an equality rule") }
@@ -386,7 +395,17 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
     if t.claim == INVALID { t.claim = current }
     if current != t.claim {
         let target = c.lib.typed(law.unit,mut c.d,env,def.claim,.Some(.Bool)) ?? return .None
-        if c.d.holds(target) != t.claim { return t.reject("match.rigid","instantiated conclusion differs from the goal") }
+        if c.d.holds(target) != t.claim {
+            let values = Map.new<str,str>()
+            for field in m.fields {
+                values.insert(field.name.text.clone(),c.lib.units[scope.unit].file.describe(field.value))
+            }
+            let unit = c.lib.units[law.unit]
+            let owner = if law.unit == scope.unit { "" } else { unit.name.clone() }
+            let actual = premise(unit.file,owner,values,def.claim) ?? unit.file.describe(def.claim)
+            t.diff = .Some("expected: ${t.need}\nactual: $actual")
+            return t.reject("match.rigid","instantiated conclusion differs from the goal")
+        }
         let i = last ?? return .None
         let conversion = c.convert(current,t.claim) ?? return .None
         last = .Some(c.s.fact(scope.ctx,t.claim,.Cut(i,conversion)))

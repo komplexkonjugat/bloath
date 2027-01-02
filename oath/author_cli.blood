@@ -38,7 +38,8 @@ fn author_route(args: Vec<str>) -> bool {
     if args[0] is "try" | "search" | "explain" | "scaffold" { return true }
     if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay" | "refute") { return false }
     args.contains("--json-version") || args.contains("--goal") || args.contains("--mode") ||
-        args.len() > 1 && args[1].ends_with(".proof") || args[0] == "check" && args.contains("--proof") ||
+        args.len() > 1 && args[1].ends_with(".proof") ||
+        args[0] is "check" | "goals" && (args.contains("--proof") || args.any(|a| a.ends_with(".proof"))) ||
         args.any(|a| a.ends_with(".okc")) || args[0] == "check" && args.contains("--budget")
 }
 
@@ -55,6 +56,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if flag == "" { return .None }
         if !flag.starts_with("-") { paths.push(flag.clone()); continue }
         if !flags.insert(flag.clone()) { return .None }
+        if flag == "--json" && r.op is "check" | "goals" && !args.contains("--json-version") { r.json = true; continue }
         let value = args.get_cloned(i) ?? return .None
         if value == "" || value.starts_with("--") { return .None }
         i += 1
@@ -152,6 +154,18 @@ fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
     if r.counter { return r.consumer_replay(a)? }
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
     let s = r.verify(a,inputs.sources)?
+    if r.json && r.op is "check" | "goals" && !r.deterministic &&
+       s.goals.any(|g| g.file == a.source.name && g.status is .Hole | .Unproved) {
+        if inputs.sources.installed.len() == 0 { inputs.sources.installed = oath.math.native_catalog() ?? [] }
+        let src = oath.declarative.Source { name: a.name.clone(), text: a.source.text.clone() }
+        s.suggest(a.source.name,src,inputs.sources)
+        for i in 0..s.goals.len() {
+            let g = s.goals[i]
+            if g.file == a.source.name && g.status is .Hole | .Unproved && g.hints.len() == 0 {
+                s.goals[i].hints = a.methods(s,g.id)
+            }
+        }
+    }
     if r.focus is .Some(id) {
         let bad = author_error("goal","expected one current goal in the selected file")
         let index = s.unique_goal(id) ?? fail bad

@@ -76,6 +76,8 @@ pub struct Goal {
     pub code: str = ""
     pub phase: str = "elaborate"
     pub detail: str = ""
+    pub diff: Option<str> = .None
+    pub hints: Vec<str> = []
     pub via: str = ""
     pub hole: Option<str> = .None
     pub witness: Option<Witness> = .None
@@ -176,6 +178,7 @@ struct Task {
     fields: Vec<(str,str)> = []
     cases: u64 = 0
     error: Option<Diagnostic> = .None
+    diff: Option<str> = .None
     hole: Option<Token> = .None
     observed: Observation = Observation {}
 }
@@ -317,7 +320,7 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
     let g = Goal { id: id.clone(), path, obligation_key: move key, attempt,
         file, at: t.at, end: t.end, need: t.need.clone(),
         via: t.via.clone(), search: c.s.ticks-std.num.max(t.start,c.charged), probes: t.observed.operations,
-        given: scope.given.clone() }
+        given: scope.given.clone(), diff: t.diff.clone() }
     c.charged = c.s.ticks
     let admissible = scope.hyps.len() == 0 || t.observed.admitted > 0
     g.attempts = t.observed.attempts
