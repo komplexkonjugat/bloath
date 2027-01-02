@@ -1,3 +1,4 @@
+import Checks.ImportAudit
 import OathKernel.Native
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -9,13 +10,7 @@ namespace Checks.NativeWire
 open Lean in
 run_cmd
   let env := (← getEnv).setExporting false
-  let legacy := [`Oath.Consistency, `Oath.Conversion, `Oath.Elimination, `Oath.Equal,
-    `Oath.Graph, `Oath.Infer, `Oath.Module, `Oath.Preservation, `Oath.Primitives,
-    `Oath.Reduction, `Oath.Relocation, `Oath.Rewrite, `Oath.Semantics, `Oath.Syntax,
-    `Oath.Typing, `Oath.Universe, `Oath.Values, `Oath.Weak]
-  for mod in env.header.moduleNames do
-    if legacy.contains mod || (`OathKernel.Dependent).isPrefixOf mod then
-      throwError "legacy dependency in native import closure: {mod}"
+  Checks.auditImports env
   let mut count : Nat := 0
   let mut seen : Array Name := #[]
   for (name,decl) in env.constants do
@@ -29,7 +24,7 @@ run_cmd
       unless seen.contains ax do seen := seen.push ax
   unless count > 0 && env.header.moduleNames.contains `OathKernel.Native do
     throwError "missing native theorem closure"
-  logInfo m!"Native: {count} theorems, axioms {seen}, no legacy modules (18 surface + 8 dependent)"
+  logInfo m!"Native: {count} theorems, axioms {seen}, native import closure checked"
 
 open OathKernel OathKernel.Native OathKernel.GraphCheck
 
@@ -159,7 +154,7 @@ private def checkStatement (dir : System.FilePath) (job : JobAdapter.ByteJob) : 
   require "OKS1 checksum" (decodeNativeOKS1 (flip raw 20)).isNone
   require "permission book" (decodeNativeOKS1 (reseal (flip raw (pin-8)))).isNone
   require "external grant" (decodeNativeOKS1 (reseal (flip raw (raw.length-34)))).isNone
-  require "OMS1" (decodeNativeOKS1 [79,77,83,1]).isNone
+  require "wrong magic" (decodeNativeOKS1 [79,77,83,1]).isNone
   require "surface OKS1" (decodeNativeOKS1 (reseal (raw.set 4 2))).isNone
 
 private def checkEvidence (dir : System.FilePath) (job : JobAdapter.ByteJob) : IO Unit := do

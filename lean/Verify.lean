@@ -22,10 +22,11 @@ private def moduleStem (file : String) : Option String := Id.run do
 
 -- A prefix cache hit can leave imports for deleted or renamed modules.
 -- Both Lake output trees mirror the source directories.
-private partial def pruneModules (dir src : System.FilePath) : IO Unit := do
+private def pruneModules (dir src : System.FilePath) (depth : Nat) : IO Unit := do
+  let depth + 1 := depth | throw (IO.userError s!"excessive cache depth: {dir}")
   for entry in ← dir.readDir do
     match (← entry.path.symlinkMetadata).type with
-    | .dir => pruneModules entry.path (src / entry.fileName)
+    | .dir => pruneModules entry.path (src / entry.fileName) depth
     | .file =>
       let some stem := moduleStem entry.fileName | continue
       let source := src / s!"{stem}.lean"
@@ -41,7 +42,7 @@ private def pruneLake : IO Unit := do
     if ← dir.pathExists then
       unless (← IO.FS.realPath dir) == dir do
         throw (IO.userError s!"refusing to prune through a symlink: {dir}")
-      pruneModules dir "."
+      pruneModules dir "." 128
 
 -- Each reduction unit gets a fresh process. Lean's allocator cap is
 -- independent of the measured peak resident set (GNU time, in KiB).
@@ -68,7 +69,7 @@ def main (args : List String) : IO Unit := do
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
   if opts.contains "--keep-lake" then pruneLake else run "lake" #["clean"]
-  run "lake" #["build","Oath","OathKernel","OathKernel.Dependent.Bridge","Oath.BIR.KernelWire","Oath.BIR.Counting",
+  run "lake" #["build","Oath","OathKernel","Checks.AxiomAudit","Oath.BIR.Counting",
     "Oath.BIR.Validate","Checks.Views","Checks.Multisite","Checks.Scalars","Checks.Arrays",
     "Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",

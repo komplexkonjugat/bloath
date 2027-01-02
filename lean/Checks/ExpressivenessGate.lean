@@ -1,3 +1,4 @@
+import Checks.ImportAudit
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import Lean.Util.Path
@@ -33,14 +34,7 @@ private def reaches (env : Environment) (localNames : Std.HashSet Name)
 run_cmd
   let env := (← getEnv).setExporting false
   let family := `OathKernel.Expressiveness
-  let excluded := [`Oath.Consistency, `Oath.Conversion, `Oath.Elimination, `Oath.Equal,
-    `Oath.Graph, `Oath.Infer, `Oath.Module, `Oath.Preservation, `Oath.Primitives,
-    `Oath.Reduction, `Oath.Relocation, `Oath.Rewrite, `Oath.Semantics, `Oath.Syntax,
-    `Oath.Typing, `Oath.Universe, `Oath.Values, `Oath.Weak, `OathKernel.Dependent]
-  -- Inspect the entire loaded graph, even modules unused in any proof.
-  for mod in env.header.moduleNames do
-    if excluded.any (·.isPrefixOf mod) then
-      throwError "expressiveness transitively imports {mod}"
+  Checks.auditImports env
   for path in ← (System.FilePath.mk "OathKernel/Expressiveness").walkDir do
     unless path.extension == some "lean" do continue
     let mod ← moduleNameOfFileName path none
@@ -71,7 +65,7 @@ run_cmd
         reaches env localNames root replay do
       throwError "{root} must use {replay}"
   logInfo m!"Expressiveness: {roots} theorem closures within \{propext, Quot.sound}, \
-    five replay dependencies, no legacy calculus imports"
+    five replay dependencies, import closure checked"
 
 end
 
