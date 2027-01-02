@@ -30,6 +30,55 @@ test "varint counterexample Replay binds the supplied point, source and observat
     let _ = target(exe,dir,args.clone(),2)?
 }
 
+test "refute distinguishes a failed assertion from an out-of-range byte lookup" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-byte-faults")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Two faults in the byte-weight lookup: an overly strict assertion
+    // on high bytes and an omitted check on the table index.
+    for (body,trap) in [
+        ("assert b < 128u8; if b < 128u8 { 1u64 } else { 2u64 }","assertion_failed"),
+        ("let weights = [1u8; 128]; weights[b.to_u64()].to_u64()","bounds_check")
+    ] {
+        std.sys.Fs.write_atomic("$dir/weight.blood","namespace lab
+            @oath pub fn agent_byte_weight(b: u8) -> u64 { $body }")?
+        let name = "lab.agent_byte_weight"
+        let r = target(exe,dir,["refute","weight.blood",name.clone(),"--out","$trap.ocv"],1)?
+        let w = r.get("goals")?.at(0)?.get("witness")?
+        assert w.get("replay")?.at(1)?.as_str() == .Some(trap.clone())
+        assert w.get("digest")?.as_str() == .Some(file_sha256("$dir/$trap.ocv")?)
+        let replay = target(exe,dir,["replay","weight.blood",name.clone(),"$trap.ocv","--budget","0"],1)?
+        assert replay.get("goals")?.at(0)?.get("witness")? == w
+    }
+}
+
+test "assumed image dimensions give only conditional safety and cannot authorize a build" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-conditional")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\" }")?
+    std.sys.Fs.write_atomic("$dir/lens.blood","namespace lab
+        @oath pub fn lens_pictures_bytes(lens_px: u64) -> u64 { lens_px * lens_px * 6 }
+        pub fn main() -> u8 { lens_pictures_bytes(2).to_u8() }")?
+    for verb in ["goals","prove"] {
+        let args: Vec<str> = [verb.clone(),".","lab.lens_pictures_bytes","--assume","0:0:8192"]
+        let conditional = report(exe,dir,args.clone(),2)?
+        assert conditional.get("verdict")?.as_str() == .Some("CONDITIONAL")
+        let s = conditional.get("safety")?
+        assert s.get("support")?.len() == 1 && s.get("conditional")?.len() == 2 && s.get("checked")?.len() == 0
+        args.append_move(["--assume","0:8193:9000"])
+        assert report(exe,dir,move args,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    }
+    let _ = invoke(exe,dir,["build","--assume","0:0:8192","-o","run"],2)?
+    assert !std.sys.Fs.exists("$dir/run")?
+}
+
 test "unsuccessful counterexample discovery leaves no evidence or positive verdict" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
