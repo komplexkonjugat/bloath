@@ -164,6 +164,7 @@ fn Report.show(r: Report) -> str {
 @derive(std.Json)
 priv struct GoalLine {
     id: str
+    path: str
     status: str
     need: str
     code: str = ""
@@ -251,8 +252,9 @@ fn check_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.
 
 fn goals_command(r: ProofRequest) -> (u8,str) needs { std.sys.Fs } fails { oath.declarative.Diagnostic } {
     let s = load_snapshot(r,.OKC1)?
-    let lines = [GoalLine { id: g.id.clone(), status: status_name(g.status), need: g.need.clone(),
-                            code: g.code.clone(), detail: g.detail.clone() } for g in s.goals]
+    let lines = [GoalLine { id: g.id.clone(), path: g.path.clone(), status: status_name(g.status),
+                            need: g.need.clone(), code: g.code.clone(), detail: g.detail.clone() }
+                 for g in s.goals]
     let out = GoalsReport { file: r.file.clone(), goals: move lines }
     let text = if r.json { "${std.json.encode(out)}\n" } else { out.show() }
     (0u8,text)

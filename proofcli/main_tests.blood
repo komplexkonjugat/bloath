@@ -1,0 +1,165 @@
+namespace oath.math
+
+const SAMPLE_LAWS: str = "lemma same_value(x) ensures x == x; { finish by refl; }
+lemma small_word() ensures 2u8 * 100 / 4 == 50; { finish by word; }"
+
+const OTHER_LAWS: str = "lemma other_value(x) ensures fork(nil,x) == fork(nil,x); { finish by refl; }"
+
+priv fn invoke(args: [str]) -> (u8,str,str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed }
+{
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = command(args.to_vec())
+    (code,std.sys.Stdio.Capture.stdout_text()?,std.sys.Stdio.Capture.stderr_text()?)
+}
+
+priv fn json_field(text: str, key: str) -> std.json.Value fails { std.NotFound } {
+    let root = std.json.Value.parse(text) ?? fail std.NotFound {}
+    root.get(key)?
+}
+
+test "native proof help advertises standalone commands without retired syntax" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+} {
+    for line in ["bloath proof check FILE.proof", "bloath proof goals FILE.proof",
+                 "bloath proof replay STATEMENTS.oks", "--budget 0", "--json", "oath_kernel"] {
+        assert HELP.contains(line)
+    }
+    for retired in ["Dependent proofs", "--proof-graph", "by_word", "by_finite", "by_lanes",
+                    "by_bv", "OMS1", "--json-version", "JSON v2", "oath.proof", "oath.surface",
+                    "--native", "--codec", "certify", "export", "bench"] {
+        assert !HELP.contains(retired)
+    }
+    let (code,text,err) = invoke(["proof","--help"])?
+    assert code == 0 && text == HELP && err == ""
+    let (code2,_,_) = invoke(["proof","-h"])?
+    assert code2 == 0
+}
+
+test "native check emits replayable statements and both certificate formats" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-proofcli-check")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let src = "$dir/check.proof"
+    let oks = "$dir/check.oks"
+    let okc = "$dir/check.okc"
+    let okp = "$dir/check.okp"
+    std.sys.Fs.write_atomic(src,SAMPLE_LAWS)?
+
+    let (code,text,_) = invoke(["proof","check",src.clone(),"--out",oks.clone(),"--json"])?
+    assert code == 0
+    assert json_field(text,"verdict")?.as_str() == .Some("PROVED")
+    assert json_field(text,"checker")?.as_str() == .Some(CHECKER)
+    assert json_field(text,"format")?.as_str() == .Some("OKC1")
+    let statements = std.sys.Fs.read(oks)?
+    assert statements.len() > 42 && statements.view_of()[..3] == std.bytes.of_str("OKS").view_of()
+
+    let (code_p,text_p,_) = invoke(["proof","check",src.clone(),"--out",okp.clone(),"--json"])?
+    assert code_p == 0 && json_field(text_p,"format")?.as_str() == .Some("OKP1")
+    assert std.sys.Fs.read(oks)? == statements
+    let cert_p = std.sys.Fs.read(okp)?
+    assert cert_p.view_of()[..4] == std.bytes.of_str("OKP1").view_of()
+
+    let (code_c,text_c,_) = invoke(["proof","check",src.clone(),"--out",okc.clone(),"--json"])?
+    assert code_c == 0 && json_field(text_c,"format")?.as_str() == .Some("OKC1")
+    let cert_c = std.sys.Fs.read(okc)?
+    assert cert_c.view_of()[..4] == std.bytes.of_str("OKC1").view_of()
+    assert cert_c != cert_p
+
+    let (code_r,text_r,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","0","--json"])?
+    assert code_r == 0 && json_field(text_r,"verdict")?.as_str() == .Some("REPLAYED")
+    let (code_rp,text_rp,_) = invoke(["proof","replay",oks.clone(),okp.clone(),"--budget","0"])?
+    assert code_rp == 0 && text_rp.contains("REPLAYED")
+    let (code_g,text_g,_) = invoke(["proof","goals",src.clone(),"--json"])?
+    assert code_g == 0 && text_g.contains("proved") && text_g.contains("same_value")
+}
+
+test "native replay refuses bit flips, mismatched statements, truncation and tiny budgets" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-proofcli-replay")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let src = "$dir/check.proof"
+    let other = "$dir/other.proof"
+    let oks = "$dir/check.oks"
+    let okc = "$dir/check.okc"
+    let bad_oks = "$dir/other.oks"
+    let flipped = "$dir/flipped.okc"
+    let truncated = "$dir/truncated.okc"
+    std.sys.Fs.write_atomic(src,SAMPLE_LAWS)?
+    std.sys.Fs.write_atomic(other,OTHER_LAWS)?
+    let (c0,_,_) = invoke(["proof","check",src.clone(),"--out",oks.clone()])?
+    assert c0 == 0
+    let (c1,_,_) = invoke(["proof","check",src.clone(),"--out",okc.clone(),"--json"])?
+    assert c1 == 0
+    let (c2,_,_) = invoke(["proof","check",other.clone(),"--out",bad_oks.clone()])?
+    assert c2 == 0
+
+    let cert = std.sys.Fs.read(okc)?
+    let damaged = cert.clone()
+    damaged[damaged.len()-1] ^= 1
+    std.sys.Fs.write_atomic(flipped,damaged.view_of())?
+    let (code_flip,text_flip,_) = invoke(["proof","replay",oks.clone(),flipped.clone(),"--json"])?
+    assert code_flip == 1 && json_field(text_flip,"verdict")?.as_str() == .Some("REJECTED")
+
+    let (code_other,text_other,_) = invoke(["proof","replay",bad_oks.clone(),okc.clone(),"--json"])?
+    assert code_other == 1 && json_field(text_other,"verdict")?.as_str() == .Some("REJECTED")
+    let (code_cross,_,_) = invoke(["proof","replay",oks.clone(),bad_oks.clone()])?
+    assert code_cross == 2
+
+    std.sys.Fs.write_atomic(truncated,cert.view_of()[..cert.len()-1])?
+    let (code_trunc,_,_) = invoke(["proof","replay",oks.clone(),truncated.clone()])?
+    assert code_trunc == 1
+
+    let (code_tiny,_,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","1"])?
+    assert code_tiny == 1
+    let (code_ok,text_ok,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--json"])?
+    assert code_ok == 0
+    let ticks = json_field(text_ok,"ticks")?.as_u64() ?? fail std.Malformed { at: 3 }
+    assert ticks > 1
+    let (code_exact,_,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","${ticks-1}","--json"])?
+    assert code_exact == 1
+}
+
+test "native check refuses holes, false claims and bad syntax and rejects retired flags" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-proofcli-negative")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let hole = "$dir/hole.proof"
+    let false_claim = "$dir/false.proof"
+    let broken = "$dir/broken.proof"
+    std.sys.Fs.write_atomic(hole,"lemma open(x) ensures x == x; { finish by ?; }")?
+    std.sys.Fs.write_atomic(false_claim,"lemma wrong() ensures 1u8 == 2u8; { finish by word; }")?
+    std.sys.Fs.write_atomic(broken,"lemma broken( { finish by refl; }")?
+
+    let (code_h,text_h,_) = invoke(["proof","check",hole.clone(),"--json"])?
+    assert code_h == 1 && json_field(text_h,"verdict")?.as_str() == .Some("REJECTED")
+    assert text_h.contains("hole")
+    let (code_g,text_g,_) = invoke(["proof","goals",hole.clone(),"--json"])?
+    assert code_g == 0 && text_g.contains("hole")
+
+    let (code_f,text_f,_) = invoke(["proof","check",false_claim.clone(),"--json"])?
+    assert code_f == 1 && json_field(text_f,"verdict")?.as_str() == .Some("REJECTED")
+
+    let (code_s,text_s,_) = invoke(["proof","check",broken.clone(),"--json"])?
+    assert code_s == 1 && json_field(text_s,"verdict")?.as_str() == .Some("REJECTED")
+
+    for flag in ["--proof-graph","--json-version","--native","--codec","--bogus"] {
+        let f = flag.clone()
+        assert request(["proof","check",hole.clone(),f.clone()]) is .None
+        assert request(["proof","check",hole.clone(),f.clone(),"2"]) is .None
+        let (code,text,_) = invoke(["proof","check",hole.clone(),f.clone()])?
+        assert code == 2 && !text.contains("PROVED")
+        let (code_j,text_j,_) = invoke(["proof","check",hole.clone(),f.clone(),"--json"])?
+        assert code_j == 2 && json_field(text_j,"verdict")?.as_str() == .Some("REJECTED")
+    }
+    assert request(["proof","replay","a.oks","b.okc"]) is .Some
+    assert request(["proof","replay","a.proof","b.okc"]) is .None
+    assert request(["proof","check",hole.clone(),"--out","out.okp","--budget","0","--json"]) is .Some
+}
