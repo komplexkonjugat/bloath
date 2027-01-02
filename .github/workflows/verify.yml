@@ -46,11 +46,11 @@ jobs:
             IFS= read -r -d '' path || full_ci
             [[ ! -L "$path" && "$change" =~ $regular ]] || full_ci
             case "$path" in
-              # The archive embeds OFFLINE.md and replay checks the golden goals.
-              docs/OFFLINE.md|docs/goals/*|lake*|*/lake*) full_ci ;;
+              # The archive embeds OFFLINE.md.
+              docs/OFFLINE.md|lake*|*/lake*) full_ci ;;
               README.md|DESIGN.md|.gitignore|kernel/RULES.md|lean/README.md) ;;
               docs/*.md|editors/*.md) ;;
-              release-examples/*/README.md) [[ "$path" =~ ^release-examples/([^/]+/){1,2}README\.md$ ]] || full_ci ;;
+              release-examples/ecosystem/README.md) ;;
               editors/vim/ftdetect/*.vim|editors/vim/ftplugin/*.vim|editors/vim/syntax/*.vim) ;;
               editors/vscode/language-configuration.json|editors/vscode/syntaxes/*.tmLanguage.json) ;;
               *) full_ci ;;
@@ -351,85 +351,59 @@ jobs:
         working-directory: lean
         run: .lake/build/bin/oath-tests ../build/bloath/proofs ../build/bin/bloath
       # Once both builds are ready, report each independent failure.
-      - name: Check and replay the border laws from the release example
+      - name: Check and replay varint_len
         if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        run: |
-          set -eo pipefail
-          for law in runs tiles; do
-            case "$law" in
-              runs) pin=94bebfd1c74988bcd5ab6f34f7ad9f6a0fb5021ae1d2081bfae5481855f89b70 ;;
-              tiles) pin=f8c4d666ee826777d1c933cc8e72aafbfc22b4e9088149cb90dfe283ededd801 ;;
-            esac
-            for ext in oks okp okc; do
-              build/bin/bloath prove "release-examples/border/$law.proof" --budget 0 --json --out "build/$law.$ext" |
-                jq -e --arg law "$law" '.targets | length == 1 and (.[0] | .name == $law and
-                  .verdict == "PROVED" and .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
-            done
-            for ext in okp okc; do
-              env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-                "--${ext}1" "build/$law.oks" "build/$law.$ext" --expect-oath "$pin"
-            done
-          done
-      - name: Check the tile border against a definition and a Blood reference
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        run: |
-          set -eo pipefail
-          src=build/border-project
-          mkdir "$src"
-          cp release-examples/border/*.{blood,proof} "$src/"
-          app=build/bin/bloath
-          ref=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
-          check_link() {
-            local label=$1 file=$2 name=$3 ext
-            shift 3
-            for ext in oks okp okc; do
-              "$app" prove "$file" "$name" "$@" --budget 0 --json --out "build/$label.$ext" --emit-bir |
-                jq -e '.targets | length == 1 and (.[0] | .verdict == "PROVED" and
-                  .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
-            done
-            for ext in okp okc; do
-              "$app" replay "$file" "$name" "build/$label.$ext" "$@" --budget 0 --json |
-                jq -e '.targets[0] | .verdict == "PROVED" and .residual == []'
-              env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-                "--${ext}1" "build/$label.oks" "build/$label.$ext"
-            done
+        env: {PACKAGE: varint_len}
+        run: &replay-ecosystem |
+          set -euo pipefail
+          src=release-examples/ecosystem/$PACKAGE
+          out=build/$PACKAGE
+          name=example.$PACKAGE
+          if [[ $PACKAGE == varint_len ]]; then name=example.pb_varint_len; fi
+          pin=$(jq -er --arg name "$name" '
+            .entries | select(length == 1 and .[0].function == $name) |
+            .[0].signature.oath_hash' "$src/oath.lock")
+          opts=(--expect-oath "$pin" --budget 0 --json)
+          failed=0
+          fail() { echo "::error::$PACKAGE: $* failed"; failed=1; }
+          proved() {
+            jq -e --arg name "$name" --arg pin "$pin" '
+              .targets | length == 1 and (.[0] | .name == $name and .mode == "reference" and
+                .pinned == true and .oath_hash == $pin and .verdict == "PROVED" and
+                .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
           }
-          check_link edges "$src/edges.blood" tiles.edges
-          check_link frame "$src/frame.blood" tiles.frame --proof "$src/frame.proof"
-          "$app" replay "$src/frame.blood" tiles.frame build/frame.okp --proof "$src/frame.proof" \
-            --budget 0 --opt 0.7.13 --opt-out build/edit
-          test "$("$app" pin "$src/edges.blood" --as tiles.frame --witness 5)" = "$ref"
-          check_link border "$src/frame.blood" tiles.frame --expect-oath "$ref"
-          "$app" replay "$src/frame.blood" tiles.frame build/border.okp --expect-oath "$ref" \
-            --budget 0 --opt 0.7.13 --opt-out build/direct-edit
-          cmp build/edges.bir build/border.ref.bir
-          cmp build/frame.bir build/border.bir
-          cmp build/frame.bir build/edit/original.bir
-          cmp build/border.bir build/direct-edit/original.bir
-          cmp build/edit/candidate.bir build/direct-edit/candidate.bir
-          if cmp -s build/edit/original.bir build/edit/candidate.bir; then
-            echo "Expected the checked area subtraction to change" >&2
-            exit 1
-          fi
-      - name: Replay the native tile border laws in both proof formats
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        run: |
-          set -eo pipefail
-          # Native imports use one flat project directory plus the pinned math catalog.
-          dir=build/border-laws
-          mkdir "$dir"
-          cp math/border/{areas,edges,frame}.proof math/oaths/{bounds,spec}.proof "$dir/"
+
+          # Recompute the reference signature without rewriting the consumer's lock.
+          build/bin/bloath pin "$src/reference.blood" --witness 0 --hash-only --json |
+            jq -e --slurpfile lock "$src/oath.lock" '. == $lock[0].entries[0].signature' || fail pin
+          build/bin/bloath check "$src" "${opts[@]}" | proved || fail check
           for ext in oks okp okc; do
-            build/bin/bloath prove "$dir/frame.proof" --budget 0 --out "$dir/frame.$ext" --json |
-              jq -e '.targets | length == 1 and (.[0] | .name == "frame" and
-                .verdict == "PROVED" and .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
+            build/bin/bloath prove "$src" --out "$out.$ext" "${opts[@]}" | proved || fail prove "$ext"
           done
-          # Pin the complete native statement, including equal_runs and the admission witness.
-          pin=d78c8f01772888b74a557fdab4fce305a2f1bfa5d3f7609b740efa6ffe18c5f9
+          for ext in okp okc; do
+            build/bin/bloath replay "$src" "$out.$ext" "${opts[@]}" | proved || fail replay "$ext"
+          done
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
+            --okp1 "$out.oks" "$out.okp" || fail "Lean OKP1"
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"
+            --okc1 "$out.oks" "$out.okc" || fail "Lean OKC1"
+          exit "$failed"
+      - name: Check and replay slots_of
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
+        env: {PACKAGE: slots_of}
+        run: *replay-ecosystem
+      - name: Check and replay frame_samples
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
+        env: {PACKAGE: frame_samples}
+        run: *replay-ecosystem
+      - name: Check and replay value_size
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
+        env: {PACKAGE: value_size}
+        run: *replay-ecosystem
+      - name: Check and replay ilog
+        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
+        env: {PACKAGE: ilog}
+        run: *replay-ecosystem
 
   # Keep the existing required status. Only a successful docs-only
   # classification may skip certification, even if a prerequisite failed.
