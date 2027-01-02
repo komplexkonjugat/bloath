@@ -79,13 +79,15 @@ fn sample(b: Budget, path: str, op: str) -> (Receipt,u64)
 @derive(std.Json)
 struct Sample { job: Receipt, prove_ns: u64, replay_ns: u64 }
 
-priv fn run() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound } {
+priv fn run(group: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound } {
     let dir = "build/.bench-${std.sys.Process.pid()}"
     std.sys.Fs.create_dir_mode(dir,448)?
     defer { std.sys.Fs.remove_tree(dir) ?? () }
     let raw = ""
     let table = "| Module | Prove ns | Source Replay ns | Goals | Rows | Ticks | OKS1 B | OKP1 B |\n|---|---:|---:|---:|---:|---:|---:|---:|\n"
     for b in workloads() {
+        let heavy = b.name is "foundations" | "paths" | "index" | "counter_index"
+        if group != "" && (group == "heavy") != heavy { continue }
         let path = "$dir/${b.name}.okp"
         let (warm,_) = sample(b,path,"prove")?
         let prove: Vec<u64> = []
@@ -109,8 +111,14 @@ priv fn run() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Probl
     std.sys.Stdio.write_out(table)?
 }
 
-pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
-    let reason = try { run()?; return 0 } catch {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 0 && !(args.len() == 2 && args[0] == "--group" && args[1] is "heavy" | "light") {
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/bench.blood [-- --group heavy|light]\n") ?? ()
+        return 2
+    }
+    let group = if args.len() == 0 { "" } else { args[1].clone() }
+    let reason = try { run(group)?; return 0 } catch {
         Problem { why } => why
         std.sys.IoError { path, kind } => "$path: ${kind.message()}"
         std.json.Bad { .. } | std.NotFound {} => "invalid native benchmark report"
