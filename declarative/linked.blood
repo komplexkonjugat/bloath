@@ -8,6 +8,7 @@ pub struct Obligation {
     pub root: u32
     pub summary: Option<u32> = .None
     pub fragment: Fragment
+    pub bind_subject: bool = false
 }
 
 pub struct Linked {
@@ -28,7 +29,8 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
     for j in 0..role.params.len() {
         claim = l.dag.add(.All(claim,(role.params.len()-1-j).to_u16()))
     }
-    let identity = l.dag.identity("${l.name}/${role.name}")
+    let identity = l.dag.entry_identity("${l.name}/${role.name}",l.subject,l.obligation.bind_subject)
+    if identity == INVALID { return .None }
     let domain = l.dag.add(.Top)
     let decl = Declaration { identity, domain, claim }
     let declarations: Vec<Declaration> = []

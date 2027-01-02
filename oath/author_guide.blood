@@ -36,7 +36,9 @@ Use emit to save linked BIR v33 for a named function, even without a proof or ma
             ["try","reverse.proof","--goal","ID","--by","exits","--json-version","2"],
             ["explain","reverse.proof","--goal","ID","--json-version","2"],
             ["check","reverse.proof","--json-version","2"],
-            ["emit","reverse.blood","modular.bit_reverse","--out","reverse.bir","--json"]
+            ["emit","reverse.blood","modular.bit_reverse","--out","reverse.bir","--json"],
+            ["prove","reverse.blood","modular.bit_reverse","--safety","--out","reverse.okp"],
+            ["replay","reverse.blood","modular.bit_reverse","reverse.okp","--safety","--budget","0"]
         ],
         example: "attach entry {\n    finish by exits;\n}",
         habits: [

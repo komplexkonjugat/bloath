@@ -140,6 +140,7 @@ fn NativeGoal.triage(g: NativeGoal, mut snapshot: oath.declarative.Snapshot, fil
         .Equivalent { reference, candidate, .. } | .Typed { reference, candidate } =>
             compare_steps(reference,candidate,mut snapshot,file)
         .Pinned(pair) => compare_steps(pair.reference,pair.candidate,mut snapshot,file)
+        .Safety(target) => compare_steps(target.program,target.program,mut snapshot,file)
         .Contract(p) | .First(p) | .Midpoint(p) => compare_steps(p,p,mut snapshot,file)
     }
 }

@@ -59,6 +59,17 @@ priv fn Dag.lemma_identity(mut d: Dag, name: str) -> u32 {
     tree
 }
 
+// OKP1 carries only the graph pin and proof. Include the consumer's
+// descriptor digest in the public identity for subject-bound requests,
+// even if different images lower to the very same safety formula.
+fn Dag.entry_identity(mut d: Dag, name: str, subject: oath_kernel.Subject, bind_subject: bool) -> u32 {
+    let role = d.identity(name)
+    if !bind_subject { return role }
+    let bytes = descriptor(subject) ?? return INVALID
+    let binding = d.lemma_identity(digest(bytes.view_of()))
+    d.add(.Fork(role,binding))
+}
+
 priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference, identity: u32) -> Reference {
     let closed = Reference { name: scope.path.clone(), claim: INVALID, fact: .None, origin: result.origin }
     if result.origin is .Some(i) { c.out.roots.push(c.out.goals[i].id.clone()) }
@@ -184,7 +195,7 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
                               claim: INVALID, error: .Some(move e) }
         } }
         let end = c.block(scope.clone(),a.body,move target)
-        let identity = c.d.identity(scope.path)
+        let identity = c.d.entry_identity(scope.path,c.request.expected,c.linked is .Some(ob) && ob.bind_subject)
         let _ = c.publish(scope,end,identity)
     }
 }

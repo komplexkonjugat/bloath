@@ -10,11 +10,19 @@ pub struct PinnedComparison {
     oath_hash: str
 }
 
+// Only selection can supply a pin. Safety describes the current entry,
+// independently of the comparison against the implementation in the lock.
+pub struct SafetyTarget {
+    program: Program
+    pin: Option<str> = .None
+}
+
 pub enum NativeGoal {
     Equivalent { reference: Program, candidate: Program, positive: bool }
     Typed { reference: Program, candidate: Program }
     Pinned(PinnedComparison)
     Contract(Program)
+    Safety(SafetyTarget)
     Midpoint(Program)
     First(Program)
 }
@@ -103,6 +111,7 @@ fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } 
             job
         }
         .Contract(p) => native_contract(p)?
+        .Safety(target) => native_contract(target.program,true,target.pin)?
         .Equivalent { reference, candidate, positive } => native_equivalence(reference,candidate,positive)?
         .Midpoint(p) => native_midpoint(p)?
         .First(p) => native_first(p)?

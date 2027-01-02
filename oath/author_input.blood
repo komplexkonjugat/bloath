@@ -26,6 +26,7 @@ fn NativeGoal.program(g: NativeGoal) -> Program {
     match g {
         .Equivalent { candidate, .. } | .Typed { candidate, .. } => candidate.clone()
         .Pinned(pair) => pair.candidate.clone()
+        .Safety(target) => target.program.clone()
         .Contract(p) | .First(p) | .Midpoint(p) => p.clone()
     }
 }
@@ -214,6 +215,15 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
         let display = g.describe(r.op,.None)?
         return AuthorInput { source: oath.declarative.Source { name: file, text: "" }, name: name.clone(),
             display, goal: .Some(move g), authored: false }
+    }
+    if r.safety {
+        let baseline = lock.baseline(mut tool,target,"$dir/lock",file)?
+        let pin: Option<str> = if baseline is .Some(b) { .Some(b.admitted.signature().oath_hash) } else { .None }
+        if r.expected is .Some && r.expected != pin { fail bad }
+        let goal = NativeGoal.Safety(SafetyTarget { program: move candidate, pin: pin.clone() })
+        let result = goal.attachment(goal.describe(r.op,pin)?,file,.None)?
+        result.lock = lock.checksum.clone()
+        return result
     }
     let proof: Option<str> = if r.proof is .Some(p) { .Some(p.clone()) } else if r.path.ends_with(".proof") {
         .Some(r.path.clone())
