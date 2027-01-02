@@ -269,13 +269,9 @@ ensures execute(slot,p,v,prediction(v)) == binary.step(slot,p,v); {
     finish by refl;
 }
 
-// Record one call per nonempty interval. A failed call, read or
-// increment clears the normal flag. A padded visit to the empty slice
-// is idle. No caller ever observes a callee at an excluded input.
-fn inspect(slot,v,u) = select(order.lt(right(u),end(v)),
-    select(order.le(inc(right(u)),replace.limit(slot)),u,nil),nil);
-fn observe(slot,f,v) = select(left(v),prediction(v),
-    inspect(slot,v,replace.report(slot,f,start(v),end(v))));
+// Record only the callee's flag and numeric answer. A padded visit
+// to an empty slice is idle. The caller checks the bounds on replay.
+fn observe(slot,f,v) = select(left(v),prediction(v),replace.report(slot,f,start(v),end(v)));
 fn log(slot,inner,outer,f,xs,p,k) = fold(k,nil,t,
     fork(observe(slot,f,state(slot,inner,xs,p,right(left(t)))),right(right(t))));
 fn schedule(slot,inner,outer,xs,p,k) = fold(k,nil,t,
@@ -288,20 +284,7 @@ requires live: order.Lt(start(v),end(v));
 ensures observe(slot,f,v) == prediction(v); {
     have lo: replace.Fits(slot,start(v)) by order.le_trans {a:start(v),b:end(v),c:replace.limit(slot)}
         where { ab by order.le_add {a:start(v),b:size(left(v))}; };
-    have mid: order.Lt(replace.mean(start(v),end(v)),end(v)) by
-        replace.upper {a:start(v),b:end(v),m:replace.mean(start(v),end(v))}
-            where { ok by replace.mean_bounds {a:start(v),b:end(v)}; };
-    have hi: replace.Fits(slot,inc(replace.mean(start(v),end(v)))) by
-        order.le_trans {a:inc(replace.mean(start(v),end(v))),b:end(v),c:replace.limit(slot)};
-    have accepted: inspect(slot,v,prediction(v)) == prediction(v) by {
-        have val: right(prediction(v)) == replace.mean(start(v),end(v)) by compute;
-        rewrite val forward at lhs;
-        rewrite mid forward at lhs;
-        rewrite hi forward at lhs;
-        finish by compute;
-    };
     rewrite replace.selected {a:start(v),b:end(v)} forward at lhs;
-    rewrite accepted forward at lhs;
     finish by order.constant_select {x:left(v),y:prediction(v)};
 }
 lemma inactive(slot,inner,outer,f,v) requires empty: left(v) == nil;
@@ -315,7 +298,57 @@ ensures replace.Fits(slot,end(state(slot,inner,xs,p,k))); {
         where { ab by path_bound; };
 }
 
-fn consume(slot,p,c,r) = fork(run.both(left(c),left(r)),execute(slot,p,right(r),c));
+// A read is strictly below the current upper bound. Prove the
+// increment fits independently, using that the upper bound fits.
+fn active(ys) = run.neg(ys);
+fn check(ys,r) = select(active(ys),r,nil);
+fn inspect(slot,v,c) = select(check(left(v),order.lt(right(c),end(v))),
+    select(check(left(v),order.le(inc(right(c)),replace.limit(slot))),left(c),nil),nil);
+lemma nonempty(slot,a,x,r) ensures order.Lt(a,addition.add(a,size(fork(x,r)))); {
+    have len: size(fork(x,r)) == inc(size(r)) by compute;
+    rewrite len forward at lhs;
+    rewrite addition.add_succ {b:size(r)} forward at lhs;
+    rewrite order.drop_heads {a:a,b:addition.add(a,size(r)),x:nil,y:nil} forward at lhs;
+    finish by order.le_add {b:size(r)};
+}
+lemma read_ok(slot,a,ys)
+ensures check(ys,order.lt(replace.mean(a,addition.add(a,size(ys))),addition.add(a,size(ys)))) == nil; {
+    induction ys {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            have ok: order.Lt(a,addition.add(a,size(ys))) by nonempty;
+            have h: order.Lt(replace.mean(a,addition.add(a,size(ys))),addition.add(a,size(ys))) by
+                replace.upper {b:addition.add(a,size(ys)),m:replace.mean(a,addition.add(a,size(ys)))}
+                    where { ok by replace.mean_bounds {b:addition.add(a,size(ys))}; };
+            rewrite h forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma increment_ok(slot,a,b,c) requires bc: order.Le(b,c);
+ensures select(order.le(a,b),order.le(a,c),nil) == nil; {
+    have step: select(order.le(a,b),select(order.le(b,c),order.le(a,c),nil),nil) == nil
+        by sequences.guarded_trans;
+    have keep: select(order.le(b,c),order.le(a,c),nil) == order.le(a,c)
+        by { rewrite bc forward at lhs; finish by compute; };
+    rewrite keep backward at lhs;
+    finish by step;
+}
+lemma checked(slot,inner,v) requires fit: replace.Fits(slot,end(v));
+ensures inspect(slot,v,prediction(v)) == run.yes; {
+    have val: right(prediction(v)) == replace.mean(start(v),end(v)) by compute;
+    have read: check(left(v),order.lt(replace.mean(start(v),end(v)),end(v))) == nil
+        by read_ok {a:start(v),ys:left(v)};
+    have safe: check(left(v),order.le(inc(replace.mean(start(v),end(v))),replace.limit(slot))) == nil
+        by merge.guard_trans {d:active(left(v)),e:order.lt(replace.mean(start(v),end(v)),end(v)),
+            f:order.le(inc(replace.mean(start(v),end(v))),replace.limit(slot))}
+            where { b by increment_ok {a:inc(replace.mean(start(v),end(v))),b:end(v),c:replace.limit(slot)}; };
+    rewrite val forward at lhs;
+    rewrite read forward at lhs;
+    rewrite safe forward at lhs;
+    finish by compute;
+}
+fn consume(slot,p,c,r) = fork(run.both(inspect(slot,right(r),c),left(r)),execute(slot,p,right(r),c));
 fn replay(slot,inner,xs,p,cs) = fold(cs,fork(run.yes,fork(data(xs),binary.done)),t,
     consume(slot,p,left(left(t)),right(right(t))));
 lemma next_call(slot,inner,outer,xs,p,c,cs)
@@ -346,24 +379,63 @@ ensures schedule(slot,inner,outer,xs,p,fork(z,k)) ==
     }
     finish by step;
 }
-lemma follow(slot,inner,p,v) ensures consume(slot,p,prediction(v),fork(run.yes,v)) == fork(run.yes,binary.step(slot,p,v)); {
+lemma follow(slot,inner,p,v) requires fit: replace.Fits(slot,end(v));
+ensures consume(slot,p,prediction(v),fork(run.yes,v)) == fork(run.yes,binary.step(slot,p,v)); {
     have a: right(fork(run.yes,v)) == v by compute;
     rewrite a forward at lhs;
     rewrite predicted_step forward at lhs;
+    rewrite checked forward at lhs;
     finish by compute;
 }
-lemma replay_path(slot,inner,outer,frame,xs,p,k)
-ensures replay(slot,inner,xs,p,schedule(slot,inner,outer,xs,p,k)) == fork(run.yes,state(slot,inner,xs,p,k)); {
-    induction k {
-        nil => { finish by compute; }
-        fork(z,r) => {
-            rewrite next_schedule {k:r} forward at lhs;
-            rewrite next_call {c:prediction(state(slot,inner,xs,p,r)),cs:schedule(slot,inner,outer,xs,p,r)} forward at lhs;
-            rewrite r_ih forward at lhs;
-            rewrite binary.path_step {h:r,xs:data(xs)} forward at rhs;
-            finish by follow {v:state(slot,inner,xs,p,r)};
+// Mask only the induction parameter. The actual input is recovered
+// below for every representable length.
+fn bounded(slot,xs) = select(order.le(size(xs),replace.limit(slot)),xs,nil);
+lemma select_size(slot,c,xs,n)
+ensures order.le(size(select(c,xs,nil)),n) == select(c,order.le(size(xs),n),nil); {
+    induction c {
+        nil => {
+            have keep: select(c,xs,nil) == xs by compute;
+            rewrite keep forward at lhs;
+            finish by compute;
+        }
+        fork(x,r) => {
+            have clear: size(select(c,xs,nil)) == nil by compute;
+            rewrite clear forward at lhs;
+            rewrite sequences.zero_le {b:n} forward at lhs;
+            finish by compute;
         }
     }
+}
+lemma bounded_fit(slot,inner,xs) ensures replace.Fits(slot,size(bounded(slot,xs))); {
+    rewrite select_size {c:order.le(size(xs),replace.limit(slot)),n:replace.limit(slot)} forward at lhs;
+    finish by sequences.clear {v:order.le(size(xs),replace.limit(slot))};
+}
+lemma replay_zero(slot,inner,outer,frame,xs,p)
+ensures replay(slot,inner,xs,p,schedule(slot,inner,outer,xs,p,nil)) == fork(run.yes,state(slot,inner,xs,p,nil)); {
+    finish by compute;
+}
+lemma replay_bounded(slot,inner,outer,frame,xs,p,k)
+ensures replay(slot,inner,bounded(slot,xs),p,schedule(slot,inner,outer,bounded(slot,xs),p,k)) ==
+    fork(run.yes,state(slot,inner,bounded(slot,xs),p,k)); {
+    induction k {
+        nil => { finish by replay_zero {xs:bounded(slot,xs)}; }
+        fork(z,r) => {
+            rewrite next_schedule {xs:bounded(slot,xs),k:r} forward at lhs;
+            rewrite next_call {xs:bounded(slot,xs),c:prediction(state(slot,inner,bounded(slot,xs),p,r)),
+                cs:schedule(slot,inner,outer,bounded(slot,xs),p,r)} forward at lhs;
+            rewrite r_ih forward at lhs;
+            rewrite binary.path_step {h:r,xs:data(bounded(slot,xs))} forward at rhs;
+            finish by follow {v:state(slot,inner,bounded(slot,xs),p,r)} where {
+                fit by available {xs:bounded(slot,xs),k:r} where { fit by bounded_fit; };
+            };
+        }
+    }
+}
+lemma replay_path(slot,inner,outer,frame,xs,p,k) requires fit: replace.Fits(slot,size(xs));
+ensures replay(slot,inner,xs,p,schedule(slot,inner,outer,xs,p,k)) == fork(run.yes,state(slot,inner,xs,p,k)); {
+    have keep: bounded(slot,xs) == xs by { rewrite fit forward at lhs; finish by compute; };
+    rewrite keep backward at goal;
+    finish by replay_bounded;
 }
 
 // A caller supplies the pointwise contract along the finite list of
@@ -396,6 +468,15 @@ ensures Midpoints(slot,inner,outer,f,xs,p,fork(z,k)); {
 }
 lemma empty_log(slot,inner,outer,frame,f,xs,p) ensures Midpoints(slot,inner,outer,f,xs,p,nil); {
     finish by compute;
+}
+lemma pad(slot,inner,outer,frame,f,xs,p,z,k) requires prior: Midpoints(slot,inner,outer,f,xs,p,k);
+requires empty: left(state(slot,inner,xs,p,k)) == nil;
+ensures Midpoints(slot,inner,outer,f,xs,p,fork(z,k)); {
+    rewrite next_log forward at lhs;
+    rewrite next_schedule forward at rhs;
+    rewrite prior forward at lhs;
+    rewrite inactive {v:state(slot,inner,xs,p,k)} forward at lhs;
+    finish by refl;
 }
 
 fn input(slot,xs) = linear.take(slot,replace.narrow32(slot,size(xs)),xs);
