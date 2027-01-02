@@ -1635,17 +1635,46 @@ theorem generic_argument_refusal (b : Generic.Scalar.Pred) (n : Generic.Scalar.N
       [⟨.reg 0,[],0,.leaf (.word 1)⟩] = none :=
   ⟨by decide +kernel,rfl,rfl⟩
 
+-- A stop that contradicts the selected value rules out every native
+-- derivation for this input, regardless of the proposed recursion depth.
+open OathKernel.LoopsAdequacy (BoundedProof Replay subject native_recursive_bounded)
+
+def RecursiveRefusal (wire name : List Nat) (x v : Nat) (a : Scalars.Answer) :=
+  Stopped wire name x .frozen a ∧
+    ∀ (src : OathKernel.LoopsAdequacy.Image) (spec : OathKernel.LoopsAdequacy.Function),
+      src.bytes = wire → src.name = name → spec.domain x = true → spec.value x = v →
+      ∀ p plan b budget witness visits actual,
+        ¬ (BoundedProof src p (.calls plan b) budget spec witness visits ∧
+           Replay .calls (subject .calls spec.selection src) actual)
+
+private theorem recursive_stop (seen : observed wire name x steps .frozen = some a)
+    (wrong : a.exit ≠ .returned (.word v)) : RecursiveRefusal wire name x v a := by
+  have hit := observed_stop seen
+  refine ⟨hit,?_⟩
+  obtain ⟨_,_,dec,sig,_,_,stop⟩ := hit
+  rintro src spec bytes entry inside value _ _ _ _ _ _ _ ⟨h,ok⟩
+  obtain ⟨_,read,found,good⟩ := native_recursive_bounded h ok
+  rw [bytes] at read
+  rw [entry] at found
+  cases Option.some.inj (read.symm.trans dec)
+  cases Option.some.inj (found.symm.trans sig)
+  have returned := (good.point x inside).2
+  rw [value] at returned
+  exact wrong (returned.unique stop)
+
 -- Use the right sibling twice, or project the first field instead of
 -- the second. Both altered images still terminate and return a word.
 theorem generic_recursive_sibling :
-    Stopped (bisectBIR.set 870 14) bisect 3 .frozen (.word 8) ∧
-    Stopped ((splitBIR.set 374 0).set 383 0) splitName 5 .frozen (.word 5) :=
-  ⟨observed_stop (steps := 67) (by decide +kernel),observed_stop (steps := 112) (by decide +kernel)⟩
+    RecursiveRefusal (bisectBIR.set 870 14) bisect 3 6 (.word 8) ∧
+    RecursiveRefusal ((splitBIR.set 374 0).set 383 0) splitName 5 10 (.word 5) :=
+  ⟨recursive_stop (steps := 67) (by decide +kernel) (by nofun),
+   recursive_stop (steps := 112) (by decide +kernel) (by nofun)⟩
 
 theorem generic_recursive_faults :
-    Stopped riseBIR rise (2^63-1) .frozen (.trap 0 (some 8)) ∧
-    Stopped fieldBIR field 5 .frozen (.word 2) :=
-  ⟨observed_stop (steps := 21) (by decide +kernel),observed_stop (steps := 28) (by decide +kernel)⟩
+    RecursiveRefusal riseBIR rise (2^63-1) (2^63) (.trap 0 (some 8)) ∧
+    RecursiveRefusal fieldBIR field 5 1 (.word 2) :=
+  ⟨recursive_stop (steps := 21) (by decide +kernel) (by nofun),
+   recursive_stop (steps := 28) (by decide +kernel) (by nofun)⟩
 
 theorem generic_linked_helper {p : OathKernel.Adequacy.Program}
     (src : OathKernel.Adequacy.octets p.wire = relayBIR.set 438 24) :
@@ -1752,11 +1781,11 @@ theorem back_refused : Disagrees (pointClaim "repeated" 1 0) repeatedBIR 1 (.nor
   mismatch rfl (by decide) callLimit (by decide +kernel)
 
 open CallCertificates in
-theorem rise_refused : Stopped riseBIR rise (2^63-1) .frozen (.trap 0 (some 8)) :=
+theorem rise_refused : RecursiveRefusal riseBIR rise (2^63-1) (2^63) (.trap 0 (some 8)) :=
   generic_recursive_faults.1
 
 open CallCertificates in
-theorem field_refused : Stopped fieldBIR field 5 .frozen (.word 2) :=
+theorem field_refused : RecursiveRefusal fieldBIR field 5 1 (.word 2) :=
   generic_recursive_faults.2
 
 -- A singleton domain makes every mutation falsifiable by one machine
