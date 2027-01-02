@@ -23,19 +23,22 @@ priv fn web_checked(mut g: Dag, w: Wasm, k: u64) -> u64 fails { Refusal } {
     let sig = w.types[w.indices[w.entry]]
     if sig.args != [64u64] || sig.result != 64 || ops.len() != 92 { fail stop(g, "signed ABI") }
     stack_frame(g, w, 32)?
+    // ThinLTO renumbers helpers. Both calls must name the same function
+    // and its entire signature and body must match wide_product below.
+    let multiply = ops[26].imm
     // Positive increment wraps iff the signed result decreased. Each
     // square fits iff its high word is the sign extension of the low.
     // For subtraction, (y>0) must agree with (x-y<x), including y=0.
     let _ = sequence(mut g, ops, 0, [
         35,65,32,107,34,1,36,2,2,2,2,32,0,66,k,124,34,2,32,0,83,13,72,
-        32,1,65,16,106,32,2,32,2,66,63,135,34,3,32,2,32,3,16,7,
+        32,1,65,16,106,32,2,32,2,66,63,135,34,3,32,2,32,3,16,multiply,
         32,1,41,24,32,1,41,16,34,2,66,63,135,82,13,77,
-        32,1,32,0,32,0,66,63,135,34,3,32,0,32,3,16,7,
+        32,1,32,0,32,0,66,63,135,34,3,32,0,32,3,16,multiply,
         32,1,41,8,32,1,41,0,34,0,66,63,135,82,13,82,
         32,0,66,0,85,32,2,32,0,125,34,0,32,2,83,71,13,87,
         32,1,65,32,106,36,32,0,15,11
     ])?
-    wide_product(mut g, w, 7)?
+    wide_product(mut g, w, multiply)?
     for pc in [72u64,77,82,87] {
         diagnostic(mut g, w, pc, 1)?
         if ops[pc+4].code != 11 { fail stop(g, "overflow continuation") }
