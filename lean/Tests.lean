@@ -72,15 +72,15 @@ private def kernelTests (bin : System.FilePath) : IO Unit := do
   require s!"CLI help exit 2: {help.exitCode} {help.stderr}"
     (help.exitCode == 2 && help.stderr.startsWith "Usage: oath-replay ")
 
--- Each native gate has its own main and audits its entire import graph.
--- Check both gates in their own import environments.
+-- Re-elaborate both import and axiom audits in isolation, even on cache
+-- hits. Compile the repeated byte-level checks over both proof formats.
 private def nativeTests (bin : System.FilePath) : IO Unit := do
-  for (gate,args) in [("NativeWireTests",#[]),("NativeReplayGate",#["--cli",bin.toString])] do
-    let child ← IO.Process.spawn {
-      cmd := "lake", stdin := .null,
-      args := #["env","lean","-DwarningAsError=true","--run",s!"Checks/{gate}.lean"] ++ args}
+  for args in [#["env","lean","-DwarningAsError=true","--run","Checks/NativeWireTests.lean"],
+               #["env","lean","-DwarningAsError=true","Checks/NativeReplayGate.lean"],
+               #["exe","oath-replay-gate","--cli",bin.toString]] do
+    let child ← IO.Process.spawn {cmd := "lake", stdin := .null, args}
     let status ← child.wait
-    unless status == 0 do throw (IO.userError s!"Checks.{gate} exited {status}")
+    unless status == 0 do throw (IO.userError s!"lake {args} exited {status}")
 
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")

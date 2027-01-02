@@ -1,10 +1,11 @@
+import Checks.ImportAudit
 import Lean.Compiler.ImplementedByAttr
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import Lean.Util.Path
 import OathKernel.Replay
 
-/- From lean/: lake env lean --run Checks/NativeReplayGate.lean
+/- From lean/: lake exe oath-replay-gate
    Add --cli .lake/build/bin/oath-replay for compiled file replay.
    The gate itself can run with only the native modules present. -/
 namespace Checks.NativeReplayGate
@@ -15,15 +16,9 @@ open Lean in
 run_cmd
   let env := (← getEnv).setExporting false
   let family := `OathKernel.Replay
-  let forbidden := [`Oath.Consistency, `Oath.Conversion, `Oath.Elimination, `Oath.Equal,
-    `Oath.Graph, `Oath.Infer, `Oath.Module, `Oath.Preservation, `Oath.Primitives,
-    `Oath.Reduction, `Oath.Relocation, `Oath.Rewrite, `Oath.Semantics, `Oath.Syntax,
-    `Oath.Typing, `Oath.Universe, `Oath.Values, `Oath.Weak, `OathKernel.Dependent,
-    `Oath.BIR.Counter, `Oath.BIR.Claims, `Oath.BIR.ImmutableRoots, `Oath.BIR.Generic.Observation,
-    `Oath.BIR.Generic.Binding]
+  Checks.auditImports env
   let mut reached : Std.HashSet Name := {family}
   for mod in env.header.moduleNames.reverse do
-    if forbidden.any (·.isPrefixOf mod) then throwError "disallowed replay dependency {mod}"
     unless reached.contains mod do continue
     let some i := env.getModuleIdx? mod | throwError "missing module {mod}"
     for imp in env.header.moduleData[i.toNat]!.imports do
@@ -74,7 +69,7 @@ run_cmd
   for n in [``Ground.Wasm.residual_refused,``Ground.X64.residual_refused] do
     check n [``native_okp1_residual_refused,``native_okc1_residual_refused]
   logInfo m!"Native replay: {localNames.size} declarations, {proofs} theorems, \
-    axioms within \{propext, Quot.sound}; no legacy imports"
+    axioms within \{propext, Quot.sound}; import closure checked"
 
 set_option backward.match.sparseCases false
 
@@ -246,6 +241,19 @@ private def pins (exe : Option String) (dir : System.FilePath) : IO Unit := do
     require "one tick short" (!CLI.graph p {a with budget:=z.ticks-1})
   for a in other.replays q.subject ++ grant.replays q.subject do
     require "substituted or open proof" (!CLI.graph p {a with statement:=z.oks})
+  if let some cmd := exe then
+    let some cert := Cert.decode_cert z.okc | throw (IO.userError "compact certificate")
+    let some (pin,_) := decodeNativeOKP1 z.okp z.ticks | throw (IO.userError "graph")
+    put (dir / "job.pin") pin
+    put (dir / "left") cert.compact.1
+    put (dir / "right") cert.compact.2
+    for (fuel,accept) in [(z.ticks,true),(z.ticks-1,false)] do
+      let out ← IO.Process.output {
+        cmd := (← IO.FS.realPath cmd).toString, cwd := some dir,
+        args := #["--compact","job.pin","left","right","--fuel",toString fuel]}
+      require "compact graph budget" (if accept then
+          out.exitCode == 0 && out.stdout.startsWith "CHECKED compact" && out.stdout.contains "residual 0"
+        else out.exitCode == 1 && out.stderr.startsWith "REJECTED (compact proof graph)")
   let pin := dir / "statements.oks"
   let proof := dir / "evidence"
   put pin z.oks
@@ -277,13 +285,14 @@ private def counterFile (exe : Option String) (dir : System.FilePath) (entry key
     (mode : List String) (wire raw bad : Bytes) : IO Unit := do
   let bir := dir / "input.bir"
   let ocv := dir / "evidence.ocv"
-  let args := ["--native-ocv",ocv.toString,bir.toString,"--entry",entry,"--platform",linux,
+  let args := [ocv.toString,bir.toString,"--entry",entry,"--platform",linux,
     "--binding",key,"--point",point] ++ mode
   put bir wire
-  put ocv raw
-  invoke exe args true
-  put ocv bad
-  invoke exe args false
+  for flag in ["--ocv","--native-ocv"] do
+    put ocv raw
+    invoke exe (flag :: args) true
+    put ocv bad
+    invoke exe (flag :: args) false
 
 private def contract (exe : Option String) (dir : System.FilePath) : IO Unit := do
   let wire ← contractBir
@@ -436,7 +445,9 @@ def run (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     target exe true (some (← load wasmBir,← load wasm))
     target exe false (some (← load x64Bir,← load elf))
   | _ => throw (IO.userError "expected [--cli EXE] [--llvm WEB.bir FILE.wasm LINUX.bir FILE.so]")
-  if exe.isSome then IO.println "All five compiled native modes accepted and refused their controls."
+  if exe.isSome then
+    IO.println "Compiled Replay passed positive and negative controls for --native-okp1, \
+      --native-okc1, --compact, --ocv, --native-ocv, --native-wasm and --native-x64."
 
 end Checks.NativeReplayGate
 

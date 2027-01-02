@@ -81,7 +81,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Storage","Checks.X64Heap","Checks.X64Numeric","Checks.X64Shared",
     "Checks.X64LLVM","Checks.X64Loops","Checks.X64Calls","Checks.X64Fallback","Checks.X64Replay",
     "Checks.NativeWireTests","Checks.ExpressivenessGate","Checks.ScalarAdequacyGate",
-    "Checks.LoopsAdequacyGate","Checks.NativeReplayGate",
+    "Checks.LoopsAdequacyGate","oath-replay-gate",
     "oath-replay","oath-tests","oath-inventory"]
   run "lake" #["env","lean","-DwarningAsError=true","Checks/OperationalImports.lean"]
   run "lake" #["env","lean","-DwarningAsError=true","-M","4096","Audit.lean"]
