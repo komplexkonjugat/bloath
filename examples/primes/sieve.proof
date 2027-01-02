@@ -1,8 +1,0 @@
-import outer
-import bounds
-import counting
-import million
-import loops
-
-attach entry { finish by outer.sieve_total; }
-attach live { finish by outer.live; }

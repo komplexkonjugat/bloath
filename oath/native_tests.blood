@@ -217,64 +217,71 @@ test "native linked ilog proves the population count for positive u64" provide {
 
 priv const MIDPOINT_ATTACHMENT: str = "attach entry { finish by midpoint; }"
 
-priv fn midpoint_example() -> str needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "missing midpoint example" }
-    let text = std.sys.Fs.read_text("examples/midpoint.blood") ?? fail bad
-    let sample = std.text.split_once(text,"fn naive(") ?? fail bad
-    sample.before.clone()
-}
-
 test "native linked midpoint refuses a body branch without requires" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let source = midpoint_example()?.replace("requires lo < hi","")
+    let source = midpoint_source(SAFE,"lo < hi",EXACT).replace("requires lo < hi","")
     let body = source.replace("lo + (hi - lo) / 2","if lo < hi { lo + (hi - lo) / 2 } else { 0u8 }")
-    let g = NativeGoal.Midpoint(compile(body,"example.midpoint")?)
+    let g = NativeGoal.Midpoint(compile(body,"demo.midpoint")?)
     assert (try g.check(MIDPOINT_ATTACHMENT,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
 }
 
 test "native linked midpoint refuses a disjunctive requires with a second admissible path" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let source = midpoint_example()?.replace("requires lo < hi","requires lo < hi || hi == 0u8")
-    let g = NativeGoal.Midpoint(compile(source,"example.midpoint")?)
+    let source = midpoint_source(SAFE,"lo < hi || hi == 0u8",EXACT)
+    let g = NativeGoal.Midpoint(compile(source,"demo.midpoint")?)
     assert (try g.check(MIDPOINT_ATTACHMENT,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
 }
 
-test "native linked midpoint checks overflow, range and widened arithmetic" provide {
-    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
-} {
-    let sample = midpoint_example()?
-    let wider = sample.replace("u16","u32").replace("u8","u16")
-    for (name,source) in [("midpoint",move sample),("midpoint_u16",move wider)] {
-        let p = compile(source,"example.midpoint")?
-        let q = compile(source.replace("lo + (hi - lo) / 2","hi - (hi - lo) / 2"),"example.midpoint")?
-        linked_receipt(.Midpoint(move p),.Midpoint(move q),name,MIDPOINT_ATTACHMENT,"contract",false)?
-    }
+priv fn checked_average(source: str, name: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem }
+{
+    let p = compile(source,"demo.midpoint")?
+    let q = compile(source.replace(SAFE,"hi - (hi - lo) / 2"),"demo.midpoint")?
+    linked_receipt(.Midpoint(move p),.Midpoint(move q),name,MIDPOINT_ATTACHMENT,"contract",false)?
 }
 
-test "native linked midpoint_u32 uses the same derivation for the search helper" provide {
+test "native linked midpoint checks overflow, range and widened byte arithmetic" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    let text = std.sys.Fs.read_text("release-examples/search/export.blood")?
-    let p = compile_view(text,"example.binary_search")?
-    let q = compile_view(text.replace("lo + (hi - lo) / 2","hi - (hi - lo) / 2"),"example.binary_search")?
+    checked_average(midpoint_source(SAFE,"lo < hi",EXACT),"midpoint")?
+}
+
+test "native linked midpoint checks the widened u16 calculation" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    checked_average(midpoint_source(SAFE,"lo < hi",EXACT).replace("u16","u32").replace("u8","u16"),"midpoint_u16")?
+}
+
+test "native linked midpoint checks a u32 callee independently of its caller" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let helper_source = midpoint_source(SAFE,"lo < hi",EXACT).replace("u16","u64").replace("u8","u32")
+    let text = "$helper_source\nfn call(x: u32, y: u32) -> u32 { midpoint(x,y) }"
+    let p = compile_view(text,"demo.call")?
+    let q = compile_view(text.replace(SAFE,"hi - (hi - lo) / 2"),"demo.call")?
     let helper = p.leaf(p.leaves[0].id)?
     let wrong = q.leaf(q.leaves[0].id)?
     linked_receipt(.Midpoint(move helper),.Midpoint(move wrong),"midpoint_u32",MIDPOINT_ATTACHMENT,"contract",false)?
 }
 
-test "native linked first checks the false prefix and all bounded exits" provide {
+test "native linked flag scan checks the false prefix and both exits" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    let text = std.sys.Fs.read_text("examples/first.blood")?
-    let p = compile(text,"example.first")?
-    let q = compile(text.replace("!xs[i]","xs[i]"),"example.first")?
+    let text = "fn active(a: bool, b: bool, c: bool) -> u64 ensures { result => result <= 3 } {
+        let xs = [a,b,c]
+        let i = 0u64
+        while i < 3 && !xs[i] { i += 1 }
+        i
+    }"
+    let p = compile(text,"active")?
+    let q = compile(text.replace("!xs[i]","xs[i]"),"active")?
     let proof = "attach entry {
-        summarize impl.loop `while i < 8 && !xs[i]` as visit by recurrence;
+        summarize impl.loop `while i < 3 && !xs[i]` as visit by recurrence;
         finish by scan using [visit];
     }"
     let wrong = NativeGoal.First(move q)
     assert wrong.check(proof.replace("!xs[i]","xs[i]"),.OKC1)?.verdict == .Unknown
-    linked_receipt(.First(move p),wrong,"first",proof,"contract",true)?
+    linked_receipt(.First(move p),wrong,"active",proof,"contract",true)?
 }

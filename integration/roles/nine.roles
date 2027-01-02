@@ -1,4 +1,0 @@
-lemma domain(slot,inner) ensures spec.D(slot,spec.nine) == bounds.one;
-
-lemma expected(slot,inner,outer,frame,depth)
-ensures spec.pi(slot,inner,outer,frame,spec.nine) == bounds.four;

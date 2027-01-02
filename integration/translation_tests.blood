@@ -230,7 +230,7 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
     assert std.sys.Fs.read("$root/LICENSE")? == std.sys.Fs.read(license)?
     let readme = std.sys.Fs.read_text("$root/README.md")?
     assert readme.contains("OATH_REPLAY")
-    for mode in ["--okp1 mean/entry.oks mean/entry.okp","--okc1 mean/entry.oks mean/entry.okc",
+    for mode in ["--okp1 proofs/ilog.oks proofs/ilog.okp","--okc1 proofs/ilog.oks proofs/ilog.okc",
                  "--ocv failure.ocv failure.bir","--wasm","--x64","--native-ground","--wasm-ground"] {
         assert readme.contains("bin/oath-replay $mode ")
             || readme.contains("bin/oath-replay $mode\n")

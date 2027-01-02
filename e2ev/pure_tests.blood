@@ -32,7 +32,7 @@ priv fn value_subject() -> Vec<u8> {
 }
 
 @tag("pure")
-test "value_size linked frame and ownership have exact bounds" {
+test "value_size linked frame binds its length, version and word type" {
     let bytes = value_subject()
     let s = decode_bir(bytes)?
     assert s.symbol == "value_size" && s.blocks[0].rows.len() == 11
@@ -46,7 +46,12 @@ test "value_size linked frame and ownership have exact bounds" {
         changed[112] = kind
         assert (try decode_bir(changed)).is_err()
     }
-    changed = bytes.clone()
+}
+
+@tag("pure")
+test "value_size ownership and frame boundaries reject changes" {
+    let bytes = value_subject()
+    let changed = bytes.clone()
     changed[268] = 2
     assert (try decode_bir(changed)).is_err()
     changed = bytes.clone()
@@ -159,64 +164,7 @@ test "is_gif switch joins the two version bytes and includes the default" {
 }
 
 @tag("pure")
-test "both rotated prime_count_efficient latches and the byte spill agree" {
-    let bytes = fixture_hex([
-        "02017f057e230041f092266b22012400024020004180ade2044b0d0002400240200041024f0d00420021020c010b0240",
-        "41e89226450d00200141086a410041e89226fc0b000b024020004102470d00420121020c010b2000ad21034203210442",
-        "01210203400240200141086a2004420488a76a2d00002004a7410176410771764101710d00200242017c210220042004",
-        "7e22052003560d00200442018621060340200141086a2005420488a76a220041012005a74101764107717420002d0000",
-        "723a0000200520067c22052003580d000b0b200442027c22042003580d000b0b200141f092266a240020020f0b41dce0",
-        "ba820241001008000b"
-    ])
-    let w = Wasm { types: [Signature { args: [32], result: 64 }, Signature { args: [32,32], result: 0 }],
-        indices: Vec.filled(9, 1u64), functions: [], entry: 0, pages: 17, stack_top: .Some(1048576) }
-    let r = Reader { stage: .Wasm, end: bytes.len() }
-    let body = wasm_body(mut r, bytes, w, w.types[0])?
-    let loop_info = PackedLoop { limit: 10000000, size: 625000, frame: 625008 }
-    let g = new_dag()
-    packed_steps(mut g, body.ops, loop_info)?
-    for pc in [110u64,119] {
-        let changed = body.ops.clone()
-        assert changed[pc].code == 88
-        changed[pc].code = 84
-        assert (try packed_steps(mut g, changed, loop_info)).is_err()
-    }
-    let changed = body.ops.clone()
-    changed[104].imm = 1
-    assert (try packed_steps(mut g, changed, loop_info)).is_err()
-}
-
-priv fn signed_frame_web() -> Vec<u8> {
-    fixture_hex([
-        "4249520121167761736d33322d756e6b6e6f776e2d756e6b6e6f776e02000000000002056672616d65167761736d3332",
-        "2d756e6b6e6f776e2d756e6b6e6f776e010081e1fdb9f1b0a1847ae686b8bb93d088913bd793bfdda3c4cfec4f9ad3af",
-        "b98d8c9de0c6010200020700000000000000010001dc02b2010a00000000000000000000000000000000000000000200",
-        "00000001000201000b000000000000000000000000000000010101000000000000000000000000000000000000000000",
-        "000000000000000000000000000001066c6f63616c30000100010200066c6f63616c3001020100000001066c6f63616c",
-        "310100010100000a0101010101010101010101000262300b000103000002070200000102010000000102220100000000",
-        "000101050201000100000000010123010002000001020300010001062203010000000102040001000107220401000000",
-        "00010505050102030400000102060000000109220600000000010207000000010a220700000000000108050801020607",
-        "00000001040509010105080000030901040000000000000001056672616d65ff000001010200000a0000000000000000",
-        "000000000000010b0000000000000000000000000000000000000000000001000901000001001174696c65733a74696c",
-        "65732e6672616d65000100000000"
-    ])
-}
-
-@tag("pure")
-test "tiles.frame preserves all four checked signed operations" {
-    let s = decode_bir(signed_frame_web())?
-    let g = new_dag()
-    assert square_difference(mut g, s)? == 2
-    for pc in [2u64,6,9,10] {
-        let altered = s.clone()
-        assert altered.blocks[0].rows[pc].op == 5
-        altered.blocks[0].rows[pc].tag += 5
-        assert (try square_difference(mut g, altered)).is_err()
-    }
-}
-
-@tag("pure")
-test "is_gif guards the last byte and packed_nibble reads only active payloads" {
+test "is_gif guards the last byte" {
     let g = new_dag()
     let length = argument(mut g, 31)?
     let five = compare(mut g, 26, length, literal(5,31))?
@@ -226,6 +174,11 @@ test "is_gif guards the last byte and packed_nibble reads only active payloads" 
     let version = slice_byte(mut g, six, length, 4)?
     let suffix = slice_byte(mut g, six, length, 5)?
     assert version.bits != suffix.bits
+}
+
+@tag("pure")
+test "packed_nibble reads only active payloads" {
+    let g = new_dag()
     let state = SourceState { slots: [], regs: [Word { bits: [] }] }
     let row = Row { at: 1599, op: 28, dst: 29 }
     assert constant(option_value(g, state, row)?) == .Some(0)

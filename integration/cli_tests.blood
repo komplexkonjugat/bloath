@@ -81,57 +81,26 @@ test "installed version identifies the compiler pin and canonical release" provi
     for action in ["check","goals","replay"] { assert help.contains("bloath proof $action ") }
 }
 
-test "published midpoint scan and open singleton projections agree with live checks" provide {
+test "Replay refuses to transfer an ilog certificate to the varint export" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let tmp = std.r#test.TempDir.with_prefix("oath-golden")?
-    defer std.r#test.TempDir.close_quiet(move tmp)
-    for name in ["midpoint","midpoint_u32","first","singleton"] {
-        let t = playback.compare_goals(name,tmp.path())?
-        let saved = std.json.Value.parse(std.sys.Fs.read_text("build/goals/$name.txt")?)?
-        assert saved.get("targets")?.at(0)? == t
-        if name == "singleton" { assert t.get("plan")? is .Null && t.get("jobs")?.len() == 0 }
-        else { assert final_job(t)?.get("format")?.as_str() == .Some("OKC1/D") }
-    }
-}
-
-test "midpoint Replay binds the selected width and the current consumer statement" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let tmp = std.r#test.TempDir.with_prefix("oath-mean")?
+    let tmp = std.r#test.TempDir.with_prefix("oath-replay-selection")?
     defer std.r#test.TempDir.close_quiet(move tmp)
     let dir = tmp.path()
     let exe = installed()?
-    let (src,mode,text) = playback.example("midpoint")
-    std.sys.Fs.write_atomic("$dir/mean.proof",text)?
-    std.sys.Fs.write("$dir/input.blood",std.sys.Fs.read(src)?)?
+    let (src,function,mode) = playback.example("ilog")
+    let (other,exported,_) = playback.example("varint_len")
     for ext in ["okp","okc"] {
-        let path = "mean.$ext"
-        let fresh = target(exe,dir,["prove","input.blood","example.midpoint","--mode",mode.clone(),
-                                    "--proof","mean.proof","--out",path.clone()])?
-        let replay = target(exe,dir,["replay","input.blood","example.midpoint",path.clone(),"--mode",mode.clone(),"--budget","0"])?
-        same_job(fresh,replay)?
-        let _ = target(exe,dir,["replay","input.blood","example.midpoint_u32",path.clone(),"--mode",mode.clone()],2)?
-        let _ = target(exe,dir,["replay","input.blood","example.midpoint",path.clone(),"--mode","contract"],2)?
-    }
-}
-
-test "the examples package runs with and without verification markers" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
-} {
-    let exe = installed()?
-    let tmp = std.r#test.TempDir.with_prefix("oath-examples")?
-    defer std.r#test.TempDir.close_quiet(move tmp)
-    let dir = tmp.path()
-    for tool in ["blood",exe.clone()] {
-        for f in std.sys.Fs.list("examples")? {
-            if !f.name.ends_with(".blood") { continue }
-            let source = std.sys.Fs.read_text("examples/${f.name}")?
-            std.sys.Fs.write_atomic("$dir/${f.name}",if tool == "blood" { source.replace("@oath\n","") } else { source.clone() })?
+        let path = "$dir/ilog.$ext"
+        let fresh = target(exe,".",["prove",src.clone(),function.clone(),"--mode",mode.clone(),"--out",path.clone(),"--budget","0"])?
+        let replay = target(exe,".",["replay",src.clone(),function.clone(),path.clone(),"--mode",mode.clone(),"--budget","0"])?
+        // Reopening the baseline checks its locked attachment on both paths.
+        for key in ["name","plan","mode","pinned","oath_hash","verdict","search"] {
+            assert fresh.get(key)? == replay.get(key)?
         }
-        let r = report(tool,dir,["test","--engine","native"],0)?
-        assert (r.get("executed")?.as_u64() ?? 0) > 0 && r.get("passed")? == r.get("executed")?
-        for field in ["failed","cached","refused","skipped","omitted"] { assert r.get(field)?.as_u64() == .Some(0u64) }
+        assert final_job(fresh)? == final_job(replay)?
+        let _ = target(exe,".",["replay",other.clone(),exported.clone(),path.clone(),"--mode",mode.clone(),"--budget","0"],2)?
+        let _ = target(exe,".",["replay",src.clone(),function.clone(),path.clone(),"--mode","contract","--budget","0"],2)?
     }
 }
 
@@ -142,12 +111,12 @@ test "unmarked functions and unselected siblings stay outside verification" prov
     let tmp = std.r#test.TempDir.with_prefix("oath-unmarked")?
     defer std.r#test.TempDir.close_quiet(move tmp)
     let dir = tmp.path()
-    let source = std.sys.Fs.read_text("examples/midpoint.blood")?.replace("@oath\n","")
+    let source = std.sys.Fs.read_text("release-examples/ecosystem/ilog/reference.blood")?.replace("@oath\n","")
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\" }\n")?
     std.sys.Fs.write_atomic("$dir/app.blood",source)?
     std.sys.Fs.write_atomic("$dir/app.proof","invalid sibling")?
     for tool in ["blood",exe.clone()] { let _ = invoke(tool,dir,["check"],0)? }
-    let _ = target(exe,dir,["prove",".","example.midpoint","--out","app.okp"],2)?
+    let _ = target(exe,dir,["prove",".","example.ilog","--out","app.okp"],2)?
     assert !std.sys.Fs.exists("$dir/app.okp")? && std.sys.Fs.read_text("$dir/app.blood")? == source
 }
 

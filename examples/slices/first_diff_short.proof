@@ -1,8 +1,0 @@
-import first_diff
-import prefix
-import slice_suffix
-import run
-import inputs
-
-attach entry { finish by first_diff.entry; }
-attach live { finish by first_diff.live; }

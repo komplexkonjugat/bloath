@@ -14,8 +14,8 @@ test "a library benchmark binds the whole target and the independently replayed 
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-bench")?
     defer std.r#test.TempDir.close_quiet(move temp)
-    let path = "${temp.path()}/first.okp"
     let b = workloads()[0].clone()
+    let path = "${temp.path()}/${b.name}.okp"
     let (fresh,_) = sample(b,path,"prove")?
     let (again,_) = sample(b,path,"replay")?
     assert fresh == again && fresh.goals == 60

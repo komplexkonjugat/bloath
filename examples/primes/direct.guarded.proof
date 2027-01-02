@@ -1,4 +1,0 @@
-import guard
-import guarded_runs
-
-attach entry { finish by guarded_runs.reference; }

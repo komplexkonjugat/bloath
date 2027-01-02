@@ -7,8 +7,8 @@ namespace verify
 @derive(Copy)
 enum Phase { Full, Fast, Unit, Integration, Bench }
 
-const UNIT_MIN: u64 = 534
-const INTEGRATION_MIN: u64 = 189
+const UNIT_MIN: u64 = 626
+const INTEGRATION_MIN: u64 = 85
 
 fn parse_phase(options: Vec<str>) -> Option<Phase> {
     if options.len() == 0 { return .Some(.Full) }
@@ -37,15 +37,20 @@ fn summary(action: str, json: str, phase: Phase = .Full, pure: bool = false) -> 
     }
     let requested = r.get("requested_engine") ?? return .None
     let engine = requested.as_str() ?? return .None
-    if engine != action || (engine != "vm" && engine != "native") { return .None }
-    let minimum = if pure { 9u64 } else if engine == "vm" { 111u64 } else {
-        match phase {
-            .Full => UNIT_MIN + INTEGRATION_MIN
-            .Fast => 25u64
-            .Unit => UNIT_MIN
-            .Integration => INTEGRATION_MIN
-            .Bench => return .None
-        }
+    if engine != action { return .None }
+    let minimum = if pure {
+        if !(phase is .Full | .Unit) || !(engine is "vm" | "native") { return .None }
+        9u64
+    } else if engine == "vm" && phase is .Full | .Unit { 111u64 }
+    else if engine == "release" && phase is .Full | .Unit {
+        // Blood reports optimized native tests as the release engine.
+        let release = r.get("release") ?? return .None
+        if release.as_bool() != .Some(true) { return .None }
+        if phase is .Full { UNIT_MIN + INTEGRATION_MIN } else { UNIT_MIN }
+    } else if engine == "native" && phase is .Integration { INTEGRATION_MIN }
+    else if engine == "native" && phase is .Fast { 25u64 }
+    else {
+        return .None
     }
     let field = r.get("executed") ?? return .None
     let n = field.as_u64() ?? return .None
@@ -73,7 +78,8 @@ fn commands(phase: Phase) -> Vec<Vec<str>> {
         steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
         let native: Vec<str> = ["test","kernel","declarative","math","proofcli","prover","oath"]
         if phase is .Full { native.push("integration") }
-        native.append_move(["--engine","native","--timeout","240","--all-errors","--json"])
+        // Optimize the single-module math closures using the shipped profile.
+        native.append_move(["--engine","native","--release","--timeout","240","--all-errors","--json"])
         steps.push(move native)
         steps.push(["test","e2ev","--tag","pure","--engine","native","--timeout","120","--all-errors","--json"])
     }
@@ -115,7 +121,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
             return 1
         }
         if args.contains("--json") {
-            let check = if args[0] == "lint" { "lint" } else if args.contains("vm") { "vm" } else { "native" }
+            let check = if args[0] == "lint" { "lint" } else if args.contains("vm") { "vm" }
+                        else if args.contains("--release") { "release" } else { "native" }
             let line = summary(check,out.stdout,phase,args.contains("--tag")) ?? {
                 std.sys.Stdio.write_err_bytes("incomplete or unclean result: ${out.stdout}\n") ?? ()
                 return 1

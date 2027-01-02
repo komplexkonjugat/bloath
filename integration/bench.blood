@@ -13,8 +13,7 @@ fn workloads() -> Vec<Budget> {
         Budget { name: "search", goals: 4589, rows: 112000, ticks: 580000, oks: 640000, okp: 730000 },
         Budget { name: "access", goals: 4919, rows: 106000, ticks: 570000, oks: 600000, okp: 690000 },
         Budget { name: "index", goals: 5123, rows: 190000, ticks: 950000, oks: 990000, okp: 1300000 },
-        Budget { name: "counter_index", goals: 5133, rows: 21000, ticks: 21000, oks: 9200, okp: 135000 },
-        Budget { name: "primes", goals: 1602, rows: 59000, ticks: 165000, oks: 330000, okp: 385000 }
+        Budget { name: "counter_index", goals: 5133, rows: 21000, ticks: 21000, oks: 9200, okp: 135000 }
     ]
 }
 

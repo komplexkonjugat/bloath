@@ -1,8 +1,0 @@
-import count_lt
-import tally
-import count_inv
-import run
-import inputs
-
-attach entry { finish by count_lt.entry; }
-attach live { finish by count_lt.live; }

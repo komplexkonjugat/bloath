@@ -1,3 +1,0 @@
-import narrow
-
-attach entry { finish by narrow.total; }

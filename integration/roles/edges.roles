@@ -1,2 +1,0 @@
-lemma entry(slot,inner,n) requires h: order.Le(n,spec.million(slot));
-ensures loops.EqualRuns(loops.trace(nil,runs.edges(slot,n)),loops.trace(nil,runs.edges(slot,n)));

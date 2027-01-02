@@ -1,2 +1,0 @@
-lemma entry(slot,inner,outer,frame,depth,n) requires fit: guard.Word(slot,n);
-ensures guard.EqualRuns(guarded_runs.trial(slot,inner,outer,n),guarded_runs.trial(slot,inner,outer,n));

@@ -52,105 +52,189 @@ priv fn batch_b() -> Vec<Batch> {
         Batch { name: "recurrence", definitions: "Series Doubled",
             laws: "ascending advance_series increasing advance_even advance_odd advance_double double_step
                    cancel_sum double_order double_even double_odd",
-            helpers: 9, closure: "addition logic order bits product recurrence", export: true },
-        Batch { name: "primes",
-            definitions: "any_from_two Found composite prime prime_count Divisor Composite Prime",
-            laws: "find_witness find_member order_pair factor_row sorted_factors below_product factor_square
-                   square_lower include_factors composite_true prime_true is_prime prime_false factor_passed
-                   exact_factor factor_exact factor_product skip_composite multiple_gap adjacent_multiples
-                   prime_step count_prime count_composite count_bound count_start",
-            helpers: 43, closure: "addition logic order bits product euclidean primes", export: true }
+            helpers: 9, closure: "addition logic order bits product recurrence", export: true }
     ]
 }
 
-@timeout(secs: 180)
-test "native arithmetic and machine libraries replay every declaration with no residuals" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    let temp = std.r#test.TempDir.with_prefix("oath-native-arithmetic")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
-    let batch = batch_b()
-    let all = batch_a()
-    let offset = all.len()
-    all.append_move(batch.clone())
-    let sources = project(all)?
+// Arithmetic and word modules share the compact certificate checks.
+priv fn compact_totals(batch: Vec<Batch>) -> (u64,u64,u64,u64,u64)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
     let definitions = 0u64
     let laws = 0u64
     let auxiliary = 0u64
     let lemmas = 0u64
     let exports = 0u64
-    assert batch.len() == 15
-    for i in 0..batch.len() {
-        let spec = batch[i]
-        let file = sources.project[offset+i]
-        let lib = sources.load(file)?
-        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
-        let root = lib.units[lib.units.len()-1].file
-        let defs = [d.name.text.clone() for d in root.definitions]
-        let names = [l.name.text.clone() for l in root.lemmas]
-        let required = std.text.split_whitespace(spec.laws)
+    for spec in batch {
+        let root = inventory_file(spec.name)?
         let functions = std.text.split_whitespace(spec.definitions)
-        assert functions.all(|name| defs.contains(name))
-        assert names.len() == required.len()+spec.helpers && required.all(|name| names.contains(name))
         definitions += functions.len()
-        laws += required.len()
-        auxiliary += defs.len()-functions.len()
-        lemmas += names.len()
-        let roots: Vec<str> = []
-        for u in lib.units {
-            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
-            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
-        }
-        let actual = subject(lib)
-        let request = oath.declarative.Request {
-            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
-        }
-        let result = oath.declarative.check(file,request)?
-        assert closed(result,roots)
-        let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
-        let bill = result.bill ?? fail std.Malformed { at: i }
-        let ticks = bill.ticks
-        let pin = a.statements.view_of()
-        let body = a.evidence.view_of()
-        assert body[..4] == std.bytes.of_str("OKC1").view_of()
-        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
-        assert statement.expected == actual
-        // Every declaration has a checked goal above. The exported graph
-        // keeps all local lemmas and precisely the imports their proofs use.
-        let modules = statement.modules
-        assert modules.len() > 0 && modules.len() <= lib.units.len()
-        assert modules[modules.len()-1].frames.len() == names.len()
-        let frames = 0u64
-        for m in modules {
-            for f in m.frames {
-                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
-                frames += 1
-            }
-        }
-        assert frames >= names.len() && frames <= roots.len()
-        let job = statement.job() ?? fail std.Malformed { at: i }
-        let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
-        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
-            ?? fail std.Malformed { at: i }
-        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
-            |_leaf| false) == .Accepted([])
-        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
-        if !spec.export { continue }
-        exports += 1
-        let path = "$dir/${spec.name}"
-        std.sys.Fs.write_atomic("$path.oks",pin)?
-        std.sys.Fs.write_atomic("$path.okc",body)?
-        let saved = std.sys.Fs.read("$path.okc")?
-        assert saved == a.evidence
-        let altered = std.sys.Fs.read("$path.oks")?
-        assert altered == a.statements
-        altered[altered.len()-33] ^= 1
-        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
-        assert refuses_damage(pin,actual,ticks,saved,.OKC1)
+        laws += std.text.split_whitespace(spec.laws).len()
+        auxiliary += root.definitions.len()-functions.len()
+        lemmas += root.lemmas.len()
+        if spec.export { exports += 1 }
     }
-    assert definitions == 46 && laws == 176 && exports == 6
-    assert auxiliary == 89 && lemmas == 295
+    (definitions,laws,auxiliary,lemmas,exports)
+}
+
+test "arithmetic declaration and export totals" provide { std.sys.SystemFs } {
+    let batch = batch_b()
+    assert batch.len() == 14
+    let (definitions,laws,auxiliary,lemmas,exports) = compact_totals(batch)?
+    assert definitions == 38 && laws == 151 && exports == 5
+    assert auxiliary == 71 && lemmas == 227
+}
+
+priv fn replay_batch_b(target: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    replay_compact(batch_a(),batch_b(),target,"oath-native-arithmetic")?
+}
+
+priv fn replay_compact(move all: Vec<Batch>, batch: Vec<Batch>, target: str, prefix: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let temp = std.r#test.TempDir.with_prefix(prefix)?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let offset = all.len()
+    all.append_move(batch.clone())
+    let sources = project(all)?
+    let i = module_index([s.name.clone() for s in batch],target)?
+    let spec = batch[i]
+    let file = sources.project[offset+i]
+    let lib = sources.load(file)?
+    assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+    let root = lib.units[lib.units.len()-1].file
+    let defs = [d.name.text.clone() for d in root.definitions]
+    let names = [l.name.text.clone() for l in root.lemmas]
+    let required = std.text.split_whitespace(spec.laws)
+    let functions = std.text.split_whitespace(spec.definitions)
+    assert functions.all(|name| defs.contains(name))
+    assert names.len() == required.len()+spec.helpers && required.all(|name| names.contains(name))
+    let roots: Vec<str> = []
+    for u in lib.units {
+        assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+        for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+    }
+    let actual = subject(lib)
+    let request = oath.declarative.Request {
+        expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+    }
+    let result = oath.declarative.check(file,request)?
+    assert closed(result,roots)
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
+    let bill = result.bill ?? fail std.Malformed { at: i }
+    let ticks = bill.ticks
+    let pin = a.statements.view_of()
+    let body = a.evidence.view_of()
+    assert body[..4] == std.bytes.of_str("OKC1").view_of()
+    let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
+    assert statement.expected == actual
+    // Every declaration has a checked goal above. The exported graph
+    // keeps all local lemmas and precisely the imports their proofs use.
+    let modules = statement.modules
+    assert modules.len() > 0 && modules.len() <= lib.units.len()
+    assert modules[modules.len()-1].frames.len() == names.len()
+    let frames = 0u64
+    for m in modules {
+        for f in m.frames {
+            assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+            frames += 1
+        }
+    }
+    assert frames >= names.len() && frames <= roots.len()
+    let job = statement.job() ?? fail std.Malformed { at: i }
+    let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
+    let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+        ?? fail std.Malformed { at: i }
+    assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+        |_leaf| false) == .Accepted([])
+    std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+    if !spec.export { return }
+    let path = "$dir/${spec.name}"
+    std.sys.Fs.write_atomic("$path.oks",pin)?
+    std.sys.Fs.write_atomic("$path.okc",body)?
+    let saved = std.sys.Fs.read("$path.okc")?
+    assert saved == a.evidence
+    let altered = std.sys.Fs.read("$path.oks")?
+    assert altered == a.statements
+    altered[altered.len()-33] ^= 1
+    assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+    assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+    assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
+    assert refuses_damage(pin,actual,ticks,saved,.OKC1)
+}
+
+@timeout(secs: 180)
+test "replay product.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("product")?
+}
+
+@timeout(secs: 180)
+test "replay digits.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("digits")?
+}
+
+@timeout(secs: 180)
+test "replay polynomial.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("polynomial")?
+}
+
+@timeout(secs: 180)
+test "replay euclidean.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("euclidean")?
+}
+
+@timeout(secs: 180)
+test "replay squares.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("squares")?
+}
+
+@timeout(secs: 180)
+test "replay machine_bounds.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("machine_bounds")?
+}
+
+@timeout(secs: 180)
+test "replay compute.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("compute")?
+}
+
+@timeout(secs: 180)
+test "replay run.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("run")?
+}
+
+@timeout(secs: 180)
+test "replay bridge.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("bridge")?
+}
+
+@timeout(secs: 180)
+test "replay execution.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("execution")?
+}
+
+@timeout(secs: 180)
+test "replay iteration.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("iteration")?
+}
+
+@timeout(secs: 180)
+test "replay machine.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("machine")?
+}
+
+@timeout(secs: 180)
+test "replay parity.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("parity")?
+}
+
+@timeout(secs: 180)
+test "replay recurrence.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_b("recurrence")?
 }

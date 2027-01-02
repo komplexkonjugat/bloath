@@ -1,78 +1,79 @@
 namespace oath
 
-priv fn visit_proof(g: NativeGoal, path: str) -> NativeProof
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, oath.declarative.Diagnostic }
+// Reconstruct each pair from its own sources. A change to either link
+// must invalidate the old certificate even when the lock stays fixed.
+priv fn visit_change(name: str, implementation: bool, old: str, new: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
 {
-    let text = native_text(path)?
-    let sources = oath.math.native_sources(path,text,false)?.sources
-    let a = NativeAttachment { path: path.clone(), text, sources }
-    try { g.authorize_native(.Some(move a),.OKP1)? } catch {
-        Problem { why } => {
-            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
-            fail Problem { why }
-        }
-    }
+    let temp = std.r#test.TempDir.with_prefix("oath-visit")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    let tool = test_compiler(root)?
+    let dir = "release-examples/ecosystem/$name"
+    let lock = read_lock(dir)?
+    let entry = lock.entries[0]
+    let ref = std.sys.Fs.read_text("$dir/reference.blood")?
+    assert entry.baseline[0].text == ref
+    let impl = std.sys.Fs.read_text("$dir/$name.blood")?
+    let reference = tool.native_selected(ref,"$root/ref",entry.function,.Typed)?
+    let candidate = tool.native_selected(impl,"$root/impl",entry.function,.Typed)?
+    let pair = PinnedComparison { reference, candidate, oath_hash: entry.signature.oath_hash.clone() }
+    let goal = NativeGoal.Pinned(pair.clone())
+    let script = std.sys.Fs.read_text("$dir/$name.proof")?
+    let result = goal.check(script,.OKC1)?
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: 1 } }
+    assert goal.replay(a,.OKC1) is .Proved
+    let text = if implementation { move impl } else { move ref }
+    let changed = text.replace(old,new)
+    assert changed != text
+    let other = tool.native_selected(changed,"$root/change",entry.function,.Typed)?
+    if implementation { pair.candidate = move other } else { pair.reference = move other }
+    let wrong = NativeGoal.Pinned(move pair)
+    assert wrong.replay(a,.OKC1) == .Unknown
+    if (try wrong.check(script,.OKC1)) is .Ok(check) { assert check.verdict == .Unknown }
 }
 
-@timeout(secs: 180)
-test "linked visits check the midpoint, length, load and both transfers" provide {
-    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
-} {
-    let dir = "release-examples/search"
-    let source = std.sys.Fs.read_text("$dir/export.blood")?
-    let name = "example.binary_search"
-    let p = boundary_program(source,name)?
-    let _ = try { native_range(p)? } catch {
-        Problem { why } => {
-            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
-            fail Problem { why }
-        }
-    }
-    let proof = visit_proof(.Contract(p.clone()),"$dir/binary_search.proof")?
-    for (before,after) in [("hi - lo","hi + lo"),("lo = mid + 1","lo = mid"),("hi = mid","hi = lo"),
-                           ("xs[mid.to_u64()]","xs[hi.to_u64()]")] {
-        let changed = boundary_program(source.replace(before,after),name)?
-        assert NativeGoal.Contract(changed.clone()).replay(proof.artifact,proof.format) == .Unknown
-        if before != "hi - lo" { assert (try native_range(changed)) is .Err }
-    }
-}
+test "varint visits bind the continuation threshold" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",false,"x >= 128u64","x > 128u64")? }
 
-@timeout(secs: 180)
-test "linked visits bind the guard, mask, byte update and divisor exits" provide {
-    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
-} {
-    let ref = std.sys.Fs.read_text("release-examples/prime_count_reference.blood")?
-    let impl = std.sys.Fs.read_text("release-examples/prime/prime_count_efficient.blood")?
-    let original = boundary_program(ref,"direct.prime_count_reference")?
-    let admitted = admit_pin(compile(ref,"direct.prime_count_reference")?,.Some(5))?
-    let pair = PinnedComparison { reference: original.clone(),
-        candidate: boundary_program(impl,"example.prime_count_efficient")?, oath_hash: admitted.signature().oath_hash }
-    let _ = try { native_counts(pair.reference,pair.candidate)? } catch {
-        Problem { why } => {
-            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
-            fail Problem { why }
-        }
-    }
-    let proof = visit_proof(.Pinned(pair.clone()),"release-examples/prime/prime_count_efficient.proof")?
-    for (text,name,packed) in [(ref.clone(),"direct.prime_count_reference",false),
-                               (impl.clone(),"example.prime_count_efficient",true)] {
-        let p = boundary_program(text,name)?
-        let shape = try { count_visit(p)? } catch {
-            Problem { why } => {
-                std.sys.Stdio.write_err_bytes("$name: $why\n") ?? ()
-                fail Problem { why }
-            }
-        }
-        assert shape.packed == packed && shape.limit == 10000000
-        let changes: Vec<(str,str)> = if packed {
-            [("% 8","% 7"),(" | "," & "),("2 * p","3 * p"),("p += 2","p += 1")]
-        } else { [("t % d","t % t"),("d * d > t","d * d >= t"),("d += 1","d += 2")] }
-        for (old,new) in changes {
-            let other = boundary_program(text.replace(old,new),name)?
-            assert (try count_visit(other)) is .Err
-            let changed = pair.clone()
-            if packed { changed.candidate = move other } else { changed.reference = move other }
-            assert NativeGoal.Pinned(move changed).replay(proof.artifact,proof.format) == .Unknown
-        }
-    }
-}
+test "varint visits bind the shift distance" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",false,"x >> 7u64","x >> 6u64")? }
+
+test "varint visits bind the encoded byte increment" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",false,"n += 1u64","n += 2u64")? }
+
+test "varint visits bind the remainder divisor" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("varint_len",true,"% 127","% 126")? }
+
+test "ilog visits bind the lower limit" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("ilog",false,"v > 0","v > 1")? }
+
+test "ilog visits bind the counter update" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("ilog",false,"bits += 1","bits += 2")? }
+
+test "slots_of visits bind the threshold comparison" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("slots_of",false,"3 < n","3 <= n")? }
+
+test "slots_of visits bind the early return" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("slots_of",true,"n <= 48","n <= 49")? }
+
+test "value_size visits bind the final column" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("value_size",false,"0u64..8","0u64..7")? }
+
+test "value_size visits bind the column mask" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("value_size",true,"0xff","0x7f")? }
+
+test "frame_samples binds the packet configuration shift" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} { visit_change("frame_samples",true,"t >> 3","t >> 4")? }

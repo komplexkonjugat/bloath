@@ -1,6 +1,0 @@
-import million
-import small
-import bounds
-
-attach domain { finish by million.domain; }
-attach expected { finish by small.six_count; }
