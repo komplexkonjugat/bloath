@@ -76,6 +76,7 @@ pub struct Display {
     pub counterexample: Option<str> = .None
     pub observation: Option<Refutation> = .None
     pub refusal: Option<str> = .None
+    pub bir: Option<str> = .None
     pub replay: Vec<Vec<str>> = []
 }
 
@@ -141,6 +142,8 @@ priv struct SnapshotV2 {
     evidence_format: Option<str> = .None
     @std.Json(omit_empty: true)
     subject: Option<str> = .None
+    @std.Json(omit_empty: true)
+    bir: Option<str> = .None
     @std.Json(omit_empty: true)
     cached: Option<bool> = .None
     @std.Json(omit_empty: true)
@@ -322,6 +325,7 @@ priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
     if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
     let result = SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
         focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(), cached: s.cached,
+        bir: view.bir.clone(),
         exit: if refuted { 1 } else if ok { 0 } else { 2 } }
     if refuted && view.observation is .Some(obs) {
         result.counterexample = .Some(obs.counterexample.clone())

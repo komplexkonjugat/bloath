@@ -1,8 +1,10 @@
 import runs
-import spec
-import areas
 import run
-import logic
+import tiles
+import bounds
 
-attach entry { finish by runs.frame_value; }
-attach live { finish by runs.live; }
+attach entry {
+    have live: run.Admitted(tiles.allowed(slot,runs.five),runs.frame(slot,runs.five)) by tiles.live;
+    finish by tiles.return_value
+        where { h by bounds.within_domain {x:n}; };
+}

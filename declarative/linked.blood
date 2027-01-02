@@ -6,6 +6,9 @@ pub enum Fragment { Scan(u64), Scalar, Shift(Shift), Midpoint(u64), Typed }
 
 pub struct Obligation {
     pub root: u32
+    // Recovered entry conditions, in order. Discharge every one in the
+    // public sequent, even if the attachment did not use it.
+    pub conditions: Vec<(str,u32)> = []
     pub summary: Option<u32> = .None
     pub thresholds: Option<Thresholds> = .None
     pub fragment: Fragment
@@ -19,21 +22,32 @@ pub struct Linked {
     pub dag: Dag
     pub role: Role
     pub obligation: Obligation
+    // Independent induction and call obligations, in execution order.
+    // None is ever imported into the entry as an assumption.
+    pub checks: Vec<(Role,Obligation)> = []
     pub exits: Vec<str> = []
 }
 
-pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
-    let role = l.role
-    if role.name != "entry" || role.premises.len() != 0 || role.params.len() > 8 { return .None }
-    let claim = l.obligation.root
-    if claim.to_u64() >= l.dag.nodes.len() { return .None }
-    for j in 0..role.params.len() {
-        claim = l.dag.add(.All(claim,(role.params.len()-1-j).to_u16()))
+priv fn Dag.required(mut d: Dag, name: str, subject: oath_kernel.Subject, role: Role, ob: Obligation)
+    -> Option<Declaration> {
+    if role.premises.len() != 0 || role.params.len() > 8 { return .None }
+    let claim = ob.root
+    if claim.to_u64() >= d.nodes.len() { return .None }
+    let conditions = ob.conditions
+    for i in 0..conditions.len() {
+        claim = d.add(.Implies(conditions[conditions.len()-1-i].1,claim))
     }
-    let identity = l.dag.entry_identity("${l.name}/${role.name}",l.subject,l.obligation.bind_subject)
+    for j in 0..role.params.len() {
+        claim = d.add(.All(claim,(role.params.len()-1-j).to_u16()))
+    }
+    let identity = d.entry_identity("$name/${role.name}",subject,ob.bind_subject)
     if identity == INVALID { return .None }
-    let domain = l.dag.add(.Top)
-    let decl = Declaration { identity, domain, claim }
+    .Some(Declaration { identity, domain: d.add(.Top), claim })
+}
+
+pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
+    if l.role.name != "entry" { return .None }
+    let decl = l.dag.required(l.name,l.subject,l.role,l.obligation) ?? return .None
     let declarations: Vec<Declaration> = []
     if l.obligation.fragment is .Shift(s) {
         declarations = l.dag.cuts(s)
@@ -43,9 +57,48 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
         declarations = t.cuts.clone()
         decl.imports = t.sources.clone()
     }
+    if l.checks.len() != 0 && declarations.len() != 0 { return .None }
+    let names = Set.new<str>()
+    for (role,ob) in l.checks {
+        if role.name == "entry" || !names.insert(role.name.clone()) ||
+           ob.fragment is .Shift || ob.thresholds is .Some { return .None }
+        declarations.push(l.dag.required(l.name,l.subject,role,ob) ?? return .None)
+    }
     declarations.push(move decl)
     let plan = l.dag.plan(l.subject,[Module { declarations }]) ?? return .None
     .Some(move plan.statement)
+}
+
+// A law used by an attachment adds a closed proof graph. The planner
+// emits domain, observation and identity first, before any grant rows.
+// Match every local row in this consumer prefix, including all binders.
+// The job encoder checks dictionary reuse and strictly earlier grant
+// sources; Statement.job rejects external grants anywhere in the graph.
+pub fn Statement.linked(s: Statement, bytes: [u8]) -> bool {
+    let expected = s.encode() ?? return false
+    if expected.view_of() == bytes { return true }
+    if s.modules.len() != 1 { return false }
+    let roots = s.modules[0].frames
+    let graph = decode_statement(bytes) ?? return false
+    if graph.expected != s.expected { return false }
+    let last = graph.modules[graph.modules.len()-1]
+    if roots.len() > last.frames.len() { return false }
+    for j in 0..roots.len() {
+        let root = roots[j]
+        let actual = last.frames[last.frames.len()-roots.len()+j]
+        if root.grants.len() != 0 || actual.domain != root.domain || actual.observation != root.observation ||
+           actual.subject != root.subject || actual.nodes.len() < root.nodes.len() { return false }
+        for i in 0..root.nodes.len() {
+            if actual.nodes[i].row != root.nodes[i].row { return false }
+        }
+    }
+    last.frames.any(|f| f.grants.len() != 0)
+}
+
+pub fn Statement.replay_linked(s: Statement, actual: oath_kernel.Subject, budget: u64,
+                               artifact: Artifact, format: Format) -> bool {
+    let bytes = artifact.statements.view_of()
+    s.linked(bytes) && replay_pinned(bytes,actual,budget,artifact.evidence.view_of(),format)
 }
 
 pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64, file: Option<str> = .None,
@@ -54,11 +107,13 @@ pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64, file
     -> Snapshot fails { Diagnostic } {
     let statement = l.statement() ?? fail problem(Position {},"role","invalid lowered program")
     let source = Source { name: l.name.clone(), text: text.clone() }
-    let r = Request { expected: l.subject.clone(), actual: l.subject.clone(), roles: [move l.role], format, budget,
+    let roles = [role.clone() for (role,_) in l.checks]
+    roles.push(move l.role)
+    let r = Request { expected: l.subject.clone(), actual: l.subject.clone(), roles, format, budget,
                        file: file.clone(), focus: focus.clone(), sources: sources.clone(), deterministic, search_limit }
-    let result = check_in(source,r,move l.dag,.Some(move l.obligation))?
+    let result = check_in(source,r,move l.dag,.Some(move l.obligation),[ob.clone() for (_,ob) in l.checks])?
     result.mode = move l.mode
-    if result.verdict is .Proved(a) && !statement.replay(l.subject,budget,a,format) {
+    if result.verdict is .Proved(a) && !statement.replay_linked(l.subject,budget,a,format) {
         result.verdict = .Unknown
         result.bill = .None
     }

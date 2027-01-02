@@ -187,7 +187,7 @@ requires lo: bounds.Le(bounds.two,p);
 ensures bounds.Composite(slot,bounds.mul(slot,p,p),p,p); {
     rewrite bounds.clean_mul {x:p,y:p} forward at goal;
     have a: bounds.Le(p,p) by bounds.le_refl {a:p};
-    finish by auto;
+    finish by congr;
 }
 
 lemma test_factor(slot,inner,outer,frame,depth,t0,p)
@@ -264,7 +264,7 @@ ensures Covered(slot,inner,p,t0); {
         rewrite bounds.left_le {a:p,b:q} forward at goal;
         have le: bounds.le(p,q) == nil by logic;
         rewrite le forward at goal;
-        finish by auto;
+        finish by congr;
     };
     have u: bounds.Composite(slot,t0,d,bounds.mul(slot,r,q)) by bounds.skip_composite {t:bounds.nat(t0),p:bounds.nat(p)};
     finish by divisors.earlier {q:bounds.mul(slot,r,q)};

@@ -83,7 +83,7 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
     let types = p.module.functions[0].function.params
     if types.len() != params.len() { fail bad }
     for i in 0..params.len() {
-        if obligation.fragment is .Typed {
+        if p.views || obligation.fragment is .Typed {
             let name = oath.declarative.Token { text: oath.declarative.parameter_label(params[i],i) }
             let sort = match p.module.types[types[i].ty.to_u64()] {
                 .Scalar { scalar } => compiler.scalar_spelling(scalar)
@@ -139,6 +139,6 @@ pub fn NativeGoal.replay(g: NativeGoal, artifact: oath.declarative.Artifact, for
                          budget: u64 = oath_kernel.WORK_CAP) -> oath.declarative.StrictVerdict {
     let l = g.lower() ?? return .Unknown
     let statement = l.statement() ?? return .Unknown
-    if !statement.replay(l.subject,budget,artifact,format) { return .Unknown }
+    if !statement.replay_linked(l.subject,budget,artifact,format) { return .Unknown }
     .Proved(artifact.clone())
 }

@@ -98,6 +98,50 @@ test "definitions-only utilization keeps independent imports until an attachment
     assert t.modules.len() == 1 && t.modules[0].frames.len() == 1 && t.modules[0].frames[0].grants.len() == 0
 }
 
+test "a linked utilization proof can import closed laws only for its exact entry sequent" provide {
+    std.sys.SystemFs
+} {
+    let r = utilization()
+    let flags = Source { name: "flags", text: std.sys.Fs.read_text("native-math/flags.proof")? }
+    let d = Dag.new()
+    let count = "fold(fork(fork(nil,nil),fork(nil,fork(fork(nil,nil),nil))),nil,t,
+        select(left(left(t)),right(right(t)),fork(nil,right(right(t)))))"
+    let v = d.expression([],"$count == fork(nil,fork(nil,nil))",.Some(.Bool))?
+    let root = d.holds(v)
+    let link = Linked { name: "utilization", mode: "contract", subject: r.expected, dag: d,
+        role: Role { name: "entry", claim: "two busy samples" },
+        obligation: Obligation { root, fragment: .Scalar, bind_subject: true } }
+    let script = "import flags\nattach entry { finish by flags.two_flags; }"
+    for kind in [Format.OKP1,Format.OKC1] {
+        let job = link.clone()
+        let s = job.statement() ?? fail std.Malformed { at: 0 }
+        let result = Linked.check(move job,script,kind,r.budget,.None,.None,Sources { project: [flags.clone()] })?
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: 1 } }
+        assert s.replay_linked(r.actual,r.budget,a,kind)
+        assert !s.replay_linked(r.actual,0,a,kind)
+        let other = link.clone()
+        other.obligation.conditions = [("busy",root)]
+        let conditional = other.statement() ?? fail std.Malformed { at: 2 }
+        assert !conditional.replay_linked(r.actual,r.budget,a,kind)
+        other.obligation.conditions = []
+        other.name = "elapsed"
+        let renamed = other.statement() ?? fail std.Malformed { at: 3 }
+        assert !renamed.replay_linked(r.actual,r.budget,a,kind)
+        let pair = link.clone()
+        let check = Role { name: "count", claim: "busy samples before scaling" }
+        pair.checks.push((check,pair.obligation.clone()))
+        let both = pair.statement() ?? fail std.Malformed { at: 4 }
+        assert !both.replay_linked(r.actual,r.budget,a,kind)
+        let text = script.replace("attach entry","attach count { finish by flags.two_flags; }\nattach entry")
+        let double = Linked.check(pair.clone(),text,kind,r.budget,.None,.None,Sources { project: [flags.clone()] })?
+        let .Proved(b) = double.verdict else { fail std.Malformed { at: 5 } }
+        assert both.replay_linked(r.actual,r.budget,b,kind)
+        pair.checks[0].1.conditions = [("busy",root)]
+        let changed = pair.statement() ?? fail std.Malformed { at: 6 }
+        assert !changed.replay_linked(r.actual,r.budget,b,kind)
+    }
+}
+
 test "unused utilization lemmas in imports and the root must close before packing" {
     let good = "lemma percentage() ensures 2u8 * 100 / 4 == 50; { finish by word; }"
     for (reason,status) in [("?missing",Status.Hole),("refl",.Unproved)] {

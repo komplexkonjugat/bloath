@@ -421,7 +421,7 @@ ensures bounds.Composite(slot,bounds.multiple(slot,k,i),bounds.odd_at(k),bounds.
     have u: bounds.Le(bounds.two,bounds.odd_at(k)) by odd_at_big;
     have v: bounds.Le(bounds.odd_at(k),bounds.co(k,i)) by bounds.sum_le {x:bounds.odd_at(k),y:bounds.bit0(i)};
     rewrite bounds.clean_mul {x:bounds.odd_at(k),y:bounds.co(k,i)} forward at goal;
-    finish by auto;
+    finish by congr;
 }
 
 lemma first_multiple(slot,inner,outer,frame,depth,k)

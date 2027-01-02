@@ -59,6 +59,22 @@ priv fn Dag.lemma_identity(mut d: Dag, name: str) -> u32 {
     tree
 }
 
+// An attachment's imported lemmas are internal to one closed graph.
+// Name them by their unique declaration ordinal before dependency
+// pruning. Each use still imports the exact quantified claim and key.
+// Repeating source paths in every grant can otherwise dominate the row
+// limit. Public laws and all consumer roles retain their full names.
+priv fn Dag.internal_identity(mut d: Dag, index: u64) -> u32 {
+    let key = d.add(.Nil)
+    let n = index+1
+    while n > 0 {
+        let digit = d.unary(n%8)
+        key = d.add(.Fork(digit,key))
+        n /= 8
+    }
+    key
+}
+
 // OKP1 carries only the graph pin and proof. Include the consumer's
 // descriptor digest in the public identity for subject-bound requests,
 // even if different images lower to the very same safety formula.
@@ -147,7 +163,9 @@ priv fn Checker.library(mut c: Checker, unit: u64) {
         for r in invalid { target.dep(r) }
         let end = c.block(scope.clone(),lemma.body,move target)
         let n = c.exports.len()
-        let identity = c.d.lemma_identity(scope.path)
+        let identity = if c.linked is .Some && unit+1 < c.lib.units.len() {
+            c.d.internal_identity(n)
+        } else { c.d.lemma_identity(scope.path) }
         let closed = c.publish(scope,end,identity)
         let frame: Option<u64> = if c.exports.len() > n { .Some(n) } else { .None }
         if invalid.len() > 0 { closed.claim = INVALID }
@@ -155,12 +173,14 @@ priv fn Checker.library(mut c: Checker, unit: u64) {
     }
 }
 
-priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
+priv fn Checker.attachments(mut c: Checker, unit: u64, checks: Vec<Obligation>) fails { Diagnostic } {
     let blocks = c.lib.units[unit].file.attachments.len()
     if blocks != c.request.roles.len() {
         fail problem(Position {},"role","attachments must cover exactly the consumer roles")
     }
+    let entry = c.linked.clone()
     for i in 0..blocks {
+        c.linked = if i < checks.len() { .Some(checks[i].clone()) } else { entry.clone() }
         c.reset_frame()
         let a = c.lib.units[unit].file.attachments[i].clone()
         let role = c.request.roles[i].clone()
@@ -181,6 +201,12 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
             }
         }
         scope.sites = role.sites.clone()
+        if c.linked is .Some(ob) {
+            for (name,condition) in ob.conditions {
+                if scope.lookup(name) is .Some { fail problem(a.role.at,"name","duplicate entry condition") }
+                c.extend(mut scope,name,name,condition)
+            }
+        }
         for h in role.premises {
             if scope.lookup(h.name) is .Some { fail problem(a.role.at,"name","duplicate role hypothesis") }
             let v = c.d.expression(scope.env,h.text,.Some(.Bool))?
@@ -227,7 +253,7 @@ pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } 
     check_in(source,request,Dag.new(),.None)?
 }
 
-fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<Obligation>)
+fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<Obligation>, checks: Vec<Obligation> = [])
     -> Snapshot fails { Diagnostic }
 {
     let lib = request.sources.load(source)?
@@ -273,7 +299,7 @@ fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<O
     for i in 0..root { c.library(i) }
     let first = c.exports.len()
     c.library(root)
-    c.attachments(root)?
+    c.attachments(root,checks)?
     let ids = Set.new<str>()
     for g in c.out.goals {
         if !ids.insert(g.id.clone()) { fail problem(g.at,"goal","duplicate goal `${g.id}`") }

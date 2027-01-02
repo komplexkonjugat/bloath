@@ -166,6 +166,14 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         if views && f.def != wire.module.entry {
             let module = relink_leaf(prog,prog.units[i].unit,wire.module,f.def)?
             leaves.push(ScalarLeaf { id: f.def, module })
+        } else if opts.typed && f.def != wire.module.entry && wire.module.functions.len() == 2 &&
+                  wire.module.functions[0].function.params.any(|arg| wire.module.types[arg.ty.to_u64()] is .Slice) {
+            // A pure scalar helper can additionally be checked in isolation.
+            // Retain the Library envelope and compare the relocated body
+            // against it again before using the independent Report proof.
+            if (try relink_leaf(prog,prog.units[i].unit,wire.module,f.def)) is .Ok(module) {
+                leaves.push(ScalarLeaf { id: f.def, module })
+            }
         }
         sources.push(move item)
     }

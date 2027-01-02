@@ -1,0 +1,78 @@
+namespace oath
+
+priv fn visit_proof(g: NativeGoal, path: str) -> NativeProof
+    needs { std.sys.Fs, std.sys.Stdio } fails { Problem, oath.declarative.Diagnostic }
+{
+    let text = native_text(path)?
+    let sources = oath.math.native_sources(path,text,false)?.sources
+    let a = NativeAttachment { path: path.clone(), text, sources }
+    try { g.authorize_native(.Some(move a),.OKP1)? } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
+            fail Problem { why }
+        }
+    }
+}
+
+@timeout(secs: 180)
+test "linked visits check the midpoint, length, load and both transfers" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let dir = "release-examples/search"
+    let source = std.sys.Fs.read_text("$dir/export.blood")?
+    let name = "example.binary_search"
+    let p = boundary_program(source,name)?
+    let _ = try { native_range(p)? } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
+            fail Problem { why }
+        }
+    }
+    let proof = visit_proof(.Contract(p.clone()),"$dir/binary_search.proof")?
+    for (before,after) in [("hi - lo","hi + lo"),("lo = mid + 1","lo = mid"),("hi = mid","hi = lo"),
+                           ("xs[mid.to_u64()]","xs[hi.to_u64()]")] {
+        let changed = boundary_program(source.replace(before,after),name)?
+        assert NativeGoal.Contract(changed.clone()).replay(proof.artifact,proof.format) == .Unknown
+        if before != "hi - lo" { assert (try native_range(changed)) is .Err }
+    }
+}
+
+@timeout(secs: 180)
+test "linked visits bind the guard, mask, byte update and divisor exits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let ref = std.sys.Fs.read_text("release-examples/prime_count_reference.blood")?
+    let impl = std.sys.Fs.read_text("release-examples/prime/prime_count_efficient.blood")?
+    let original = boundary_program(ref,"direct.prime_count_reference")?
+    let admitted = admit_pin(compile(ref,"direct.prime_count_reference")?,.Some(5))?
+    let pair = PinnedComparison { reference: original.clone(),
+        candidate: boundary_program(impl,"example.prime_count_efficient")?, oath_hash: admitted.signature().oath_hash }
+    let _ = try { native_counts(pair.reference,pair.candidate)? } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
+            fail Problem { why }
+        }
+    }
+    let proof = visit_proof(.Pinned(pair.clone()),"release-examples/prime/prime_count_efficient.proof")?
+    for (text,name,packed) in [(ref.clone(),"direct.prime_count_reference",false),
+                               (impl.clone(),"example.prime_count_efficient",true)] {
+        let p = boundary_program(text,name)?
+        let shape = try { count_visit(p)? } catch {
+            Problem { why } => {
+                std.sys.Stdio.write_err_bytes("$name: $why\n") ?? ()
+                fail Problem { why }
+            }
+        }
+        assert shape.packed == packed && shape.limit == 10000000
+        let changes: Vec<(str,str)> = if packed {
+            [("% 8","% 7"),(" | "," & "),("2 * p","3 * p"),("p += 2","p += 1")]
+        } else { [("t % d","t % t"),("d * d > t","d * d >= t"),("d += 1","d += 2")] }
+        for (old,new) in changes {
+            let other = boundary_program(text.replace(old,new),name)?
+            assert (try count_visit(other)) is .Err
+            let changed = pair.clone()
+            if packed { changed.candidate = move other } else { changed.reference = move other }
+            assert NativeGoal.Pinned(move changed).replay(proof.artifact,proof.format) == .Unknown
+        }
+    }
+}

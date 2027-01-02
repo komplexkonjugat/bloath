@@ -150,9 +150,13 @@ priv fn typed_signatures(p: Program, pinned: bool = false) -> Vec<Vec<u8>> fails
     let image = report_image(p)?
     let m = image.wire.module
     let bad = Problem { why: "expected a closed native Library entry" }
-    if !p.entry_only || p.views || p.sources.len() != m.functions.len() || p.leaves.len() != 0 ||
+    if !p.entry_only || p.views || p.sources.len() != m.functions.len() ||
        p.nominals.len() != m.refs.len() || m.uses_arena || m.uses_process || m.runtime.len() != 0 ||
        m.services.len() != 0 || !compact_size(p.module.bytes.len()) { fail bad }
+    if p.leaves.len() != 0 {
+        if p.leaves.len() != 1 || m.functions.len() != 2 || !p.sequence_entry() { fail bad }
+        let _ = p.leaf(m.functions[1].def)?
+    }
     // Include local records and inactive variants, but only in this link.
     // Elaborate each rule in isolation: no assumption enters execution.
     for i in 0..p.nominals.len() {

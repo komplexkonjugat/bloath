@@ -285,7 +285,7 @@ ensures bounds.Composite(slot,t0,bounds.two,half(slot,t0)); {
         finish by lo;
     };
     have q: bounds.Le(bounds.two,half(slot,t0)) by bounds.times_cancel_le {d:bounds.two,x:bounds.two,y:half(slot,t0)};
-    finish by auto;
+    finish by congr;
 }
 
 // Use the complement of the non-strict comparison both for the

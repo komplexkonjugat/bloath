@@ -339,12 +339,12 @@ fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declar
     (move s,move a.display)
 }
 
-fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> AuthorReport {
+fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic, bir: Option<str> = .None) -> AuthorReport {
     if r.inspects_safety() || r.ground.len() != 0 || r.optimization.explain {
         return r.source_failure(d.message).output(r.json)
     }
     let s = oath.declarative.diagnostic_snapshot(r.proof.clone() ?? r.path.clone(),d,r.focus)
-    let view = oath.declarative.Display { op: r.op.clone() }
+    let view = oath.declarative.Display { op: r.op.clone(), bir: bir.clone() }
     if r.counter { view.refusal = .Some(d.message.clone()) }
     r.report(s,view)
 }
