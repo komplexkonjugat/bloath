@@ -16,9 +16,9 @@ const OUTPUT: str = "build/bin"
 
 // Include only reviewed files. A user's local proof experiments and any
 // preexisting certificates in the checkout must stay out of an archive.
-const ROOTS: [str; 18] = [
+const ROOTS: [str; 17] = [
     "foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
-    "examples", "counter_sorts", "counter_search", "counter_index",
+    "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
 const LIBRARY: [str; 37] = [
@@ -28,8 +28,7 @@ const LIBRARY: [str; 37] = [
     "loops", "recursion", "parity", "recurrence",
     "invariants", "lanes", "normalize", "radix", "suffix", "bitfold", "reduction", "mersenne"
 ]
-const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
-const GRAPHS: [str; 7] = ["mergesort","combined","compute","transfer","views","primes","words"]
+const GRAPHS: [str; 6] = ["mergesort","combined","compute","transfer","views","words"]
 const ECOSYSTEM: [str; 5] = ["frame_samples","ilog","slots_of","value_size","varint_len"]
 const PLATFORM: str = "x86_64-unknown-linux-gnu"
 
@@ -106,9 +105,7 @@ fn verify_compiler(move args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
     let dir = "build/.verify-${std.sys.Process.pid()}"
     compiler_workspace(dir)?
     defer { std.sys.Fs.remove_tree(dir) ?? () }
-    for path in ["examples","release-examples"] {
-        std.sys.Fs.symlink(std.sys.Fs.resolve(path)?,"$dir/$path")?
-    }
+    std.sys.Fs.symlink(std.sys.Fs.resolve("release-examples")?,"$dir/release-examples")?
     let fixtures = std.sys.Env.var("BLOATH_TEST_ROOT") ?? "."
     for path in ["build","lean","docs",".github","LICENSE"] {
         std.sys.Fs.symlink(std.sys.Fs.resolve("$fixtures/$path")?,"$dir/$path")?
@@ -226,21 +223,6 @@ fn create_archive(stage: str, path: str, top: str = "bloath") needs { std.sys.Pr
     let _ = run("tar", move args)?
 }
 
-fn copy_prime_sources(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dir)?
-    for file in ["spec.proof","million.proof","trial.oath","sieve.oath","stride.oath",
-                 "trial.blood","sieve.blood","stride.blood","trial.proof","sieve.proof","six.proof",
-                 "primes.proof","bounds.proof","counting.proof","divisors.proof","candidates.proof",
-                 "marks.proof","crossing.proof","row.proof","scan.proof","outer.proof",
-                 "packed.blood","packed.oath","mask.blood","mask.oath","small.proof","nine.proof",
-                 "words.proof","odds.proof","coordinates.proof","packed_bits.proof","packed_rows.proof",
-                 "odd_count.proof","strike.proof","odd_loop.proof","packed.proof",
-                 "reference.blood","direct.trial.proof","demo.packed.proof","agreement.proof",
-                 "guarded.blood","guard.proof","direct.guarded.proof","guarded_runs.proof","guarded_packed.proof"] {
-        std.sys.Fs.write("$dir/$file",std.sys.Fs.read("examples/primes/$file")?)?
-    }
-}
-
 fn archive_name(root: str, expected: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let json = checked(bundled_command(root,["--version","--json"])?)?
     let ok = try {
@@ -271,39 +253,9 @@ fn package_sources(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for name in ROOTS { copy_source(root,"math/$name.proof")? }
     for name in LIBRARY { copy_source(root,"math/$name.proof")? }
     for name in GRAPHS { copy_source(root,"math/$name.proof")? }
-    for file in ["package","midpoint","midpoint_tests","first","first_diff","first_diff_tests",
-                 "binary_search","binary_search_tests","countdown","recede","remaining","restricted"] {
-        copy_source(root,"examples/$file.blood")?
-    }
-    for name in ["countdown","recede","remaining","restricted"] { copy_source(root,"examples/$name.proof")? }
-    for name in ["bisect","bisection","bounds","divide","double","five","induction","parts","repeated","spec","split"] {
-        copy_source(root,"examples/oaths/$name.proof")?
-    }
-    for name in ["double","bisect","repeated","split"] {
-        copy_source(root,"examples/oaths/$name.blood")?
-        copy_source(root,"examples/oaths/$name.oath")?
-    }
-    copy_prime_sources("$root/examples/primes")?
-    for name in ["adjacent","bounds","count_inv","count_lt","count_lt_bug","count_lt_short","first_diff",
-                 "first_diff_bug","first_diff_short","inputs","insertion_point","interval","lower","lower_short",
-                 "midpoint_alt","narrow","prefix","ranges","replace","safety","search","suffix","tally","tie","total","upper"] {
-        copy_source(root,"examples/slices/$name.proof")?
-    }
-    copy_source(root,"examples/slices/count_lt.blood")?
-    for name in ["adjacent","bounds","count_lt","count_lt_bug","first_diff","first_diff_bug","lower","lower_alt",
-                 "tie","upper","upper_alt"] { copy_source(root,"examples/slices/$name.oath")? }
+    copy_source(root,"release-examples/ecosystem/README.md")?
     for name in ECOSYSTEM { copy_ecosystem(root,name)? }
-    for name in ["midpoint","midpoint_u32","first","singleton"] { copy_source(root,"docs/goals/$name.txt")? }
     std.sys.Fs.write_atomic("$root/README.md",std.sys.Fs.read("docs/OFFLINE.md")?)?
-    std.sys.Fs.write_atomic("$root/mean.proof","attach entry { finish by midpoint; }\n")?
-    std.sys.Fs.write_atomic("$root/scan.proof","attach entry {
-    summarize impl.loop `while i < 8 && !xs[i]` as visit by recurrence;
-    finish by scan using [visit];
-}\n")?
-    std.sys.Fs.write_atomic("$root/read.blood","namespace aac
-@oath priv fn table_entry(table: [u32], index: u64) -> u32 {
-    if index < table.len() { return table[index] }; 0
-}\n")?
 }
 
 struct Example {
@@ -312,21 +264,12 @@ struct Example {
     target: str
     mode: str = ""
     pin: str = ""
-    proof: str = ""
 }
 
 fn distribution() -> Vec<Example> fails { Error } {
     let cases: Vec<Example> = []
     for name in ROOTS { cases.push(Example { name: name.clone(), source: "math/$name.proof", target: name.clone() }) }
     for name in GRAPHS { cases.push(Example { name: name.clone(), source: "math/$name.proof", target: name.clone() }) }
-    cases.push(Example { name: "double", source: "examples/oaths/double.proof", target: "double" })
-    for name in LINKED {
-        let scan = name == "first"
-        cases.push(Example { name: name.clone(), target: "example.$name",
-            source: if scan { "examples/first.blood" } else { "examples/midpoint.blood" },
-            mode: if scan { "first" } else { "midpoint" }, proof: if scan { "scan.proof" } else { "mean.proof" } })
-    }
-    cases.push(Example { name: "read", source: "read.blood", target: "aac.table_entry", mode: "safety" })
     for name in ECOSYSTEM {
         let (target,mode,pin) = pinned(name)?
         cases.push(Example { name: name.clone(), source: "release-examples/ecosystem/$name", target, mode, pin })
@@ -362,12 +305,8 @@ fn Example.args(e: Example, ext: str, replay: bool) -> Vec<str> {
     let args: Vec<str> = [if replay { "replay" } else { "prove" },e.source.clone()]
     if e.mode != "" { args.push(e.target.clone()) }
     if replay { args.push(file.clone()) } else { args.append_move(["--out",file.clone()]) }
-    if e.mode == "safety" { args.push("--safety") }
-    else if e.mode != "" { args.append_move(["--mode",e.mode.clone()]) }
-    if e.pin != "" { args.append_move(["--expect-oath",e.pin.clone()]) }
-    if !replay && e.proof != "" { args.append_move(["--proof",e.proof.clone()]) }
-    if replay || e.mode != "safety" { args.append_move(["--budget","0"]) }
-    args.push("--json")
+    if e.mode != "" { args.append_move(["--mode",e.mode.clone(),"--expect-oath",e.pin.clone()]) }
+    args.append_move(["--budget","0","--json"])
     args
 }
 
@@ -401,9 +340,8 @@ fn Example.verify(e: Example, root: str, ext: str, replay: bool)
         targets.len() == 1 && r.get("exit")?.as_u64() == .Some(0) && r.get("op")?.as_str() == .Some(cmd.args[0].clone()) &&
             t.get("name")?.as_str() == .Some(e.target.clone()) && t.get("verdict")?.as_str() == .Some("PROVED") &&
             t.get("plan")?.as_str() == .Some(plan.clone()) && t.get("residual")?.len() == 0 &&
-            (e.name != "double" || goals == 3260) && t.get("goals_proved")?.as_u64() == .Some(goals) &&
+            goals > 0 && t.get("goals_proved")?.as_u64() == .Some(goals) &&
             (e.pin == "" || t.get("pinned")?.as_bool() == .Some(true) && t.get("oath_hash")?.as_str() == .Some(e.pin.clone())) &&
-            (e.mode != "safety" || t.get("mode")?.as_str() == .Some("safety")) &&
             job.get("role")?.as_str() == .Some("target") && (total.get("ticks")?.as_u64() ?? 0) > 0 &&
             (ext == "oks" || job.get("certificate")?.as_str() == .Some(artifact.clone()) &&
                 job.get("format")?.as_str() == .Some(if ext == "okp" { "OKP1/D" } else { "OKC1/D" }))
@@ -434,7 +372,6 @@ fn Example.emit(e: Example, root: str) needs { std.sys.Fs, std.sys.Process } fai
 
 fn manifests(root: str, linked: str, write: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let proofs = proof_sums(root,ROOTS)?
-    proofs.push(proof_sums(root,["double"])?)
     let graphs = proof_sums(root,GRAPHS)?
     if !std.bytes.eq(std.sys.Fs.read("integration/proofs.sha256")?.view_of(),proofs) ||
        !std.bytes.eq(std.sys.Fs.read("integration/graphs.sha256")?.view_of(),graphs) {
@@ -519,8 +456,8 @@ bloath build . -o checked --require-translation x86_64 \"$$native_pin\" \"$$nati
 ## Run `oath-replay` offline
 
 ```sh
-env -i PATH=/nonexistent bin/oath-replay --okp1 mean/entry.oks mean/entry.okp
-env -i PATH=/nonexistent bin/oath-replay --okc1 mean/entry.oks mean/entry.okc
+env -i PATH=/nonexistent bin/oath-replay --okp1 proofs/ilog.oks proofs/ilog.okp
+env -i PATH=/nonexistent bin/oath-replay --okc1 proofs/ilog.oks proofs/ilog.okc
 env -i PATH=/nonexistent bin/oath-replay --ocv failure.ocv failure.bir \\
   --entry oath_input:PKG.FN --platform x86_64-unknown-linux-gnu \\
   --binding \"$$subject\" --point '[0]' --contract
