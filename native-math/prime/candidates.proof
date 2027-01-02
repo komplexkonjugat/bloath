@@ -1,7 +1,6 @@
 import bounds
 import counting
 import divisors
-import loops
 
 // Evaluate the nested loops by folds on their inclusive prefixes.
 // The inner fold latches its first successful divisor. The outer fold
@@ -88,41 +87,24 @@ ensures candidates(slot,inner,outer,n) == counting.count(slot,inner,outer,frame,
 
 // n + 2 visits suffice separately for both loops, including their
 // exit observations. Short fuel is a fault, never an answer.
-fn fuel(n) = bounds.inc(bounds.inc(n));
-fn observe(n,k,x) = loops.trace(k,select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault));
-fn trial_body(slot,inner,outer,n,k) = observe(n,k,candidates(slot,inner,outer,n));
-fn trial_run(slot,inner,outer,n,k) = loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),right(trial_body(slot,inner,
-    outer,n,k))));
+fn trial_body(slot,inner,outer,n,k) = counting.observe(n,k,candidates(slot,inner,outer,n));
+fn trial_run(slot,inner,outer,n,k) = counting.enter(slot,n,k,trial_body(slot,inner,outer,n,k));
 
-lemma bounded(slot,inner,outer,frame,depth,n,k,x)
-requires enough: bounds.Le(fuel(n),k);
-requires eq: x == counting.count(slot,inner,outer,frame,n);
-ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),observe(n,k,x)); {
-    rewrite loops.observe {t0:select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault)} forward at lhs;
-    rewrite enough forward at lhs;
-    rewrite divisors.sel0 {x:bounds.returned(x),y:bounds.fault} forward at lhs;
-    rewrite eq forward at lhs;
-    finish by loops.returned {n:counting.count(slot,inner,outer,frame,n)};
+lemma trial_body_ok(slot,inner,outer,frame,depth,n,k)
+requires enough: bounds.Le(counting.fuel(n),k);
+ensures counting.Finite(slot,inner,outer,frame,n,trial_body(slot,inner,outer,n,k)); {
+    finish by counting.bounded {x:candidates(slot,inner,outer,n)} where { eq by trial_count; };
 }
 
-lemma trial_body_ok(slot,inner,outer,frame,depth,n)
-ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),trial_body(slot,inner,outer,n,fuel(n))); {
-    finish by bounded {k:fuel(n),x:candidates(slot,inner,outer,n)} where { enough by bounds.le_refl {a:fuel(n)}; eq
-        by trial_count; };
-}
-
-lemma entry_guard(slot,inner,outer,frame,depth,n,k,r)
+lemma trial_finite(slot,inner,outer,frame,depth,n,k)
 requires cap: bounds.Small(slot,n);
-requires ok: loops.Finite(counting.Answer(slot,inner,outer,frame,n),r);
-ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),
-    right(r)))); {
-    rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
-    rewrite counting.guard {x:n,r:right(r)} forward at lhs where { ok by bounds.input_ok; };
-    finish by ok;
+requires enough: bounds.Le(counting.fuel(n),k);
+ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,k)); {
+    finish by counting.entry_guard {r:trial_body(slot,inner,outer,n,k)} where { ok by trial_body_ok; };
 }
 
 lemma trial_total(slot,inner,outer,frame,depth,n)
 requires cap: bounds.Small(slot,n);
-ensures loops.Finite(counting.Answer(slot,inner,outer,frame,n),trial_run(slot,inner,outer,n,fuel(n))); {
-    finish by entry_guard {k:fuel(n),r:trial_body(slot,inner,outer,n,fuel(n))} where { ok by trial_body_ok; };
+ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,counting.fuel(n))); {
+    finish by trial_finite {k:counting.fuel(n)} where { enough by bounds.le_refl {a:counting.fuel(n)}; };
 }

@@ -97,51 +97,11 @@ ensures Crossed(slot,inner,p,bounds.plus(j,p),j); {
 // For each of the tests below, fill the inactive arm with a point
 // known to satisfy the comparison. Distributing the comparison over
 // the selector proves the required implication as a residual equation.
-lemma lower_choice(slot,inner,outer,frame,depth,r,b,x,y)
-ensures bounds.le(b,select(r,x,y)) == select(r,bounds.le(b,x),bounds.le(b,y)); {
-    induction r {
-        nil => {
-            have arm0: select(r,x,y) == x by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.le(b,x),bounds.le(b,y)) == bounds.le(b,x) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-        fork(tag,j) => {
-            have arm0: select(r,x,y) == y by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.le(b,x),bounds.le(b,y)) == bounds.le(b,y) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-    }
-}
-
-lemma neg_choice(slot,inner,outer,frame,depth,r,x,y)
-ensures bounds.neg(select(r,x,y)) == select(r,bounds.neg(x),bounds.neg(y)); {
-    induction r {
-        nil => {
-            have arm0: select(r,x,y) == x by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(x) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-        fork(tag,j) => {
-            have arm0: select(r,x,y) == y by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(y) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-    }
-}
-
 lemma future(slot,inner,outer,frame,depth,j,b,t0)
 requires pos: bounds.Lt(j,b);
 ensures select(bounds.le(b,t0),bounds.le(j,t0),nil) == nil && select(bounds.le(b,t0),bounds.neg(bounds.le(t0,j)),nil) == nil; {
     have lo: bounds.Le(b,select(bounds.le(b,t0),t0,b)) by {
-        rewrite lower_choice {r:bounds.le(b,t0),x:t0,y:b} forward at lhs;
+        rewrite bounds.guard_pair {c:bounds.le(b,t0),x:t0,y:b} forward at lhs;
         rewrite bounds.le_refl {a:b} forward at lhs;
         finish by bounds.clear {c:bounds.le(b,t0)};
     };
@@ -152,7 +112,7 @@ ensures select(bounds.le(b,t0),bounds.le(j,t0),nil) == nil && select(bounds.le(b
             from select(bounds.le(b,t0),bounds.le(j,t0),nil);
             == select(bounds.le(b,t0),bounds.le(j,t0),bounds.le(j,b)) by congr using [weak];
             == bounds.le(j,select(bounds.le(b,t0),t0,b)) by {
-            rewrite lower_choice {r:bounds.le(b,t0),b:j,x:t0,y:b} forward at rhs;
+            rewrite bounds.guard_pair {c:bounds.le(b,t0),b:j,x:t0,y:b} forward at rhs;
             finish by refl;
         };
             == nil by bounds.weaken {a:j,b:select(bounds.le(b,t0),t0,b)};
@@ -166,7 +126,7 @@ ensures select(bounds.le(b,t0),bounds.le(j,t0),nil) == nil && select(bounds.le(b
             == select(bounds.le(b,t0),bounds.neg(bounds.le(t0,j)),bounds.neg(bounds.le(b,j))) by congr using [weak];
             == bounds.neg(bounds.le(select(bounds.le(b,t0),t0,b),j)) by {
             rewrite bounds.upper_choice {c:bounds.le(b,t0),a:t0,k:j} forward at rhs;
-            rewrite neg_choice {r:bounds.le(b,t0),x:bounds.le(t0,j),y:bounds.le(b,j)} forward at rhs;
+            rewrite odds.neg_choice {r:bounds.le(b,t0),x:bounds.le(t0,j),y:bounds.le(b,j)} forward at rhs;
             finish by refl;
         };
             == nil by bounds.fail_le {a:select(bounds.le(b,t0),t0,b),b:j,x:bounds.one,y:nil};
@@ -174,38 +134,6 @@ ensures select(bounds.le(b,t0),bounds.le(j,t0),nil) == nil && select(bounds.le(b
         finish by res;
     };
     finish by congr using [a,c];
-}
-
-lemma opposite_arm(r)
-ensures select(r,nil,bounds.neg(r)) == nil; {
-    induction r {
-        nil => { finish by compute; }
-        fork(label0,tail0) => { finish by compute; }
-    }
-}
-
-lemma below(slot,inner,outer,frame,depth,t0,b)
-ensures select(bounds.le(b,t0),nil,bounds.lt(t0,b)) == nil; {
-    have miss: bounds.Le(bounds.one,bounds.le(select(bounds.le(b,t0),bounds.inc(t0),b),t0)) by {
-        rewrite bounds.one_gap {x:bounds.le(select(bounds.le(b,t0),bounds.inc(t0),b),t0)} forward at lhs;
-        rewrite bounds.upper_choice {c:bounds.le(b,t0),a:bounds.inc(t0),k:t0} forward at lhs;
-        rewrite neg_choice {r:bounds.le(b,t0),x:bounds.lt(t0,t0),y:bounds.le(b,t0)} forward at lhs;
-        rewrite bounds.fail_lt {a:t0,b:t0,x:bounds.one,y:nil} forward at lhs where { h by bounds.le_refl {a:t0}; };
-        finish by opposite_arm {r:bounds.le(b,t0)};
-    };
-    have ok: bounds.Lt(t0,select(bounds.le(b,t0),bounds.inc(t0),b)) by bounds.not_le {a:select(bounds.le(b,t0),
-        bounds.inc(t0),b),b:t0};
-    have e: bounds.Lt(t0,bounds.inc(t0)) by bounds.next_lt {i:t0};
-    calc res {
-        from select(bounds.le(b,t0),nil,bounds.lt(t0,b));
-        == select(bounds.le(b,t0),bounds.lt(t0,bounds.inc(t0)),bounds.lt(t0,b)) by congr using [e];
-        == bounds.lt(t0,select(bounds.le(b,t0),bounds.inc(t0),b)) by {
-        rewrite lower_choice {r:bounds.le(b,t0),b:bounds.inc(t0),x:bounds.inc(t0),y:b} forward at rhs;
-        finish by refl;
-    };
-        == nil by ok;
-    }
-    finish by res;
 }
 
 lemma cut_hit(r,h,x)
@@ -286,7 +214,7 @@ ensures select(bounds.le(bounds.plus(j,p),t0),nil,select(divisors.test(slot,t0,p
         rewrite stride_positive forward at lhs;
         rewrite cut_hit {r:bounds.le(bounds.plus(j,p),t0),h:divisors.test(slot,t0,p),x:bounds.lt(t0,bounds.plus(j,
             p))} forward at lhs;
-        rewrite below {b:bounds.plus(j,p)} forward at lhs;
+        rewrite odds.below {b:bounds.plus(j,p)} forward at lhs;
         finish by bounds.constant_select {x:divisors.test(slot,t0,p),y:nil};
     };
     have lo: bounds.Le(check_at(slot,p,j,t0),j) by gap_bound {x:check_at(slot,p,j,t0),r:bounds.quotient(slot,

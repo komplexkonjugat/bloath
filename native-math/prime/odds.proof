@@ -288,3 +288,57 @@ ensures bounds.Composite(slot,t0,words.two,half(slot,t0)); {
     have q: bounds.Le(words.two,half(slot,t0)) by bounds.times_cancel_le {d:words.two,x:words.two,y:half(slot,t0)};
     finish by auto;
 }
+
+// Use the complement of the non-strict comparison both for the
+// interval between writes and for the one-hot bit mask.
+lemma neg_choice(slot,inner,r,x,y)
+ensures bounds.neg(select(r,x,y)) == select(r,bounds.neg(x),bounds.neg(y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma opposite_arm(r)
+ensures select(r,nil,bounds.neg(r)) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma below(slot,inner,t0,b)
+ensures select(bounds.le(b,t0),nil,bounds.lt(t0,b)) == nil; {
+    have miss: bounds.Le(words.one,bounds.le(select(bounds.le(b,t0),words.inc(t0),b),t0)) by {
+        rewrite bounds.one_gap {x:bounds.le(select(bounds.le(b,t0),words.inc(t0),b),t0)} forward at lhs;
+        rewrite bounds.upper_choice {c:bounds.le(b,t0),a:words.inc(t0),k:t0} forward at lhs;
+        rewrite neg_choice {r:bounds.le(b,t0),x:bounds.lt(t0,t0),y:bounds.le(b,t0)} forward at lhs;
+        rewrite bounds.fail_lt {a:t0,b:t0,x:words.one,y:nil} forward at lhs where { h by bounds.le_refl {a:t0}; };
+        finish by opposite_arm {r:bounds.le(b,t0)};
+    };
+    have ok: bounds.Lt(t0,select(bounds.le(b,t0),words.inc(t0),b)) by bounds.not_le {a:select(bounds.le(b,t0),
+        words.inc(t0),b),b:t0};
+    have e: bounds.Lt(t0,words.inc(t0)) by bounds.next_lt {i:t0};
+    calc res {
+        from select(bounds.le(b,t0),nil,bounds.lt(t0,b));
+        == select(bounds.le(b,t0),bounds.lt(t0,words.inc(t0)),bounds.lt(t0,b)) by congr using [e];
+        == bounds.lt(t0,select(bounds.le(b,t0),words.inc(t0),b)) by {
+        rewrite bounds.guard_pair {c:bounds.le(b,t0),b:words.inc(t0),x:words.inc(t0),y:b} forward at rhs;
+        finish by refl;
+    };
+        == nil by ok;
+    }
+    finish by res;
+}

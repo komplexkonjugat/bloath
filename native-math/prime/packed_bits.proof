@@ -57,112 +57,12 @@ ensures seen(slot,paint(slot,inner,v,j,coordinates.addr(slot,j)),j) == words.one
 
 // Characterize the one-hot comparison by equality of the two spine
 // lengths. The positive-index case subtracts one fewer predecessor.
-lemma right_choice(slot,inner,outer,r,x,y,b)
-ensures bounds.le(select(r,x,y),b) == select(r,bounds.le(x,b),bounds.le(y,b)); {
-    induction r {
-        nil => {
-            have arm0: select(r,x,y) == x by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.le(x,b),bounds.le(y,b)) == bounds.le(x,b) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-        fork(tag,j) => {
-            have arm0: select(r,x,y) == y by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.le(x,b),bounds.le(y,b)) == bounds.le(y,b) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-    }
-}
-
-lemma left_choice(slot,inner,outer,r,x,y,b)
-ensures bounds.le(b,select(r,x,y)) == select(r,bounds.le(b,x),bounds.le(b,y)); {
-    induction r {
-        nil => {
-            have arm0: select(r,x,y) == x by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.le(b,x),bounds.le(b,y)) == bounds.le(b,x) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-        fork(tag,j) => {
-            have arm0: select(r,x,y) == y by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.le(b,x),bounds.le(b,y)) == bounds.le(b,y) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-    }
-}
-
-lemma opposite_choice(slot,inner,outer,r,x,y)
-ensures bounds.neg(select(r,x,y)) == select(r,bounds.neg(x),bounds.neg(y)); {
-    induction r {
-        nil => {
-            have arm0: select(r,x,y) == x by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(x) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-        fork(tag,j) => {
-            have arm0: select(r,x,y) == y by compute;
-            rewrite arm0 forward at lhs;
-            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(y) by compute;
-            rewrite arm forward at rhs;
-            finish by refl;
-        }
-    }
-}
-
-lemma nonempty(r)
-ensures select(r,nil,bounds.neg(r)) == nil; {
-    induction r {
-        nil => { finish by compute; }
-        fork(label0,tail0) => { finish by compute; }
-    }
-}
-
-lemma reverse_gap(slot,inner,outer,j,k)
-ensures select(bounds.le(k,j),nil,bounds.lt(j,k)) == nil; {
-    have miss: bounds.Le(words.one,bounds.le(select(bounds.le(k,j),words.inc(j),k),j)) by {
-        rewrite bounds.one_gap {x:bounds.le(select(bounds.le(k,j),words.inc(j),k),j)} forward at lhs;
-        rewrite right_choice {r:bounds.le(k,j),x:words.inc(j),y:k,b:j} forward at lhs;
-        rewrite opposite_choice {r:bounds.le(k,j),x:bounds.lt(j,j),y:bounds.le(k,j)} forward at lhs;
-        rewrite bounds.fail_lt {a:j,b:j,x:words.one,y:nil} forward at lhs where { h by bounds.le_refl {a:j}; };
-        finish by nonempty {r:bounds.le(k,j)};
-    };
-    have ok: bounds.Lt(j,select(bounds.le(k,j),words.inc(j),k)) by bounds.not_le {a:select(bounds.le(k,j),words.inc(j),k),
-        b:j};
-    have e: bounds.Lt(j,words.inc(j)) by bounds.le_refl {a:words.inc(j)};
-    calc res {
-        from select(bounds.le(k,j),nil,bounds.lt(j,k));
-        == select(bounds.le(k,j),bounds.lt(j,words.inc(j)),bounds.lt(j,k)) by congr using [e];
-        == bounds.lt(j,select(bounds.le(k,j),words.inc(j),k)) by {
-        rewrite left_choice {r:bounds.le(k,j),x:words.inc(j),y:k,b:words.inc(j)} forward at rhs;
-        finish by refl;
-    };
-        == nil by ok;
-    }
-    finish by res;
-}
-
-lemma empty_case(r)
-ensures select(r,r,nil) == nil; {
-    induction r {
-        nil => { finish by compute; }
-        fork(label0,tail0) => { finish by compute; }
-    }
-}
-
 lemma direct_gap(slot,inner,outer,j,k)
 ensures select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil) == nil; {
     have ok: bounds.Le(select(bounds.le(k,j),k,j),j) by {
-        rewrite right_choice {r:bounds.le(k,j),x:k,y:j,b:j} forward at lhs;
+        rewrite bounds.upper_choice {c:bounds.le(k,j),a:k,b:j,k:j} forward at lhs;
         rewrite bounds.le_refl {a:j} forward at lhs;
-        finish by empty_case {r:bounds.le(k,j)};
+        finish by bounds.clear {c:bounds.le(k,j)};
     };
     have u: bounds.neg(bounds.lt(j,j)) == nil by bounds.fail_lt {a:j,b:j,x:words.one,y:nil} where { h
         by bounds.le_refl {a:j}; };
@@ -170,8 +70,8 @@ ensures select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil) == nil; {
         from select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil);
         == select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),bounds.neg(bounds.lt(j,j))) by congr using [u];
         == bounds.neg(bounds.lt(j,select(bounds.le(k,j),k,j))) by {
-        rewrite left_choice {r:bounds.le(k,j),x:k,y:j,b:words.inc(j)} forward at rhs;
-        rewrite opposite_choice {r:bounds.le(k,j),x:bounds.lt(j,k),y:bounds.lt(j,j)} forward at rhs;
+        rewrite bounds.guard_pair {c:bounds.le(k,j),b:words.inc(j),x:k,y:j} forward at rhs;
+        rewrite odds.neg_choice {r:bounds.le(k,j),x:bounds.lt(j,k),y:bounds.lt(j,j)} forward at rhs;
         finish by refl;
     };
         == nil by bounds.fail_lt {a:j,b:select(bounds.le(k,j),k,j),x:words.one,y:nil};
@@ -200,7 +100,7 @@ ensures select(select(r,nil,s),select(select(r,bounds.neg(s),nil),select(r,nil,x
 
 lemma reverse_order(slot,inner,outer,j,k,x)
 ensures select(bounds.le(k,j),nil,x) == select(bounds.lt(j,k),x,nil); {
-    have p: select(bounds.le(k,j),nil,bounds.lt(j,k)) == nil by reverse_gap;
+    have p: select(bounds.le(k,j),nil,bounds.lt(j,k)) == nil by odds.below {t0:j,b:k};
     have q: select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil) == nil by direct_gap;
     calc eq {
         from select(bounds.le(k,j),nil,x);
@@ -415,14 +315,6 @@ ensures select(words.nat(r),x,y) == select(r,x,y); {
     }
 }
 
-lemma pair_neg(r,s)
-ensures bounds.neg(select(r,s,words.one)) == select(r,bounds.neg(s),nil); {
-    induction r {
-        nil => { finish by compute; }
-        fork(label0,tail0) => { finish by compute; }
-    }
-}
-
 lemma diff_clean(slot,inner,outer,x,y)
 ensures bounds.neg(odds.diff(words.nat(x),words.nat(y))) == bounds.neg(odds.diff(x,y)); {
     rewrite words.right_le {a:words.nat(x),b:y} forward at lhs;
@@ -430,7 +322,7 @@ ensures bounds.neg(odds.diff(words.nat(x),words.nat(y))) == bounds.neg(odds.diff
     rewrite words.left_le {a:x,b:y} forward at lhs;
     rewrite words.left_le {a:y,b:x} forward at lhs;
     rewrite nat_guard {r:bounds.le(x,y),x:words.nat(bounds.le(y,x)),y:words.one} forward at lhs;
-    rewrite pair_neg {r:bounds.le(x,y),s:words.nat(bounds.le(y,x))} forward at lhs;
+    rewrite neg_pair {r:bounds.le(x,y),s:words.nat(bounds.le(y,x))} backward at lhs;
     rewrite nat_guard {r:bounds.le(y,x),x:words.one,y:nil} forward at lhs;
     finish by neg_pair {r:bounds.le(x,y),s:bounds.le(y,x)};
 }
@@ -450,7 +342,7 @@ ensures select(coord(slot,t0,j),bounds.neg(odds.diff(t0,j)),words.one) == words.
             words.nat(j)))) by congr using [u];
         == bounds.neg(odds.diff(select(coord(slot,t0,j),words.nat(t0),words.nat(j)),words.nat(j))) by {
         rewrite diff_choice {r:coord(slot,t0,j),x:words.nat(t0),y:words.nat(j),b:words.nat(j)} forward at rhs;
-        rewrite opposite_choice {r:coord(slot,t0,j),x:odds.diff(words.nat(t0),words.nat(j)),y:odds.diff(words.nat(j),
+        rewrite odds.neg_choice {r:coord(slot,t0,j),x:odds.diff(words.nat(t0),words.nat(j)),y:odds.diff(words.nat(j),
             words.nat(j))} forward at rhs;
         finish by refl;
     };

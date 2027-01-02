@@ -166,6 +166,43 @@ ensures Again(slot,inner,outer,frame,n,t0,k,c) && loops.Returns(Answer(slot,inne
     finish by join_resume {x:c};
 }
 
+// The two programs use independent traces. Each attached fuel covers
+// its outer scan, every inner scan and the exit observation. The
+// guard faults if this sufficient budget was not provided.
+fn fuel(n) = bounds.inc(bounds.inc(n));
+fn observe(n,k,x) = loops.trace(k,select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault));
+pred Finite(slot,inner,outer,frame,n,r) = loops.Finite(Answer(slot,inner,outer,frame,n),r);
+pred EqualRuns(a,b) = loops.EqualRuns(a,b);
+fn enter(slot,n,k,r) = loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),right(r)));
+
+lemma start_result(x,y)
+ensures select(nil,x,y) == x; { finish by compute; }
+
+lemma bounded(slot,inner,outer,frame,depth,n,k,x)
+requires enough: bounds.Le(fuel(n),k);
+requires eq: x == count(slot,inner,outer,frame,n);
+ensures Finite(slot,inner,outer,frame,n,observe(n,k,x)); {
+    rewrite loops.observe {t0:select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault)} forward at lhs;
+    rewrite enough forward at lhs;
+    rewrite start_result {x:bounds.returned(x),y:bounds.fault} forward at lhs;
+    rewrite eq forward at lhs;
+    finish by loops.returned {n:count(slot,inner,outer,frame,n)};
+}
+
+lemma entry_guard(slot,inner,outer,frame,depth,n,k,r)
+requires cap: bounds.Small(slot,n);
+requires ok: Finite(slot,inner,outer,frame,n,r);
+ensures Finite(slot,inner,outer,frame,n,enter(slot,n,k,r)); {
+    rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
+    rewrite guard {x:n,r:right(r)} forward at lhs where { ok by bounds.input_ok; };
+    finish by ok;
+}
+
+lemma compare(slot,inner,outer,frame,depth,n,a,b)
+requires x: Finite(slot,inner,outer,frame,n,a);
+requires y: Finite(slot,inner,outer,frame,n,b);
+ensures EqualRuns(a,b); { finish by loops.substitute {n:count(slot,inner,outer,frame,n)}; }
+
 // Continuations act on the entire loop state, including the byte.
 fn resume_at(k,s) = loops.resume_at(k,s);
 pred Returns(p,r) = loops.Returns(p,r);

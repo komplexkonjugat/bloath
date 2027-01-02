@@ -1,7 +1,6 @@
 import bounds
 import divisors
 import odds
-import words
 
 // Assertions on the buffer are pointwise. A cell v is the value at t,
 // so a write takes both its destination j and the observed index t.
@@ -10,8 +9,8 @@ pred Mark(v,b) = v==bounds.bit(b);
 
 lemma marked(v,b)
 requires h: Mark(v,b);
-requires one: v == words.one;
-ensures bounds.bit(b) == words.one; {
+requires one: v == bounds.one;
+ensures bounds.bit(b) == bounds.one; {
     rewrite h backward at lhs;
     finish by one;
 }
@@ -34,10 +33,10 @@ ensures Mark(v,c); {
 
 fn Bytes(a,t0) = bounds.lookup(a,t0);
 fn blank(t0) = nil;
-fn put(v,j,t0) = select(odds.diff(t0,j),words.one,v);
+fn put(v,j,t0) = select(odds.diff(t0,j),bounds.one,v);
 
 lemma put_here(slot,inner,outer,frame,depth,v,j)
-ensures put(v,j,j) == words.one; {
+ensures put(v,j,j) == bounds.one; {
     rewrite odds.self {x:j} forward at lhs;
     finish by compute;
 }
@@ -45,7 +44,7 @@ ensures put(v,j,j) == words.one; {
 lemma put_other(slot,inner,outer,frame,depth,v,j,t0)
 requires neq: bounds.neg(odds.diff(t0,j)) == nil;
 ensures put(v,j,t0) == v; {
-    rewrite bounds.reverse_test {r:odds.diff(t0,j),x:words.one,y:v} forward at lhs;
+    rewrite bounds.reverse_test {r:odds.diff(t0,j),x:bounds.one,y:v} forward at lhs;
     rewrite bounds.one_gap {x:odds.diff(t0,j)} forward at lhs;
     rewrite neq forward at lhs;
     finish by compute;
@@ -54,16 +53,16 @@ ensures put(v,j,t0) == v; {
 // The prefix retains a witness, not just a count of rows. A nonempty
 // prefix contains a checked divisor d with two <= d < p and d <= q.
 fn prior(slot,inner,p,t0) = divisors.trying(slot,inner,t0,right(right(p)));
-pred Covered(slot,inner,p,t0) = divisors.prefix(slot,inner,t0,p)==words.one;
+pred Covered(slot,inner,p,t0) = divisors.prefix(slot,inner,t0,p)==bounds.one;
 pred Rows(slot,inner,n,p,v,t0) = bounds.Le(t0,n)&&Mark(v,prior(slot,inner,p,t0));
 pred Complete(slot,inner,outer,n,v,t0) = bounds.Le(t0,n)&&v==divisors.composite(slot,inner,outer,t0);
 
 lemma no_rows(slot,inner,outer,frame,depth,n,t0)
 requires go: bounds.Le(t0,n);
-ensures Rows(slot,inner,n,words.two,blank(t0),t0); { finish by compute; }
+ensures Rows(slot,inner,n,bounds.two,blank(t0),t0); { finish by compute; }
 
 lemma history(slot,inner,outer,frame,depth,t0,k)
-requires h: divisors.any_trial(slot,inner,t0,k) == words.one;
+requires h: divisors.any_trial(slot,inner,t0,k) == bounds.one;
 ensures bounds.Composite(slot,t0,divisors.trying(slot,inner,t0,k),bounds.quotient(slot,t0,divisors.trying(slot,inner,
     t0,k))); {
     finish by divisors.witness_factor {d:divisors.trying(slot,inner,t0,k)} where { checked by divisors.sound; };
@@ -75,18 +74,18 @@ ensures bounds.Composite(slot,t0,prior(slot,inner,p,t0),bounds.quotient(slot,t0,
     t0))); { finish by history {k:right(right(p))}; }
 
 lemma high_water(slot,inner,outer,frame,depth,t0,k)
-ensures bounds.Le(divisors.trying(slot,inner,t0,k),words.inc(k)); {
+ensures bounds.Le(divisors.trying(slot,inner,t0,k),bounds.inc(k)); {
     induction k {
         nil => { finish by compute; }
         fork(tag,j) => {
-            have up: bounds.Le(divisors.probe(j),words.inc(k)) by {
-                rewrite words.drop {x:words.inc(words.nat(j)),y:k} forward at lhs;
-                rewrite bounds.drop_heads {a:words.nat(j),b:j,x:nil,y:tag} forward at lhs;
+            have up: bounds.Le(divisors.probe(j),bounds.inc(k)) by {
+                rewrite bounds.drop {x:bounds.inc(bounds.nat(j)),y:k} forward at lhs;
+                rewrite bounds.drop_heads {a:bounds.nat(j),b:j,x:nil,y:tag} forward at lhs;
                 finish by bounds.drop_add {a:j,b:nil};
             };
-            have old: bounds.Le(divisors.trying(slot,inner,t0,j),words.inc(k)) by {
-                have e: bounds.le(divisors.trying(slot,inner,t0,j),words.inc(k))
-                    == right(bounds.le(divisors.trying(slot,inner,t0,j),words.inc(j))) by compute;
+            have old: bounds.Le(divisors.trying(slot,inner,t0,j),bounds.inc(k)) by {
+                have e: bounds.le(divisors.trying(slot,inner,t0,j),bounds.inc(k))
+                    == right(bounds.le(divisors.trying(slot,inner,t0,j),bounds.inc(j))) by compute;
                 rewrite e forward at lhs;
                 rewrite j_ih forward at lhs;
                 finish by compute;
@@ -94,9 +93,9 @@ ensures bounds.Le(divisors.trying(slot,inner,t0,k),words.inc(k)); {
             rewrite divisors.trying_next {label:tag,k:j} forward at lhs;
             rewrite bounds.upper_choice {c:divisors.trying(slot,inner,t0,j),a:select(divisors.test(slot,t0,
                 divisors.probe(j)),divisors.probe(j),divisors.trying(slot,inner,t0,j)),b:divisors.trying(slot,inner,
-                t0,j),k:words.inc(k)} forward at lhs;
+                t0,j),k:bounds.inc(k)} forward at lhs;
             rewrite bounds.upper_choice {c:divisors.test(slot,t0,divisors.probe(j)),a:divisors.probe(j),
-                b:divisors.trying(slot,inner,t0,j),k:words.inc(k)} forward at lhs;
+                b:divisors.trying(slot,inner,t0,j),k:bounds.inc(k)} forward at lhs;
             rewrite up forward at lhs;
             rewrite old forward at lhs;
             rewrite bounds.constant_select {x:divisors.test(slot,t0,divisors.probe(j)),y:nil} forward at lhs;
@@ -106,62 +105,62 @@ ensures bounds.Le(divisors.trying(slot,inner,t0,k),words.inc(k)); {
 }
 
 lemma prior_lt(slot,inner,outer,frame,depth,p,t0)
-requires lo: bounds.Le(words.two,p);
+requires lo: bounds.Le(bounds.two,p);
 ensures bounds.Lt(prior(slot,inner,p,t0),p); {
-    have cells: divisors.probe(right(right(p))) == words.nat(p) by bounds.two_cells {d:p};
-    rewrite words.right_le {a:words.inc(prior(slot,inner,p,t0)),b:p} backward at lhs;
+    have cells: divisors.probe(right(right(p))) == bounds.nat(p) by bounds.two_cells {d:p};
+    rewrite bounds.right_le {a:bounds.inc(prior(slot,inner,p,t0)),b:p} backward at lhs;
     rewrite cells backward at lhs;
-    rewrite words.drop {x:prior(slot,inner,p,t0),y:words.inc(words.nat(right(right(p))))} forward at lhs;
-    have e: words.inc(words.nat(right(right(p)))) == words.nat(words.inc(right(right(p)))) by compute;
+    rewrite bounds.drop {x:prior(slot,inner,p,t0),y:bounds.inc(bounds.nat(right(right(p))))} forward at lhs;
+    have e: bounds.inc(bounds.nat(right(right(p)))) == bounds.nat(bounds.inc(right(right(p)))) by compute;
     rewrite e forward at lhs;
-    rewrite words.right_le {a:prior(slot,inner,p,t0),b:words.inc(right(right(p)))} forward at lhs;
+    rewrite bounds.right_le {a:prior(slot,inner,p,t0),b:bounds.inc(right(right(p)))} forward at lhs;
     finish by high_water {k:right(right(p))};
 }
 
 lemma prefix_step(slot,inner,outer,frame,depth,p,t0)
-requires lo: bounds.Le(words.two,p);
-ensures divisors.prefix(slot,inner,t0,words.inc(p)) == select(divisors.test(slot,t0,p),words.one,divisors.prefix(slot,
+requires lo: bounds.Le(bounds.two,p);
+ensures divisors.prefix(slot,inner,t0,bounds.inc(p)) == select(divisors.test(slot,t0,p),bounds.one,divisors.prefix(slot,
     inner,t0,p)); {
-    have p1: p == fork(fst(p),right(p)) by bounds.positive_cell {n:p} where { pos by bounds.weaken {a:words.one,b:p}; };
+    have p1: p == fork(fst(p),right(p)) by bounds.positive_cell {n:p} where { pos by bounds.weaken {a:bounds.one,b:p}; };
     have nz: bounds.Lt(nil,right(p)) by {
-        rewrite bounds.drop_heads {a:words.one,b:right(p),x:nil,y:fst(p)} backward at lhs;
+        rewrite bounds.drop_heads {a:bounds.one,b:right(p),x:nil,y:fst(p)} backward at lhs;
         rewrite p1 backward at lhs;
         finish by lo;
     };
     have p2: right(p) == fork(fst(right(p)),right(right(p))) by bounds.positive_cell {n:right(p)};
-    have cut: right(words.inc(p)) == p by compute;
+    have cut: right(bounds.inc(p)) == p by compute;
     rewrite cut forward at lhs;
     rewrite p2 forward at lhs;
     rewrite divisors.any_next {label:fst(right(p)),k:right(right(p))} forward at lhs;
     rewrite bounds.two_cells {d:p} forward at lhs;
-    rewrite words.mul_left {a:p,b:words.nat(p)} forward at lhs;
-    rewrite words.mul_clean {a:p,b:p} forward at lhs;
+    rewrite bounds.mul_left {a:p,b:bounds.nat(p)} forward at lhs;
+    rewrite bounds.mul_clean {a:p,b:p} forward at lhs;
     rewrite divisors.canonical_rem {d:p} forward at lhs;
     finish by refl;
 }
 
 lemma include_old(slot,inner,outer,frame,depth,p,t0)
 requires h: Covered(slot,inner,p,t0);
-ensures Covered(slot,inner,words.inc(p),t0); {
+ensures Covered(slot,inner,bounds.inc(p),t0); {
     have u: bounds.Composite(slot,t0,prior(slot,inner,p,t0),bounds.quotient(slot,t0,prior(slot,inner,p,t0)))
         by covered_factor;
-    have v: bounds.Le(prior(slot,inner,p,t0),words.inc(right(right(p)))) by high_water {k:right(right(p))};
-    have cut: right(words.inc(p)) == p by compute;
+    have v: bounds.Le(prior(slot,inner,p,t0),bounds.inc(right(right(p)))) by high_water {k:right(right(p))};
+    have cut: right(bounds.inc(p)) == p by compute;
     rewrite cut forward at lhs;
     finish by divisors.member {k:right(p),d:prior(slot,inner,p,t0),q:bounds.quotient(slot,t0,prior(slot,inner,p,
-        t0))} where { hi by bounds.le_trans {a:prior(slot,inner,p,t0),b:words.inc(right(right(p))),
-        c:words.inc(right(p))} where { bc by { rewrite words.drop {x:right(right(p)),
+        t0))} where { hi by bounds.le_trans {a:prior(slot,inner,p,t0),b:bounds.inc(right(right(p))),
+        c:bounds.inc(right(p))} where { bc by { rewrite bounds.drop {x:right(right(p)),
         y:right(p)} forward at lhs; finish by bounds.tail_bound {t0:right(p)}; }; }; };
 }
 
 lemma include_row(slot,inner,outer,frame,depth,p,t0,q)
 requires row: bounds.Composite(slot,t0,p,q);
-ensures Covered(slot,inner,words.inc(p),t0); {
-    finish by divisors.earlier {p:words.inc(p),d:p} where { lt by bounds.next_lt {i:p}; };
+ensures Covered(slot,inner,bounds.inc(p),t0); {
+    finish by divisors.earlier {p:bounds.inc(p),d:p} where { lt by bounds.next_lt {i:p}; };
 }
 
 lemma absorb(r,x)
-ensures select(r,select(r,x,words.one),x) == x; {
+ensures select(r,select(r,x,bounds.one),x) == x; {
     induction r {
         nil => { finish by compute; }
         fork(label0,tail0) => { finish by compute; }
@@ -169,30 +168,30 @@ ensures select(r,select(r,x,words.one),x) == x; {
 }
 
 lemma replace_hit(r,x)
-requires eq: select(r,x,words.one) == words.one;
-ensures select(r,words.one,x) == x; {
+requires eq: select(r,x,bounds.one) == bounds.one;
+ensures select(r,bounds.one,x) == x; {
     rewrite eq backward at lhs;
     finish by absorb;
 }
 
 lemma remove_row(slot,inner,outer,frame,depth,p,t0)
-requires lo: bounds.Le(words.two,p);
-requires replace: select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),words.one) == words.one;
-ensures divisors.prefix(slot,inner,t0,words.inc(p)) == divisors.prefix(slot,inner,t0,p); {
+requires lo: bounds.Le(bounds.two,p);
+requires replace: select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),bounds.one) == bounds.one;
+ensures divisors.prefix(slot,inner,t0,bounds.inc(p)) == divisors.prefix(slot,inner,t0,p); {
     rewrite prefix_step forward at lhs;
     finish by replace_hit {r:divisors.test(slot,t0,p),x:divisors.prefix(slot,inner,t0,p)};
 }
 
 lemma square(slot,inner,outer,frame,depth,p)
-requires lo: bounds.Le(words.two,p);
+requires lo: bounds.Le(bounds.two,p);
 ensures bounds.Composite(slot,bounds.mul(slot,p,p),p,p); {
-    rewrite words.clean_mul {x:p,y:p} forward at goal;
+    rewrite bounds.clean_mul {x:p,y:p} forward at goal;
     have a: bounds.Le(p,p) by bounds.le_refl {a:p};
     finish by auto;
 }
 
 lemma test_factor(slot,inner,outer,frame,depth,t0,p)
-requires lo: bounds.Le(words.two,p);
+requires lo: bounds.Le(bounds.two,p);
 requires yes: divisors.test(slot,t0,p) == nil;
 ensures bounds.Composite(slot,t0,p,bounds.quotient(slot,t0,p)); {
     have a: bounds.Le(bounds.mul(slot,p,p),t0) by bounds.first_ok {a:bounds.le(bounds.mul(slot,p,p),t0),
@@ -246,7 +245,7 @@ ensures divisors.prefix(slot,inner,select(r,x,y),p) == select(r,divisors.prefix(
 }
 
 lemma force_test(slot,inner,outer,frame,depth,t0,p)
-requires lo: bounds.Le(words.two,p);
+requires lo: bounds.Le(bounds.two,p);
 ensures divisors.test(slot,select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),p) == nil; {
     have ok: bounds.Composite(slot,bounds.mul(slot,p,p),p,p) by square;
     rewrite test_choice {r:divisors.test(slot,t0,p),x:t0,y:bounds.mul(slot,p,p)} forward at lhs;
@@ -259,22 +258,22 @@ requires before: bounds.Composite(slot,p,d,r);
 requires row: bounds.Composite(slot,t0,p,q);
 requires lt: bounds.Lt(d,p);
 ensures Covered(slot,inner,p,t0); {
-    have new: bounds.Divisor(slot,words.nat(t0),words.nat(p),q) by {
-        rewrite words.mul_left {a:p,b:q} forward at goal;
-        rewrite words.right_le {a:words.two,b:p} forward at goal;
-        rewrite words.left_le {a:p,b:q} forward at goal;
+    have new: bounds.Divisor(slot,bounds.nat(t0),bounds.nat(p),q) by {
+        rewrite bounds.mul_left {a:p,b:q} forward at goal;
+        rewrite bounds.right_le {a:bounds.two,b:p} forward at goal;
+        rewrite bounds.left_le {a:p,b:q} forward at goal;
         have le: bounds.le(p,q) == nil by logic;
         rewrite le forward at goal;
         finish by auto;
     };
-    have u: bounds.Composite(slot,t0,d,bounds.mul(slot,r,q)) by bounds.skip_composite {t:words.nat(t0),p:words.nat(p)};
+    have u: bounds.Composite(slot,t0,d,bounds.mul(slot,r,q)) by bounds.skip_composite {t:bounds.nat(t0),p:bounds.nat(p)};
     finish by divisors.earlier {q:bounds.mul(slot,r,q)};
 }
 
 lemma skip(slot,inner,outer,frame,depth,p,t0)
-requires lo: bounds.Le(words.two,p);
+requires lo: bounds.Le(bounds.two,p);
 requires h: Covered(slot,inner,p,p);
-ensures divisors.prefix(slot,inner,t0,words.inc(p)) == divisors.prefix(slot,inner,t0,p); {
+ensures divisors.prefix(slot,inner,t0,bounds.inc(p)) == divisors.prefix(slot,inner,t0,p); {
     have before: bounds.Composite(slot,p,prior(slot,inner,p,p),bounds.quotient(slot,p,prior(slot,inner,p,p)))
         by covered_factor {t0:p};
     have lt: bounds.Lt(prior(slot,inner,p,p),p) by prior_lt {t0:p};
@@ -289,16 +288,16 @@ ensures divisors.prefix(slot,inner,t0,words.inc(p)) == divisors.prefix(slot,inne
         finish by earlier_row {t0:bounds.mul(slot,p,p),d:prior(slot,inner,p,p),r:bounds.quotient(slot,p,prior(slot,
             inner,p,p)),q:p} where { row by square; };
     };
-    have replace: select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),words.one) == words.one by {
+    have replace: select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),bounds.one) == bounds.one by {
         calc eq {
-            from select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),words.one);
+            from select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),bounds.one);
             == select(divisors.test(slot,t0,p),divisors.prefix(slot,inner,t0,p),divisors.prefix(slot,inner,
                 bounds.mul(slot,p,p),p)) by congr using [also];
             == divisors.prefix(slot,inner,select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),p) by {
             rewrite prior_choice {r:divisors.test(slot,t0,p),x:t0,y:bounds.mul(slot,p,p)} forward at rhs;
             finish by refl;
         };
-            == words.one by reduced;
+            == bounds.one by reduced;
         }
         finish by eq;
     };
@@ -306,11 +305,11 @@ ensures divisors.prefix(slot,inner,t0,words.inc(p)) == divisors.prefix(slot,inne
 }
 
 lemma skip_row(slot,inner,outer,frame,depth,n,p,v,t0)
-requires lo: bounds.Le(words.two,p);
+requires lo: bounds.Le(bounds.two,p);
 requires go: bounds.Le(p,n);
 requires h: Rows(slot,inner,n,p,v,t0);
 requires nonzero: Covered(slot,inner,p,p);
-ensures Rows(slot,inner,n,words.inc(p),v,t0); {
+ensures Rows(slot,inner,n,bounds.inc(p),v,t0); {
     rewrite skip forward at goal;
     finish by logic;
 }
@@ -319,7 +318,7 @@ lemma all_rows(slot,inner,outer,frame,depth,n,p,v,t0)
 requires h: Rows(slot,inner,n,p,v,t0);
 requires stop: bounds.Lt(n,bounds.mul(slot,p,p));
 ensures Complete(slot,inner,outer,n,v,t0); {
-    have cut: bounds.Lt(t0,bounds.mul(slot,p,p)) by words.smaller {x:t0,y:n,z:bounds.mul(slot,p,p)};
+    have cut: bounds.Lt(t0,bounds.mul(slot,p,p)) by bounds.below_upper {x:t0,y:n,z:bounds.mul(slot,p,p)};
     rewrite divisors.prefix_exact backward at goal;
     finish by logic;
 }

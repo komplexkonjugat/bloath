@@ -109,13 +109,29 @@ ensures bounds.Lt(p,bounds.mul(slot,p,p)); {
     finish by bounds.below_upper {x:p,y:bounds.mul(slot,p,bounds.one),z:bounds.mul(slot,p,p)};
 }
 
+lemma last_probe(slot,inner,outer,frame,depth,p)
+requires lo: bounds.Le(bounds.two,p);
+ensures divisors.prefix(slot,inner,p,p) == divisors.hit(slot,inner,p); {
+    have lt: bounds.Lt(p,bounds.mul(slot,p,p)) by past_self;
+    have tail: right(bounds.inc(p)) == p by compute;
+    have end_probe: divisors.prefix(slot,inner,p,bounds.inc(p)) == divisors.hit(slot,inner,p) by {
+        rewrite tail forward at lhs;
+        finish by refl;
+    };
+    rewrite end_probe backward at rhs;
+    rewrite marks.prefix_step {t0:p} forward at rhs;
+    rewrite bounds.fail_le {a:bounds.mul(slot,p,p),b:p,x:bounds.remainder(slot,p,p),y:bounds.one} forward at rhs;
+    finish by compute;
+}
+
 lemma read_candidate(slot,inner,outer,frame,depth,p,v)
 requires lo: bounds.Le(bounds.two,p);
 requires h: packed_bits.seen(slot,v,p) == divisors.prefix(slot,inner,p,p);
 ensures packed_bits.clear(slot,inner,v,p) == bounds.neg(divisors.composite(slot,inner,outer,p)); {
     rewrite packed_bits.clear_test {t0:p} forward at lhs;
     rewrite h forward at lhs;
-    rewrite divisors.prefix_exact {t0:p} forward at lhs where { stop by past_self; };
+    rewrite last_probe forward at lhs;
+    rewrite divisors.decision {t0:p} forward at lhs;
     finish by refl;
 }
 
