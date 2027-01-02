@@ -421,12 +421,18 @@ test "build JSON distinguishes ordinary output, capture and refused required tar
     ground_failure(empty.get("translation")?.get("targets")?.at(0)?,"subject","invalid selection")?
     std.sys.Fs.write_atomic("$dir/main.blood","namespace example
         @oath @export(\"shift\") pub fn shift(x: u8) -> u8 { x + 1 }\n")?
+    // Required delivery uses a new directory. Neither a source refutation
+    // there nor a refused in-place rebuild may replace the working image.
+    let before = std.sys.Fs.stat("$dir/plain.so")?
+    let image = std.sys.Fs.read("$dir/plain.so")?
     let refuted = report(exe,dir,["build",".","-o","refuted/nested/out","--require-translation","x86_64","pin","bundle"],2)?
     assert refuted.get("verdict")?.as_str() == .Some("REFUTED") && refuted.get("outputs")?.len() == 0
     ground_failure(refuted.get("translation")?.get("targets")?.at(0)?,"source","REFUTED")?
     assert refuted.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/refuted")?
-    let ordinary = report(exe,dir,["build",".","-o","refuted.so"],2)?
-    assert ordinary.get("verdict")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/refuted.so")?
+    assert std.sys.Fs.stat("$dir/plain.so")? == before && std.sys.Fs.read("$dir/plain.so")? == image
+    let ordinary = report(exe,dir,["build",".","-o","plain.so"],2)?
+    assert ordinary.get("verdict")?.as_str() == .Some("UNKNOWN") && ordinary.get("outputs")?.len() == 0
+    assert std.sys.Fs.stat("$dir/plain.so")? == before && std.sys.Fs.read("$dir/plain.so")? == image
 }
 
 test "a single export relocates its direct call while the link retains the transitive helper" provide {
