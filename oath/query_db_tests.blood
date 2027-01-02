@@ -1,5 +1,29 @@
 namespace oath
 
+// A user namespace can leave the host owner of / unmapped. Blood then
+// correctly refuses the persistent cache. Exercise the same selected
+// query and seal machinery with a private directory under this test's
+// own scratch root, without relaxing the host traversal policy.
+priv fn Compiler.seal_checkout(mut tool: Compiler, input: Capture, db: str, targets: Vec<Target>) -> Checkout
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "cannot open private test cache" }
+    let root = std.os.lstat("/") ?? fail bad
+    let owner = std.os.current_euid() ?? fail bad
+    if tool.queries is .None || blood.host.is_safe_cache_ancestor(root,owner) {
+        return tool.prepare(input,db,targets)?
+    }
+    let selection = input.query_input()
+    let cache = selection.cache(tool) ?? fail bad
+    let inv = blood.drive.parse_args(["build",targets[0].name.clone()],"$db-queries",.Compact) ?? fail bad
+    let plan = QueryPlan.Functions { targets: targets.clone(), sources: input.held.clone(), mode: .Link }
+    let parent = blood.host.StageDir.open("$cache/v1/bloath",
+        blood.host.StageDir.OpenOptions { ownership: .Private, create: .CreateMissing }) ?? fail bad
+    let lib = tool.lib.clone()
+    let read = tool.selected_queries(inv,selection,mut lib,plan,.Some(move parent))? ?? fail bad
+    read.checkout()
+}
+
 // Assert an actual Blood seal hit, independently of CLI proof cache flags
 // and without timing assumptions. A workspace check would reject `sibling`.
 test "selected queries replay a warm seal from an independently admitted checkout" provide {
@@ -12,7 +36,7 @@ test "selected queries replay a warm seal from an independently admitted checkou
     let input = standalone("@oath fn id(x: u8) -> u8 { x }\nfn sibling() -> bool { 7u8 }\n",dir)?
     let expected: Option<blood.Hash> = .None
     for pass in 0..2 {
-        let batch = tool.prepare(input,"$dir/db-$pass",input.select(.Verify)?)?
+        let batch = tool.seal_checkout(input,"$dir/db-$pass",input.select(.Verify)?)?
         defer batch.read.cs.close()
         let stats = batch.read.cs.result.stats
         assert stats.install_failures == 0
@@ -66,7 +90,7 @@ test "exact function cones share a seal only for the same roots and source snaps
         let input = capture_path(root,dir)?
         let targets = if pass < 2 { input.select(.Verify,lock,"app.total")? }
             else if pass == 2 { input.select(.Verify)? } else { input.select(.Verify,lock)? }
-        let batch = tool.prepare(input,"$dir/db-$pass",targets)?
+        let batch = tool.seal_checkout(input,"$dir/db-$pass",targets)?
         defer batch.read.cs.close()
         assert batch.read.cs.result.stats.seal_hit == (pass == 2)
         assert (batch.read.cs.result.stats.producers == 0) == (pass == 2)
@@ -106,7 +130,8 @@ test "exact function cones share a seal only for the same roots and source snaps
         let p = tool.link(mut batch,"app.total",LinkOptions { single_file: false })?
         if pass == 0 {
             expected = .Some(p.bir)
-            assert verified(p)? is .Proved
+            let typed = tool.link(mut batch,"app.total",LinkOptions { single_file: false, typed: true })?
+            let _ = NativeGoal.Contract(move typed).authorize_native(.None)?
         }
         assert (expected == .Some(p.bir)) == (pass != 6)
         if pass == 6 { assert refutation(p)?.trap == "ensures_violation" }

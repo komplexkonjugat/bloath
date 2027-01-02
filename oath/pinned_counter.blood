@@ -1,0 +1,135 @@
+/// A point can refute a comparison only after the baseline has been
+/// checked on its whole domain. Neither an admission witness nor a
+/// certificate for the changed implementation establishes totality.
+namespace oath
+
+fn PinnedComparison.counter_key(pair: PinnedComparison, lock: str) -> blood.Hash {
+    let ids = ((pair.reference.key,pair.candidate.key),(pair.oath_hash.clone(),lock.clone()))
+    blood.digest("oath.pinned.counter.v1",blood.codec.pack(ids).view_of())
+}
+
+fn PinnedComparison.self_comparison(pair: PinnedComparison) -> PinnedComparison {
+    PinnedComparison { reference: pair.reference.clone(), candidate: pair.reference.clone(),
+        oath_hash: pair.oath_hash.clone() }
+}
+
+priv fn PinnedComparison.totality(pair: PinnedComparison, attachment: Option<NativeAttachment>,
+                                  supplied: Option<Vec<u8>>, deterministic: bool) -> Vec<u8> fails { Problem } {
+    let bad = Problem { why: "cannot check baseline totality; pin the original reference with its proof in oath.lock" }
+    let goal = NativeGoal.Pinned(pair.self_comparison())
+    if supplied is .Some(bytes) {
+        // Budget-zero Replay reconstructs the statement, without running
+        // tactics or accepting a statement from the counterexample file.
+        let job = goal.lower() ?? fail bad
+        let statement = job.statement() ?? fail bad
+        let raw = statement.encode() ?? fail bad
+        let _ = oath.declarative.replay_bill(raw.view_of(),job.subject,bytes.view_of(),.OKC1) ?? fail bad
+        return bytes.clone()
+    }
+    if deterministic { fail bad }
+    let proof = goal.authorize_native(attachment) ?? fail bad
+    move proof.artifact.evidence
+}
+
+priv fn compare_point(p: Program, a: Trace, q: Program, b: Trace, xs: Vec<u64>) -> (Observation,Violation)
+    fails { Problem }
+{
+    a.check_words(xs)?
+    b.check_words(xs)?
+    check_projection(p,a,xs)?
+    check_projection(q,b,xs)?
+    let expected = normal_value(p,a,xs,"pinned reference input")?
+    if b.observe(xs)? is .Fault {
+        let (v,at) = confirm_trap(q,b,xs,false)?
+        v.expected = .Some(expected)
+        return (attribution(b,xs,v,at)?,move v)
+    }
+    let observed = normal_value(q,b,xs,"implementation input")?
+    if observed == expected { fail Problem { why: "the implementation agrees with the pinned reference" } }
+    let v = Violation { kind: "mismatch", input: bindings(q,b,xs), expected: .Some(expected), observed: .Some(observed),
+        trap: "", at: q.sources[0].location(.None) }
+    (Observation.Mismatch { expected, observed },move v)
+}
+
+// Both typed checking and immutable observation use the Library ABI.
+// Keep the exact bytes and subject. A typed link has no separately
+// checked leaf links, so only a closed entry can use the view observer.
+priv fn Program.counter_link(p: Program) -> Program fails { Problem } {
+    let link = p.clone()
+    if p.sequence_entry() {
+        let _ = entry_signature(p)?
+        if p.module.functions.len() != 1 || p.leaves.len() != 0 {
+            fail Problem { why: "expected a closed immutable entry for pinned observation" }
+        }
+        link.entry_only = false
+        link.views = true
+    }
+    link
+}
+
+priv fn compare_view(p: Program, a: Trace, q: Program, b: Trace, text: str) -> (Observation,Violation)
+    fails { Problem }
+{
+    let args = a.view_arguments(text)?
+    let .Normal(expected) = observe_library(p,a,args)? else { fail Problem { why: "invalid pinned reference input" } }
+    let result = observe_library(q,b,args)?
+    if result is .Normal(observed) {
+        if observed == expected { fail Problem { why: "the implementation agrees with the pinned reference" } }
+        let v = Violation { kind: "mismatch", input: [], arguments: .Some(text.clone()), expected: .Some(expected),
+            observed: .Some(observed), trap: "", at: q.sources[0].location(.None) }
+        return (Observation.Mismatch { expected, observed },move v)
+    }
+    let (fault,v) = view_fault(q,text,result)?
+    v.expected = .Some(expected)
+    (move fault,move v)
+}
+
+fn AuthorRequest.compare_counter(r: AuthorRequest, pair: PinnedComparison, lock: str,
+                                 attachment: Option<NativeAttachment>, record: Option<Vec<u8>>)
+    -> (Vec<u8>,Violation) needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "counterexample differs from the reopened pin or selected implementation" }
+    let key = pair.counter_key(lock)
+    let p = pair.reference.counter_link()?
+    let q = pair.candidate.counter_link()?
+    let a = trace(p,!p.views)?
+    let b = trace(q,!q.views)?
+    a.bind_report(p)?
+    b.bind_report(q)?
+    if p.image != q.image || p.platform != q.platform || p.library != q.library ||
+       a.certificate.types != b.certificate.types || a.certificate.params != b.certificate.params ||
+       a.certificate.result != b.certificate.result { fail bad }
+    let supplied: Option<Vec<u8>> = .None
+    let xs = if record is .Some(bytes) {
+        let .Comparison { input, baseline, .. } = decode(key,bytes.view_of(),true)? else { fail bad }
+        supplied = .Some(move baseline)
+        move input
+    } else {
+        // A self-comparison in the proof cache can establish baseline
+        // totality. It never supplies the point or expected answer.
+        if r.cache is .Some(dir) {
+            let path = std.path.join(dir,"${pair.self_comparison().counter_key(lock).hex()}.okc")
+            if std.sys.Fs.exists(path) ?? fail bad {
+                let raw = std.sys.Fs.read_regular_bounded(path,oath_kernel.CERT_CAP) ?? fail bad
+                supplied = .Some(raw.view_of().to_vec())
+            }
+        }
+        let limit = std.num.min(MAX_SEARCH,r.search_limit)
+        if r.point is .Some(input) { input.clone() }
+        else if r.deterministic { fail Problem { why: "no pinned counterexample to replay at budget zero" } }
+        else if b.views { CounterInput.Structured(b.discover_view([],limit,.Some(a.clone()))?) }
+        else { CounterInput.Words(disagreement(a,b,limit)?) }
+    }
+    let proof = pair.totality(attachment,supplied,r.deterministic)?
+    let (fault,v) = match xs {
+        .Structured(text) if b.views => compare_view(p,a,q,b,text)?
+        .Words(words) if !b.views => compare_point(p,a,q,b,words)?
+        _ => fail bad
+    }
+    if r.trap_only && v.kind != "trap" { fail bad }
+    let expected = v.expected ?? fail bad
+    let size = proof.len()
+    let bytes = encode(key,.Comparison { input: move xs, expected, fault, baseline: move proof })
+    if size > oath_kernel.CERT_CAP || bytes.len() > POINT_LIMIT + size || record is .Some(raw) && bytes != raw { fail bad }
+    (move bytes,move v)
+}

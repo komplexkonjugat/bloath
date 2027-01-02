@@ -32,7 +32,7 @@ struct QueryInput {
 
 // Emission must retain Blood's binary entry checks or ordered library
 // exports. A verification request always names functions in a capture.
-priv enum QueryPlan {
+enum QueryPlan {
     Emit(blood.drive.Qv2Roots)
     Functions { targets: Vec<Target>, sources: Map<str,blood_core.ContentDigest>, mode: FunctionQuery }
 }
@@ -161,14 +161,10 @@ priv fn query_save(slot: blood.host.StageDir, path: str, key: str, pin: blood.qu
 // copy, concurrent writer or unreadable cache leaves the original scratch
 // path available. Only a complete, matching copy can become a query input.
 priv fn query_session(move owner: blood.store_v2.Session, move request: blood.query.QueryRequest,
-                      binding: QueryBinding, cache: str, db: str) -> Option<blood.query.QuerySession>
+                      binding: QueryBinding, parent: blood.host.StageDir, db: str) -> Option<blood.query.QuerySession>
     needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     let key = binding.key()
-    let .Open { dir, .. } = blood.host.open_private_cache_dir("$cache/v1","bloath",.CreateMissing)
-        else { return .None }
-    let parent = blood.host.StageDir.from_pinned(move dir,"bloath") ?? return .None
-    defer blood.host.StageDir.close(move parent)
     let slot = parent.open_child(key,blood.host.StageDir.OpenOptions { create: .CreateMissing, ownership: .Private })
         ?? return .None
     defer blood.host.StageDir.close(move slot)
@@ -229,7 +225,7 @@ priv fn query_roots(mut disk: blood.drive_core.Disk, root: str, mut owner: blood
     .Some([blood.drive.V2Root { product, name: target.clone(), native: blood.emit.native_link_from_spec(move spec) }])
 }
 
-priv fn QueryInput.cache(input: QueryInput, tool: Compiler) -> Option<str> needs { std.os.Libc } {
+fn QueryInput.cache(input: QueryInput, tool: Compiler) -> Option<str> needs { std.os.Libc } {
     let cache = tool.queries.clone() ?? return .None
     if blood.drive_core.env_is_one("BLOOD_QUERY_V2_COLD") ||
        !(blood.drive_core.VerifyMode.from_env() is .Remember) ||
@@ -244,10 +240,11 @@ priv fn QueryInput.cache(input: QueryInput, tool: Compiler) -> Option<str> needs
 // The driver's read-only helper evaluates before returning, so both a cold
 // inspection and a cached check select their own roots here. The captured
 // paths, digests and K2 stamp must agree before reading any memo.
-priv fn Compiler.selected_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
-                                  mut lib: blood.drive.QueryStd, plan: QueryPlan, cache: Option<str>)
+fn Compiler.selected_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
+                             mut lib: blood.drive.QueryStd, plan: QueryPlan, move cache: Option<blood.host.StageDir>)
     -> Option<QueryRead> needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
+    defer { if move cache is .Some(root) { blood.host.StageDir.close(move root) } }
     let disk = blood.drive_core.system_disk()
     let manifest = blood.drive_core.pkg_manifest_hash(mut disk,input.root) ?? return .None
     let prep = match blood.drive.qv2_prepare(inv,input.root,mut lib,tool.id) {
@@ -346,9 +343,12 @@ priv fn Compiler.cached_queries(tool: Compiler, inv: blood.drive.CliInvocation, 
     -> Option<QueryRead> needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let cache = input.cache(tool) ?? return .None
+    let .Open { dir, .. } = blood.host.open_private_cache_dir("$cache/v1","bloath",.CreateMissing)
+        else { return .None }
+    let parent = blood.host.StageDir.from_pinned(move dir,"bloath") ?? return .None
     let isolated = blood.drive.CliInvocation { db: "${inv.db}-queries", ..inv.clone() }
     let mounted = lib.clone()
-    tool.selected_queries(isolated,input,mut mounted,plan,.Some(cache))?
+    tool.selected_queries(isolated,input,mut mounted,plan,.Some(move parent))?
 }
 
 fn Compiler.function_queries(tool: Compiler, inv: blood.drive.CliInvocation, capture: Capture,

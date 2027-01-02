@@ -68,7 +68,7 @@ priv fn release_wire(prog: blood.query.ClosedBundle, i: u64, views: bool) -> Vec
 // Only the target, export and empty ABI plan may differ. Canonical encoding
 // compares complete frames, including helper bodies, effects and origins.
 fn corresponds(p: Program, src: [u8], release: WireImage, symbol: str) fails { Problem } {
-    let a = opt_wire(src,p.platform,p.views)?
+    let a = opt_wire(src,p.platform,p.views || p.entry_only)?
     let b = release.clone()
     let exported = a.wire.module.functions[a.entry_frame].function.export_name
     let bad = Problem { why: "release platform, export, ABI or linked program differs" }
@@ -240,32 +240,7 @@ priv fn prepare_unit(prog: blood.query.ClosedBundle, i: u64, emitter: compiler.U
     PreparedUnit { unit, portable, plan: move plan, input: move inp }
 }
 
-priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "the proof does not cover the unrestricted export; no validated guard and fallback" }
-    match all {
-        .Absent => fail bad
-        .Views(graph) => {
-            if !p.views || graph.len() == 0 { fail bad }
-            p.check_identity()?
-            let t = trace(p)?
-            let l = direct_library(p.base,graph,.Views)?
-            let a = total_view(p,t,l,std.enc.base32_str(total_key(implementation(p)),.StandardNoPad))?
-            let _ = a.verify(p,l,t,graph)?
-        }
-        .Direct { reference: ref, hash, witness, graph } => {
-            // Reconstruct the ABI and coverage on the unedited entry after
-            // stock verification, including any required denial branches.
-            if p.views || p.module.functions.len() != 1 || graph.len() == 0 { fail bad }
-            let a = admit_reference(ref,.Some(witness))?
-            let b = a.bind(ref,p,.Some(hash.clone()))?
-            if !a.spec.covers_export(p,b.body) { fail bad }
-            let goal = a.goal(b,ref.base,graph,false)?
-            let _ = goal.verify(p,b,a.signature,graph)?
-        }
-    }
-}
-
-fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleaseProof, transaction: str,
+fn optimize_release(p: Program, opt: OptOptions, t: Transaction, proof: NativeProof, transaction: str,
                     mut r: OptRelease, mut files: Vec<OptFile>, mut stage: str)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
@@ -286,7 +261,7 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     stage = "stock"
     let d = prepare_unit(prog,i,emitter,locations,mut r)?
     stage = "correspondence"
-    let before = release_wire(prog,i,p.views)?
+    let before = release_wire(prog,i,p.views || p.entry_only)?
     r.original_sha256 = sha(before.view_of())
     let a = opt_wire(before.view_of(),opt.platform,true)?
     if r.symbol == "" {
@@ -295,11 +270,11 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     corresponds(p,p.module.bytes.view_of(),a,r.symbol)?
     match_unit(a,d.unit.original,d.unit.refs)?
     stage = "coverage"
-    recheck_total(p,all)?
+    proof.recheck(p)?
     r.rechecked = true
     stage = "validation"
     let sites = [row.site for row in t.requests]
-    let (pair,tx) = d.unit.total(before.view_of(),a,p.views,sites,.Library,.Some(p.clone()),.Some(t.clone()))?
+    let (pair,tx) = d.unit.total(before.view_of(),a,p.sequence_entry(),sites,.Library,.Some(p.clone()),.Some(t.clone()))?
     r.candidate_sha256 = sha(tx.candidate.view_of())
     r.edits = move tx.edits
     r.correspondence = true

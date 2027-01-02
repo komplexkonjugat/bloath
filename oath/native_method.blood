@@ -223,7 +223,6 @@ fn Compiler.native_selected(mut tool: Compiler, source: str, dir: str, target: s
         let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }
         let opts = LinkOptions { single_file: true, typed: true, unit }
         let p = link_program(prog,link,batch.read.sites,target,tool.id.image,library,opts,selected,invariants)?
-        p.base = tool.base.clone()
         return p
     }
     tool.checkout(input,"$dir/db",target,mode)?

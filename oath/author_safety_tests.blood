@@ -11,7 +11,7 @@ test "native safety resolves a relative directory, its parent and a bare functio
     std.sys.Fs.make_dir_all("$root/nested")?
     std.sys.Fs.write_atomic("$root/package.blood","Package { name: \"myproj\" }\n")?
     std.sys.Fs.write_atomic("$root/main.blood","$MODS { mods & settings.CTRL }\n")?
-    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let exe = test_bloath()?
     for (cwd,operand,leaf) in [(dir.clone(),"myproj","relative"),("$root/nested","..","parent"),
                                (root.clone(),"carbon_mods","function")] {
         let out = "$dir/$leaf.okp"

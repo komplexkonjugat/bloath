@@ -58,6 +58,9 @@ fn native_loop(p: Program, t: Trace, side: LoopSide) -> oath.declarative.Site fa
         quoted: oath.declarative.Token { text: move header } }
 }
 
+@derive(Copy)
+enum RoleMode { Contract, Reference, TotalCaller }
+
 fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation: str,
                move dag: oath.declarative.Dag, move obligation: oath.declarative.Obligation,
                site: Option<oath.declarative.Site> = .None) -> oath.declarative.Linked fails { Problem } {
@@ -70,14 +73,12 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
     let subject = oath_kernel.Subject { target: .Bir33(std.bytes.of_str(p.platform)), entry: std.bytes.of_str(q.target),
         linked, original, edits: [], candidate: candidate.clone(), released: move candidate,
         domain: std.bytes.of_str(domain), observation: std.bytes.of_str(observation), external_policy: [] }
-    let inventory = RoleInventory { mode, names: ["entry"] }
-    let label = match inventory.mode {
+    let label = match mode {
         .Contract => "contract"
         .Reference => "reference"
         .TotalCaller => "total_caller"
-        _ => fail bad
     }
-    let role = oath.declarative.Role { name: inventory.names[0].clone(), claim: observation.clone() }
+    let role = oath.declarative.Role { name: "entry", claim: observation.clone() }
     let params = p.sources[0].params
     let types = p.module.functions[0].function.params
     if types.len() != params.len() { fail bad }
@@ -108,6 +109,9 @@ fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } 
         .Pinned(pair) => {
             let job = native_typed(pair.reference,pair.candidate,true)?
             job.subject.linked.push(std.bytes.of_str("pinned:${pair.oath_hash}"))
+            // A detached proof must also commit to both links and the
+            // reopened oath hash when the exit equations coincide.
+            job.obligation.bind_subject = true
             job
         }
         .Contract(p) => native_contract(p)?
@@ -119,7 +123,8 @@ fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } 
 }
 
 pub fn NativeGoal.check(g: NativeGoal, proof: str, format: oath.declarative.Format,
-                        budget: u64 = oath_kernel.WORK_CAP) -> oath.declarative.Snapshot
+                        budget: u64 = oath_kernel.WORK_CAP, file: Option<str> = .None,
+                        sources: oath.declarative.Sources = oath.declarative.Sources {}) -> oath.declarative.Snapshot
     fails { oath.declarative.Diagnostic }
 {
     let job = match try g.lower() {
@@ -127,7 +132,7 @@ pub fn NativeGoal.check(g: NativeGoal, proof: str, format: oath.declarative.Form
         .Err(p) => fail oath.declarative.Diagnostic { at: oath.declarative.Position {},
             code: "reconstruct", message: p.why.clone() }
     }
-    oath.declarative.Linked.check(move job,proof,format,budget)?
+    oath.declarative.Linked.check(move job,proof,format,budget,file,.None,sources)?
 }
 
 pub fn NativeGoal.replay(g: NativeGoal, artifact: oath.declarative.Artifact, format: oath.declarative.Format,

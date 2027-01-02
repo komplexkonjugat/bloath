@@ -4,8 +4,8 @@
 /// covers_state must rederive both endpoints on every incoming edge.
 namespace oath
 
-fn propose_ranges(flow: oath.prover.Flow) -> Option<oath.prover.Plan> {
-    let plan = oath.prover.propose(flow) ?? return .None
+fn propose_ranges(flow: oath.ranges.Flow) -> Option<oath.ranges.Plan> {
+    let plan = oath.ranges.propose(flow) ?? return .None
     if !flow.blocks.any(|b| b.ops.any(|a| a.rule is .Length)) { return .Some(move plan) }
     let sites: Vec<(u64,u64)> = []
     let next = 0u64
@@ -44,7 +44,7 @@ fn propose_ranges(flow: oath.prover.Flow) -> Option<oath.prover.Plan> {
             }
             if !changed { continue }
             if z.shape is .Unknown { changed = false; continue }
-            if a.rule is .Take | .Pop { values[a.x] = oath.prover.Bounds {} }
+            if a.rule is .Take | .Pop { values[a.x] = oath.ranges.Bounds {} }
             values[a.dst] = z
         }
         plan.heads[i] = move head
@@ -57,7 +57,7 @@ fn propose_ranges(flow: oath.prover.Flow) -> Option<oath.prover.Plan> {
 // invocation even if the error return builds an enum or calls a helper.
 // Keep every path to every claimed site, including backedges. No unknown
 // transfer may reach one. This projection is never used for edits.
-priv fn inferred_prefix(mut flow: oath.prover.Flow, mut plan: oath.prover.Plan) fails { Problem } {
+priv fn inferred_prefix(mut flow: oath.ranges.Flow, mut plan: oath.ranges.Plan) fails { Problem } {
     if !plan.results.any(|row| row.any(|z| z.shape is .Unknown)) { return }
     let n = flow.blocks.len()
     let predecessors: Vec<Vec<u64>> = [[] for _ in 0..n]

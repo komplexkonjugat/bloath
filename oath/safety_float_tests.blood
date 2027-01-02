@@ -86,7 +86,7 @@ test "floating SIMD validates lanes and masks without admitting memory or intege
     let f = m.functions[0].function
     let fragment = blood.codec.pack(m.types)
     bind.Pack.pack(image.frames[0].raw,mut fragment.items)
-    assert std.sys.Fs.read_text("lean/Checks/lanes-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    assert check_fixture("lanes-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
     assert mixed_result(m,4.0f32.to_bits().to_u64())? == ("returned",32.0f32.to_bits().to_u64())
     assert mixed_result(m,0xbf800000)? == ("returned",0x7fc00000)

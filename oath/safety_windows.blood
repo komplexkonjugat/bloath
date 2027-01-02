@@ -4,7 +4,7 @@
 namespace oath
 
 @derive(bind.Pack)
-priv struct LocalPlan { window: oath.prover.Window, plan: oath.prover.Plan }
+priv struct LocalPlan { window: oath.ranges.Window, plan: oath.ranges.Plan }
 
 @derive(bind.Pack)
 priv struct VersionKey {
@@ -18,7 +18,7 @@ priv struct VersionKey {
 priv struct VersionProof { key: VersionKey, certificate: Vec<u8> }
 
 priv struct WindowInput {
-    flow: oath.prover.Flow
+    flow: oath.ranges.Flow
     slots: Vec<u64>
 }
 
@@ -26,7 +26,7 @@ priv struct WindowInput {
 // allowed between the gate and the exit. Every register read must be
 // established inside this window. No heap, loans, calls, terminators or
 // incoming register facts cross the boundary.
-priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.prover.Window) -> WindowInput fails { Problem } {
+priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.ranges.Window) -> WindowInput fails { Problem } {
     let bad = Problem { why: "unsupported guarded region" }
     if frame >= m.functions.len() { fail bad }
     let f = m.functions[frame].function
@@ -35,8 +35,8 @@ priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.prover.Window) -
     if b.id.to_u64() != w.block || w.stop > b.insts.len() { fail bad }
     let n = f.slots.len()
     let slots: Vec<u64> = []
-    let values = Vec.filled(n+f.reg_types.len(),oath.prover.Bounds {})
-    let ops: Vec<oath.prover.Action> = []
+    let values = Vec.filled(n+f.reg_types.len(),oath.ranges.Bounds {})
+    let ops: Vec<oath.ranges.Action> = []
     for j in w.first..w.stop {
         let inst = b.insts[j]
         let a = safety_action(f,m.types,inst)
@@ -48,7 +48,7 @@ priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.prover.Window) -
                 if place.projections.len() != 0 || f.reg_types[dst.to_u64()] != ty ||
                    w.cap > maximum(compiler.bit_width(t)) { fail bad }
                 if !slots.contains(a.x) { slots.push(a.x) }
-                values[a.x] = oath.prover.word(0,w.cap)
+                values[a.x] = oath.ranges.word(0,w.cap)
             }
             .Const { value: .Scalar, .. } if a.rule is .Literal => {}
             .Binary if a.checked => {}
@@ -57,8 +57,8 @@ priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.prover.Window) -
         ops.push(a)
     }
     if slots.len() == 0 { fail bad }
-    let initial = oath.prover.Intervals { values }
-    WindowInput { slots, flow: oath.prover.Flow { initial, blocks: [oath.prover.Region { ops, edges: [] }] } }
+    let initial = oath.ranges.Intervals { values }
+    WindowInput { slots, flow: oath.ranges.Flow { initial, blocks: [oath.ranges.Region { ops, edges: [] }] } }
 }
 
 priv fn local_requests(image: WireImage, frame: u64, part: LocalPlan) -> Vec<SafetyRequest> fails { Problem } {
@@ -72,13 +72,13 @@ priv fn local_requests(image: WireImage, frame: u64, part: LocalPlan) -> Vec<Saf
     out
 }
 
-priv fn version_spec(src: [u8], image: WireImage, key: VersionKey) -> oath.surface.Module fails { Problem } {
+priv fn version_spec(src: [u8], image: WireImage, key: VersionKey) -> oath.declarative.ColumnPlan fails { Problem } {
     let bad = Problem { why: "invalid guarded version" }
     if key.format != "oath.safety.guarded.v1" || key.original != sha(src) || key.parts.len() == 0 ||
-       key.requests.len() > (oath.surface.MAX_DECLARATIONS-2)/2 { fail bad }
+       key.requests.len() > MAX_SAFETY_SITES { fail bad }
     let requests: Vec<SafetyRequest> = []
     let combined = Conditions {}
-    let last: Option<oath.prover.Window> = .None
+    let last: Option<oath.ranges.Window> = .None
     for part in key.parts {
         let w = part.window
         if last is .Some(prev) && (w.block < prev.block || w.block == prev.block && w.first < prev.stop) { fail bad }
@@ -103,9 +103,9 @@ priv fn suggest_versions(src: [u8], image: WireImage, frame: u64) -> Option<Vers
     let m = image.wire.module
     let flow = safety_flow(m,frame,false,image.calls)?
     let key = VersionKey { original: sha(src), frame }
-    for w in oath.prover.windows(flow,m.functions[frame].function.slots.len()) {
+    for w in oath.ranges.windows(flow,m.functions[frame].function.slots.len()) {
         let input = window_input(m,frame,w) ?? continue
-        let plan = oath.prover.propose(input.flow) ?? continue
+        let plan = oath.ranges.propose(input.flow) ?? continue
         let checks = 0u64
         for op in input.flow.blocks[0].ops { if op.checked { checks += 1 } }
         if checks < 2 || plan.sites.len() != checks || plan.results[0].any(|z| z.shape is .Unknown) { continue }
@@ -115,7 +115,7 @@ priv fn suggest_versions(src: [u8], image: WireImage, frame: u64) -> Option<Vers
     }
     if key.parts.len() == 0 { return .None }
     let spec = version_spec(src,image,key)?
-    let certificate = safety_certificate(spec,key.requests.len())?
+    let certificate = safety_certificate(spec)?
     .Some(VersionProof { key, certificate })
 }
 
@@ -130,7 +130,7 @@ struct GuardedBlock {
 priv struct CheckedVersions {
     blocks: Vec<GuardedBlock> = []
     sites: Vec<OptSite>
-    usage: oath.surface.Usage
+    usage: oath.declarative.Bill
     nodes: u64
 }
 

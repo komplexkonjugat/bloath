@@ -310,13 +310,13 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
                 else { s.inferred.push(stock_goal(f.blocks[k.block].insts[k.instruction],source,k)) }
             }
             s.nodes += v.nodes
-            s.fuel += v.usage.fuel
+            s.fuel += v.usage.ticks
         }
     }
     if proof is .Some(batch) {
         let verdict = replay_safety(src,frame,batch,bounds)?
         s.nodes += verdict.nodes
-        s.fuel += verdict.usage.fuel
+        s.fuel += verdict.usage.ticks
         if verdict.remaining.len() > 0 {
             s.support = move verdict.remaining
             s.conditional = move verdict.sites
@@ -331,7 +331,7 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
         // and matching reads together. On refusal keep the raw inventory.
         match guard_free_flow(src,image,source.params,.Some(source.clone()))? {
             .Err(why) => if s.unmodeled.len() == 0 { s.unmodeled_once(why) }
-            .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
+            .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.ticks }
         }
     }
     if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,frame)? is .Some(p) {
@@ -339,7 +339,7 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
         s.guards = move version.blocks
         s.conditional = move version.sites
         s.nodes += version.nodes
-        s.fuel += version.usage.fuel
+        s.fuel += version.usage.ticks
     }
     s
 }
@@ -468,12 +468,11 @@ priv fn checked_unit(mut cs: blood.query.QuerySession, product: blood_core.Produ
 
 // A diagnostic about an open frame needs no whole-program envelope.
 // Any candidate proof, even a partial one, still takes the strict link.
-fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, target: Target, mode: FunctionQuery)
-    -> Option<PreparedBatch> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: AuthorRequest, target: Target, mode: FunctionQuery)
+    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     if input.local_std || input.refusal != "" || input.marked_generic(target) || !input.functions.contains(target.name) ||
-       !opt.can_inspect() || opt.bounds.len() != 0 || opt.plan_out is .Some || opt.dump || opt.dump_callee || opt.emit_bir ||
-       opt.callee_proof is .Some { return .None }
+        opt.op != "goals" || opt.bounds.len() != 0 || opt.plan_out is .Some || target.pin is .Some { return .None }
     input.check_toolchain() ?? return .None
     let inv = blood.drive.parse_args(["build",target.name.clone()],db,.Compact) ?? return .None
     let read = tool.function_queries(inv,input,[target.clone()],mode) ?? return .None
@@ -485,7 +484,7 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, targ
     let f = blood.link.decode_unit_body(unit) ?? return .None
     let types = unit.unit.types
     let source = describe(read.sites,name,input.single_file,f) ?? return .None
-    let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }
+    let file = if input.single_file { opt.path.clone() } else { "${input.root}/${source.file}" }
     if !target.matches(source) ||
        blood.drive_core.pkg_external_split(source.file) is .Some ||
        source.clauses.len() != 0 || (first_sibling(sibling_paths(file,source)) ?? return .None) is .Some {
@@ -493,7 +492,7 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, targ
     }
     let s = SafetyReview {}
     s.inventory(f,types,source,.None)
-    if opt.diagnose { s.describe_arithmetic(f,source) }
+    s.describe_arithmetic(f,source)
     if mode is .EntryUnit {
         // Defer projected vector operations and potential proofs to the
         // same full link used by build.
@@ -504,20 +503,52 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, targ
         if s.remaining.len() != 0 {
             let flow = frame_flow(f,types,f.def,false) ?? return .None
             let plan = propose_ranges(flow) ?? return .None
-            if plan.sites.len() != 0 || oath.prover.windows(flow,f.slots.len()).len() != 0 { return .None }
+            if plan.sites.len() != 0 || oath.ranges.windows(flow,f.slots.len()).len() != 0 { return .None }
         }
     } else if s.unmodeled.len() == 0 {
         return .None
     }
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
-    let report = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
+    let report = Report { file: opt.path.clone(), target: target.name.clone(), mode: "safety",
         platform: read.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
         reason: "unmodeled operations in the selected Blood unit; no complete proof", safety: .Some(move s) }
-    .Some(.Open(move report,read.sites.context(name) ?? return .None))
+    .Some(move report)
 }
 
-priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target)
+fn AuthorRequest.safety_review(opt: AuthorRequest) -> AuthorReport
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "select one function for safety inspection" }
+    let dir = blood.drive_core.scratch_work_dir("bloath-review") ?? fail bad
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = Compiler.open(dir)?
+    let (root,prefix) = project_paths(opt.path)?
+    let lock = read_lock(root)?
+    let file = if prefix == "" { opt.path.clone() } else { root.clone() }
+    let input = capture_path(file,dir,prefix)?
+    let targets = input.select(if opt.op == "goals" { .Verify } else { .Edit },lock,opt.function,file)?
+    if targets.len() != 1 { fail bad }
+    let target = targets[0]
+    let baseline = lock.baseline(mut tool,target,"$dir/pin",file)?
+    let pin: Option<str> = if baseline is .Some(b) { .Some(b.admitted.signature().oath_hash) } else { .None }
+    if opt.expected is .Some && opt.expected != pin { fail bad }
+    if input.multi_package && blood.check.provide_entry_name(target.name) &&
+       inspect_open_unit(tool,input,"$dir/unit",opt,target,.EntryUnit) is .Some(r) { return r.output(opt.json) }
+    let batch = try { tool.prepare(input,"$dir/db",targets)? } catch {
+        Problem { why } => {
+            if input.needs_services.contains(target.name) &&
+               inspect_open_unit(tool,input,"$dir/service",opt,target,.ServiceUnit) is .Some(r) { return r.output(opt.json) }
+            fail Problem { why }
+        }
+    }
+    defer batch.read.cs.close()
+    let r = inspect_safety(tool,mut batch,input,opt,target)?
+    r.oath_hash = pin ?? ""
+    r.output(opt.json)
+}
+
+priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: AuthorRequest, target: Target)
     -> Report needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "cannot identify the selected safety frame" }
@@ -536,10 +567,10 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     if !target.matches(source) { fail bad }
     let proof = propose_safety(src,image,image.entry_frame,opt.bounds)?
     let s = review_safety(src,image,source,proof,opt.bounds)?
-    if opt.diagnose { s.describe_arithmetic(image.wire.module.functions[image.entry_frame].function,source) }
+    if opt.op == "goals" { s.describe_arithmetic(image.wire.module.functions[image.entry_frame].function,source) }
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
-    let r = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
+    let r = Report { file: opt.path.clone(), target: target.name.clone(), mode: "safety",
         platform: prog.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
         bir: blood.digest("oath.bir.v1",src).hex(), subject: sha(src) }
     if mutable_sequence(image.wire.module,image.entry_frame) is .Some(why) {
@@ -550,7 +581,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     } else if s.complete() && (source.clauses.len() == 0 || opt.safety &&
                safety_admission(image.wire.module.functions[image.entry_frame].function,source)) {
         // A local bound cannot stand in for a sibling attachment.
-        let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }
+        let file = if input.single_file { opt.path.clone() } else { "${input.root}/${source.file}" }
         if first_sibling(sibling_paths(file,source))? is .Some {
             r.reason = "the sibling proof still requires verification"
         } else { r.verdict = "PROVED" }

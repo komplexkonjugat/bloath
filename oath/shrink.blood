@@ -1,7 +1,6 @@
 /// Shrink only an automatically discovered, confirmed point. Each edit
-/// decreases one coordinate and leaves all others unchanged. Coordinates
-/// are ordered by magnitude, or by length and then lexicographic contents.
-/// The caps count unsuccessful proposals and proof attempts too.
+/// decreases one coordinate and leaves all others unchanged. The caps
+/// count unsuccessful proposals and proof attempts too.
 namespace oath
 
 priv const SHRINK_TRIALS: u64 = 32
@@ -38,37 +37,35 @@ priv fn simpler(n: u64, mask: u64, signed: bool, boundaries: Vec<u64>) -> Vec<u6
 // OCV1 has no external domain. Check that projecting each supplied word
 // to its linked width preserves its exact digits in the fixed signature.
 // This proves representation only; the trap still requires eval_run.
-priv fn Tree.digits(mut g: Tree, x: u64) -> u32 {
-    let nat = g.prim(.Nat)
-    let xs = g.builtin(.Empty,[nat])
-    for j in 0..16 {
-        let digit = g.num((x >> (j*4)) & 15)
-        xs = g.builtin(.Link,[nat,digit,xs])
-    }
-    xs
-}
-
-priv fn check_projection(t: Trace, xs: Vec<u64>) fails { Problem } {
-    let roots = Roots.new(.Internal)
-    let proofs: Vec<oath.surface.Terms> = []
-    // Include arity so a nullary entry also has a nonempty module.
+fn check_projection(p: Program, t: Trace, xs: Vec<u64>) fails { Problem } {
+    let subject = oath_kernel.Subject { target: .Bir33(std.bytes.of_str(p.platform)), entry: std.bytes.of_str(p.target),
+        original: p.module.bytes.view_of().to_vec(), linked: [blood.codec.pack(p.key)], edits: [],
+        candidate: [], released: [], domain: blood.codec.pack(xs), observation: std.bytes.of_str("word widths"),
+        external_policy: [] }
+    let d = oath.declarative.Dag.new()
+    let top = d.add(.Top)
+    let proof = oath.declarative.Derivation {}
+    let claim = top
+    let last = proof.add(top,claim,.Truth)
     for i in 0..xs.len()+1 {
-        let g = Tree {}
-        let nat = g.prim(.Nat)
-        let list = g.builtin(.List,[nat])
-        let raw = g.digits(if i == 0 { xs.len() } else { xs[i-1] })
-        let projected = g.digits(if i == 0 { t.inputs } else { xs[i-1] & maximum(t.values[i-1].width) })
-        let eq = g.builtin(.Id,[list,raw,projected])
-        let refl = g.builtin(.Refl,[list,raw])
-        roots.add(g,"word","$i",eq)?
-        proofs.push(g.close(refl)?)
+        let value = if i == 0 { xs.len() } else { xs[i-1] }
+        let projected = if i == 0 { t.inputs } else { value & maximum(t.values[i-1].width) }
+        let raw = d.pack(d.digits(value,64))
+        let word = d.pack(d.digits(projected,64))
+        let equal = d.add(.Equal(raw,word))
+        let fact = proof.add(top,equal,.Refl)
+        claim = d.add(.Both(claim,equal))
+        last = proof.add(top,claim,.Join(last,fact))
     }
-    let _ = oath.proof.verify_module(roots.spec,proofs) ?? fail Problem { why: "oath_kernel rejected word representation" }
+    let step = oath.declarative.LocalStep { claim, derivation: .Some(move proof) }
+    if d.check_step(subject,subject,oath_kernel.WORK_CAP,step) != .Proved {
+        fail Problem { why: "oath_kernel rejected word representation" }
+    }
 }
 
-fn attribution(t: Trace, xs: Vec<u64>, v: Violation, at: Site, frozen: bool) -> Observation fails { Problem } {
+fn attribution(t: Trace, xs: Vec<u64>, v: Violation, at: Site) -> Observation fails { Problem } {
     if v.requires_at is .Some {
-        let .Fault { kind: .Some(.RequiresViolation), site, caller: .Some(call) } = t.observe(xs,frozen)?
+        let .Fault { kind: .Some(.RequiresViolation), site, caller: .Some(call) } = t.observe(xs)?
             else { fail Problem { why: "missing failed clause" } }
         return .Requirement { caller: call, clause: site }
     }
@@ -76,16 +73,16 @@ fn attribution(t: Trace, xs: Vec<u64>, v: Violation, at: Site, frozen: bool) -> 
 }
 
 fn contract_fault(p: Program, t: Trace, xs: Vec<u64>) -> (Observation,Violation) fails { Problem } {
-    bind_spec(.Counterexample(.Contract(xs.clone())),p,t)?
-    check_projection(t,xs)?
+    p.check_identity()?
+    t.bind_report(p)?
+    t.check_words(xs)?
+    check_projection(p,t,xs)?
     let (v,at) = confirm_trap(p,t,xs,false)?
-    (attribution(t,xs,v,at,false)?,move v)
+    (attribution(t,xs,v,at)?,move v)
 }
 
-// A trial only selects candidates for fresh confirmation. For a normal
-// result the caller must also establish a disagreement at the new point.
+// A trial only selects candidates for fresh confirmation.
 fn Observation.matches_trial(fault: Observation, actual: Outcome) -> bool {
-    if actual is .Normal { return fault is .Mismatch }
     let .Fault { kind: .Some(k), site, caller } = actual else { return false }
     if k is .RequiresViolation {
         let call = caller ?? return false
@@ -94,7 +91,7 @@ fn Observation.matches_trial(fault: Observation, actual: Outcome) -> bool {
     fault == (Observation.Trap { kind: compiler.trap_name(k), function: site.function, origin: site.origin })
 }
 
-fn shrink_contract(p: Program, t: Trace, move xs: Vec<u64>) -> Evidence fails { Problem } {
+fn shrink_contract(p: Program, t: Trace, move xs: Vec<u64>) -> Vec<u8> fails { Problem } {
     let (fault,_) = contract_fault(p,t,xs)?
     let directions = t.directions()
     let remaining = SHRINK_TRIALS
@@ -118,153 +115,5 @@ fn shrink_contract(p: Program, t: Trace, move xs: Vec<u64>) -> Evidence fails { 
             if !accepted { break }
         }
     }
-    Evidence { body: encode(p.key,move Claim.Attributed { input: move xs, fault }) }
-}
-
-fn Observation.same(a: Observation, b: Observation) -> bool {
-    (a is .Mismatch && b is .Mismatch) || a == b
-}
-
-priv fn Approved.check_point(a: Approved, p: Program, t: Trace, x: Point, key: str) -> Observation fails { Problem } {
-    bind_spec(.Counterexample(.Mathematical { manifest: a.manifest.clone(), point: x.clone() }),p,t)?
-    let roots = counter_roots(a,x,key)?
-    let graph = point_artifact(a.prefix,a.tree(),roots,x.expected)?.decode()?
-    require_roots(a,roots,graph)?
-    let _ = checked_graph(graph)?
-    let (h,_) = confirm_counter(p,t,x,a.claim,implementation(p))?
-    move h.observation
-}
-
-fn Approved.shrink(a: Approved, p: Program, t: Trace, move x: Point, key: str) -> Point fails { Problem } {
-    let first = a.check_point(p,t,x,key)?
-    let m = a.manifest
-    let search = point_search(a.prefix,a.tree(),m.domain,m.function)?
-    let directions = t.directions()
-    let remaining = SHRINK_TRIALS
-    let checks = SHRINK_CHECKS
-    let work = OBSERVATION_WORK
-    for i in 0..x.input.len() {
-        while checks != 0 && remaining != 0 && work != 0 {
-            let accepted = for n in simpler(x.input[i],t.input_max(i),false,directions[i].xs) {
-                if remaining == 0 || checks == 0 || work == 0 { return x }
-                remaining -= 1
-                let candidate = x.clone()
-                candidate.input[i] = n
-                let observed = trial(t,candidate.input,mut work) ?? continue
-                if !first.matches_trial(observed) { continue }
-                let args = [ViewArg { ty: .U64, word: k } for k in candidate.input]
-                candidate.expected = search.propose(args,observed) ?? continue
-                checks -= 1
-                if (try a.check_point(p,t,candidate,key)) is .Ok(other) && first.same(other) {
-                    x = move candidate
-                    break true
-                }
-            } else { false }
-            if !accepted { break }
-        }
-    }
-    x
-}
-
-@derive(Copy)
-priv enum Edit {
-    Shorten(u64)
-    Clear
-    Element(u64,u32)
-    Scalar(u64)
-}
-
-priv fn edits(arg: ViewArg) -> Vec<Edit> {
-    let out: Vec<Edit> = []
-    if arg.ty is .Slice {
-        let size = arg.items.len()
-        if size > 0 {
-            let lengths = Seeds { hi: size-1 }
-            for n in [0u64,1,size/2,size-1] { lengths.add(n) }
-            for n in lengths.xs { out.push(.Shorten(n)) }
-        }
-    }
-    if arg.ty.sequence() {
-        if arg.items.any(|n| n != 0) { out.push(.Clear) }
-        for i in 0..arg.items.len() {
-            for n in simpler(arg.items[i].to_u64(),maximum(32),false,[]) {
-                out.push(.Element(i,n.to_u32()))
-                if out.len() >= SHRINK_TRIALS { return out }
-            }
-        }
-    } else {
-        for n in simpler(arg.word,std.u64.MAX,false,[]) { out.push(.Scalar(n)) }
-    }
-    out
-}
-
-fn total_point_roots(l: DirectLibrary, key: str, args: Vec<ViewArg>) -> Roots fails { Problem } {
-    let g = l.tree()
-    let xs = g.quote_args(args)?
-    let legal = g.legal([arg.ty for arg in args],xs)
-    let holds = g.call("Holds",[legal])
-    let roots = Roots.new(.TotalPoint)
-    roots.add(g,"domain",key,holds)?
-    roots
-}
-
-enum ViewDomain { Bare(DirectLibrary), Approved(ViewSpec) }
-
-priv fn ViewDomain.check_point(d: ViewDomain, p: Program, t: Trace, x: ViewPoint, key: str) -> ViewHeader fails { Problem } {
-    t.validate_args(x.args)?
-    match d {
-        .Bare(l) => {
-            let roots = total_point_roots(l,key,x.args)?
-            let graph = point_artifact(l.parts,l.tree(),roots,.None)?.decode()?
-            l.check(graph,roots)?
-            let _ = checked_graph(graph)?
-        }
-        .Approved(a) => {
-            bind_spec(.Counterexample(.Immutable { request: a.request.clone(), point: x.clone() }),p,t)?
-            let roots = a.counter(x,key)?
-            let graph = point_artifact(a.prefix,a.tree(),roots,x.expected)?.decode()?
-            a.check_roles(graph,graph.len()-1,roots)?
-            let _ = checked_graph(graph)?
-        }
-    }
-    let result = if t.result_width == 32 { ViewType.U32 } else { ViewType.U64 }
-    let (h,_) = view_observation(p,t,key,result,x)?
-    h
-}
-
-fn shrink_views(p: Program, t: Trace, move x: ViewPoint, key: str, d: ViewDomain) -> ViewPoint fails { Problem } {
-    let first = d.check_point(p,t,x,key)?
-    let search = PointSearch {}
-    if d is .Approved(a) {
-        let m = a.request.manifest
-        search = point_search(a.prefix,a.tree(),m.domain,m.function,m.condition)?
-    }
-    let plan = ViewTrials { remaining: SHRINK_TRIALS, search, leaves: p.leaf_traces()? }
-    let checks = SHRINK_CHECKS
-    for i in 0..x.args.len() {
-        // Regenerate edits after each accepted change. No stale edit can
-        // restore a longer slice or increase a previously reduced word.
-        while checks != 0 && plan.remaining != 0 && plan.work != 0 {
-            let accepted = for edit in edits(x.args[i]) {
-                if checks == 0 || plan.remaining == 0 || plan.work == 0 { return x }
-                let args = x.args.clone()
-                match edit {
-                    .Shorten(n) => args[i].items.truncate(n)
-                    .Clear => args[i].items = Vec.filled(x.args[i].items.len(),0u32)
-                    .Element(j,n) => args[i].items[j] = n
-                    .Scalar(n) => args[i].word = n
-                }
-                let candidate = plan.probe(t,move args) ?? continue
-                if (candidate.expected is .Some) != (x.expected is .Some) { continue }
-                checks -= 1
-                if (try d.check_point(p,t,candidate,key)) is .Ok(h) &&
-                   first.observation.same(h.observation) && first.requires_site == h.requires_site {
-                    x = move candidate
-                    break true
-                }
-            } else { false }
-            if !accepted { break }
-        }
-    }
-    x
+    encode(p.key,move Claim.Attributed { input: move xs, fault })
 }

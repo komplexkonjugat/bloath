@@ -10,6 +10,7 @@ struct AuthorInput {
     fragment: Option<oath.declarative.Fragment> = .None
     authored: bool = true
     lock: str = ""
+    baseline: Option<NativeAttachment> = .None
 }
 
 fn author_error(code: str, message: str) -> oath.declarative.Diagnostic {
@@ -180,6 +181,17 @@ fn Baseline.native_pair(b: Baseline, mut tool: Compiler, dir: str, move candidat
     .Pinned(PinnedComparison { reference: move ref, candidate, oath_hash: move sig.oath_hash })
 }
 
+// Only the reopened lock may supply the baseline's attachment. Capture
+// the source closure before the temporary files disappear.
+fn Baseline.attachment_source(b: Baseline) -> Option<NativeAttachment>
+    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+{
+    let path = b.attachment ?? return .None
+    let text = native_text(path)?
+    let loaded = oath.math.native_sources(path,text,false)?
+    .Some(NativeAttachment { path: path.clone(), text, sources: move loaded.sources })
+}
+
 fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     -> AuthorInput needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
@@ -191,8 +203,15 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     let selected = try capture_path(file,"$dir/current",prefix)
     let target: Target = match selected {
         .Ok(input) => {
-            let targets = input.select(.Edit,lock,r.function,file) ?? fail bad
-            if targets.len() != 1 || !targets[0].marked && targets[0].pin is .None { fail bad }
+            // Explicit negative inspection can name a single declaration.
+            // It never authorizes proof search, a positive verdict or edits.
+            let inspect = r.counter && r.function != "" && r.op is "refute" | "replay"
+            let targets = input.select(if inspect { .Verify } else { .Edit },lock,r.function,file) ?? fail bad
+            if targets.len() != 1 || !inspect && !targets[0].marked && targets[0].pin is .None { fail bad }
+            if inspect && [t.name.clone() for t in input.declared if t.name == targets[0].name &&
+                t.file.starts_with(input.prefix)].len() != 1 { fail bad }
+            if r.counter && targets[0].pin is .Some { mode = .Typed }
+            else if r.counter && input.sequences.contains(targets[0].name) { mode = .Views }
             targets[0].clone()
         }
         .Err(p) => {
@@ -211,11 +230,18 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     }
     if !target.matches(candidate.sources[0]) { fail bad }
     if r.counter {
-        if target.pin is .Some { fail author_error("role","a contract counterexample cannot refute a pinned comparison") }
-        let g = NativeGoal.Contract(move candidate)
-        let display = g.describe(r.op,.None)?
+        let pin: Option<str> = .None
+        let baseline: Option<NativeAttachment> = .None
+        let g = if target.pin is .Some {
+            let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
+            pin = .Some(b.admitted.signature().oath_hash)
+            if !r.deterministic { baseline = b.attachment_source()? }
+            b.native_pair(mut tool,"$dir/typed",move candidate)?
+        } else { NativeGoal.Contract(move candidate) }
+        if r.expected is .Some && r.expected != pin { fail bad }
+        let display = g.describe(r.op,pin)?
         return AuthorInput { source: oath.declarative.Source { name: file, text: "" }, name: name.clone(),
-            display, goal: .Some(move g), authored: false }
+            display, goal: .Some(move g), authored: false, lock: lock.checksum.clone(), baseline }
     }
     if r.safety {
         let baseline = lock.baseline(mut tool,target,"$dir/lock",file)?
@@ -231,6 +257,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     } else { sibling(file,candidate)? }
     let text: Option<str> = if r.op != "scaffold" && proof is .Some(f) { .Some(native_text(f)?) } else { .None }
     let pin: Option<str> = .None
+    let baseline: Option<NativeAttachment> = .None
     let goal: NativeGoal = if target.pin is .Some || r.reference is .Some {
         if target.pin is .Some && r.reference is .Some || r.mode is "contract" | "midpoint" | "first" { fail bad }
         if r.reference is .Some(ref_path) {
@@ -244,6 +271,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
         } else {
             let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
             pin = .Some(b.admitted.signature().oath_hash)
+            if text is .None && !r.deterministic && r.op is "check" | "prove" { baseline = b.attachment_source()? }
             if mode is .Typed { b.native_pair(mut tool,"$dir/typed",move candidate)? }
             else { .Equivalent { reference: move b.program, candidate, positive: false } }
         }
@@ -257,6 +285,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     }
     let result = goal.attachment(view,proof ?? file.clone(),text)?
     result.lock = lock.checksum.clone()
+    result.baseline = move baseline
     result
 }
 

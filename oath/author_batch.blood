@@ -35,15 +35,8 @@ fn AuthorRequest.requests(r: AuthorRequest) -> Vec<AuthorRequest>
         req.path = root.clone()
     }
     let selected: Vec<AuthorRequest> = []
-    let opt = Options { file: req.path.clone(), target: req.function.clone(), expected: req.expected.clone() }
-    if standalone_requests(opt,root,lock)? is .Some(entries) {
-        for entry in entries {
-            let item = req.clone()
-            item.path = entry.file.clone()
-            item.function = entry.target.clone()
-            item.expected = entry.expected.clone()
-            selected.push(move item)
-        }
+    if standalone_requests(req,root,lock)? is .Some(entries) {
+        selected = move entries
     } else if req.function == "" && req.op is "check" | "prove" | "diagnose" | "goals" {
         let dir = blood.drive_core.scratch_work_dir("native-roots") ?? fail Problem { why: "cannot select roots" }
         defer { std.os.remove_all(dir) ?? () }
@@ -67,7 +60,7 @@ fn AuthorRequest.requests(r: AuthorRequest) -> Vec<AuthorRequest>
     if selected.len() == 0 && !stock { fail bad }
     if selected.len() > 1 && (!(req.op is "check" | "prove" | "diagnose" | "goals") || req.focus is .Some ||
         req.proof is .Some || req.output is .Some || req.evidence is .Some || req.reference is .Some ||
-        req.expected is .Some || req.mode != "") {
+        req.expected is .Some || req.mode != "" || req.single()) {
         fail author_error("role","select one function for this request")
     }
     selected
@@ -86,7 +79,7 @@ fn AuthorRequest.batch(r: AuthorRequest, requests: Vec<AuthorRequest>) -> Author
             oath.declarative.Diagnostic { at, code, message } =>
                 item.open_target(oath.declarative.Diagnostic { at, code, message })
         }
-        result.code = std.num.max(result.code,item.exit_code(s))
+        result.code = std.num.max(result.code,item.exit_code(s,view))
         if r.json { rows.push((move s,move view)) }
         else { result.text.push(item.report(s,view).text) }
     }

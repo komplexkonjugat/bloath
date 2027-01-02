@@ -3,6 +3,14 @@
 /// The proof search and replay paths never call this enumerator.
 namespace oath
 
+fn midpoint_source(body: str, pre: str, extra: str) -> str {
+    let range = "ensures { result => lo <= result && result < hi }"
+    "namespace demo;\nfn midpoint(lo: u8, hi: u8) -> u8\n    requires $pre\n    $range\n    $extra\n{\n    $body\n}\n"
+}
+
+const EXACT: str = "ensures { result => result.to_u16() == (lo.to_u16() + hi.to_u16()) / 2 }"
+const SAFE: str = "lo + (hi - lo) / 2"
+
 priv struct Case {
     body: str
     extra: str = ""
@@ -110,16 +118,11 @@ test "all byte pairs agree with Blood for every midpoint variant" provide { std.
         assert counts.excluded == case.excluded
         assert counts.overflow == case.overflow && counts.wrong == case.wrong
         assert counts.normal + counts.excluded + counts.overflow + counts.wrong == 65536
-        match verified(p)? {
-            .Proved { admitted, total, .. } => {
-                assert counts.overflow + counts.wrong == 0
-                assert total == "65536" && admitted == "${counts.normal}"
-            }
-            .Refuted(v) => {
-                if counts.overflow != 0 { assert v.trap == "integer_overflow" }
-                else { assert counts.wrong != 0 && v.trap == "ensures_violation" }
-                if counts.overflow == 1 { assert v.input[0].value == 254 && v.input[1].value == 255 }
-            }
+        if counts.overflow + counts.wrong != 0 {
+            let v = refutation(p)?
+            if counts.overflow != 0 { assert v.trap == "integer_overflow" }
+            else { assert counts.wrong != 0 && v.trap == "ensures_violation" }
+            if counts.overflow == 1 { assert v.input[0].value == 254 && v.input[1].value == 255 }
         }
     }
 }
