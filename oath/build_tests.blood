@@ -1,5 +1,33 @@
 namespace oath
 
+@timeout(secs: 120)
+test "native builds remove the checked varint increment without translation capture" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-build-varint")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Keep the count of extra bytes behind a call so the stock compiler
+    // leaves a checked signed increment in the exported function.
+    let src = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
+        .replace("-> u64 {","-> i64 { 1 + extra(v) }\n@inline(never) fn extra(v: u64) -> i64 {")
+        .replace("1 + (((x","(((x").replace("% 127)","% 127).to_i64()")
+    std.sys.Fs.write_atomic("$dir/varint.blood",src)?
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", ffi: Ffi { symbols: [\"pb_varint_len\"] } }")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    // At higher levels LLVM can independently fold the baseline guard.
+    for (flag,out) in [("-o","varint.so"),("--compare","pair")] {
+        cmd.args = ["build","--release","--explain","--lto","off","--opt","0",flag.clone(),out.clone()]
+        let built = std.sys.Process.run_status(cmd)?
+        assert built.status is .Code { code: 0 } && built.stdout.contains("PROVED  example.pb_varint_len")
+        assert built.stdout.contains("removed IntAddChecked from BIR") && built.stdout.contains("1 optimized in LLVM IR")
+    }
+    let optimized = std.sys.Fs.read("$dir/pair/optimized.so")?
+    assert std.bytes.eq(optimized.view_of(),std.sys.Fs.read("$dir/varint.so")?.view_of())
+    assert !std.bytes.eq(optimized.view_of(),std.sys.Fs.read("$dir/pair/baseline.so")?.view_of())
+}
+
 test "a compiler refusal always names a problem even when the renderer has no text" {
     let e = blood.diag.Rendered { text: "", code: 1 }
     assert compiler_problem(e,"bits.low").why.contains("bits.low")

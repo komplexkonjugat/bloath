@@ -188,22 +188,24 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
     }
 }
 
-priv fn CheckedBuild.capture(mut checked: CheckedBuild, pr: Project, move p: Program, prog: blood.query.ClosedBundle,
-                             id: blood.link.UnitId, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
-                             move proof: NativeProof, move host: Option<Program>) fails { Problem }
+priv fn CheckedBuild.total(mut checked: CheckedBuild, pr: Project, move p: Program, prog: blood.query.ClosedBundle,
+                           id: blood.link.UnitId, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
+                           move proof: NativeProof, move host: Option<Program>) fails { Problem }
 {
-    let verified = proof.goal.program()
-    let hash = if proof.goal is .Pinned(pair) { pair.oath_hash.clone() } else { "" }
-    if hash != "" { checked.pinned = .Some(proof.clone()) }
-    let unit = CheckedUnit { id, name: p.target.clone(), target: verified.platform.clone(), total: true,
-        subject: verified.key.hex(), oath_hash: hash, original: verified.module.bytes.view_of().to_vec() }
     let inventory = Optimization { scope: .Some(native_scope()) }
     inventory.inventory(p,[])
     let sites = [row.site for row in inventory.checks if row.proposed]
+    if pr.translation {
+        let verified = proof.goal.program()
+        let hash = if proof.goal is .Pinned(pair) { pair.oath_hash.clone() } else { "" }
+        if hash != "" { checked.pinned = .Some(proof.clone()) }
+        checked.captures.push(CheckedUnit { id, name: p.target.clone(), target: verified.platform.clone(), total: true,
+            subject: verified.key.hex(), oath_hash: hash, original: verified.module.bytes.view_of().to_vec(),
+            edit: if sites.len() != 0 { .Some(checked.edits.len()) } else { .None } })
+    }
     if sites.len() != 0 {
         let authority = Authority.Total { program: move p, host, proof, sites }
         let edit = project_substitution(prog,id,plan,inp,move authority)?
-        unit.edit = .Some(checked.edits.len())
         if pr.explain {
             for row in inventory.checks {
                 if row.proposed { checked.details.push("  removed ${row.operation.before} from BIR at ${row.at.render(pr.root)}\n") }
@@ -211,7 +213,6 @@ priv fn CheckedBuild.capture(mut checked: CheckedBuild, pr: Project, move p: Pro
         }
         checked.edits.push(move edit)
     }
-    checked.captures.push(move unit)
 }
 
 priv fn BuildFunction.review(row: BuildFunction, sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle)
@@ -372,9 +373,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                 }
                 checked.checked += 1
                 if pr.explain { checked.details.push("PROVED  $name ($path, native Check and Replay)\n") }
-                if pr.translation {
-                    checked.capture(pr,move p,prog,row.id,plan,inp,move proof,move host)?
-                }
+                checked.total(pr,move p,prog,row.id,plan,inp,move proof,move host)?
                 continue
             }
             let complete = try { checked.automatic(pr,row,read.sites,prog,plan,inp)? } catch {
