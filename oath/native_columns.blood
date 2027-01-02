@@ -1,0 +1,86 @@
+/// Short unsigned circuits for literal operands. All nonliteral columns
+/// remain expressions in the original input, including overflow bits.
+namespace oath
+
+fn Boundary.literal_bits(mut b: Boundary, x: Vec<u32>) -> Option<u64> {
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let k = 0u64
+    for i in 0..x.len() {
+        if x[i] == z { continue }
+        if i >= 64 || x[i] != o { return .None }
+        k |= 1u64 << i
+    }
+    .Some(k)
+}
+
+// Shift and add in twice the operand width. No partial sum can exceed
+// the full unsigned product. Only the final low half is returned.
+fn Boundary.literal_product(mut b: Boundary, x: Vec<u32>, k: u64) -> (Vec<u32>,u32) {
+    let n = x.len()
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let sum = Vec.filled(2*n,z)
+    for i in 0..n {
+        if (k >> i) & 1 == 0 { continue }
+        let part = Vec.filled(2*n,z)
+        for j in 0..n { part[i+j] = x[j] }
+        let (next,_) = b.plus(sum,part,false)
+        sum = move next
+    }
+    let overflow = z
+    for i in n..2*n { overflow = b.pick(sum[i],overflow,o) }
+    sum.truncate(n)
+    (move sum,overflow)
+}
+
+// A radix 2^k digit contributes its own residue modulo 2^k - 1.
+// The sum of the masks of all possibly nonzero columns bounds every
+// partial sum. Use the short circuit only if no reduction is needed.
+priv fn Boundary.short_residue(mut b: Boundary, x: Vec<u32>, divisor: u64) -> Option<Vec<u32>> {
+    let k = for i in 1..x.len() {
+        if (1u64 << i)-1 == divisor { break i }
+    } else { return .None }
+    let z = b.bit(false)
+    let bound = 0u64
+    let sum = Vec.filled(k,z)
+    let pos = 0u64
+    while pos < x.len() {
+        let digit = Vec.filled(k,z)
+        for i in 0..k {
+            if pos+i >= x.len() || x[pos+i] == z { continue }
+            if (1u64 << i) >= divisor-bound { return .None }
+            bound += 1u64 << i
+            digit[i] = x[pos+i]
+        }
+        let (next,_) = b.plus(sum,digit,false)
+        sum = move next
+        pos += k
+    }
+    for _ in k..x.len() { sum.push(z) }
+    .Some(move sum)
+}
+
+// Restoring division needs just one extra column beyond the width of
+// the divisor: the previous remainder is strictly less than the divisor.
+fn Boundary.literal_divide(mut b: Boundary, x: Vec<u32>, divisor: u64, rem: bool) -> Vec<u32> {
+    if rem && b.short_residue(x,divisor) is .Some(bits) { return bits }
+    let n = x.len()
+    let z = b.bit(false)
+    let width = 1u64
+    while width < n && divisor >> width != 0 { width += 1 }
+    let y = b.d.digits(divisor,width+1)
+    let q = Vec.filled(n,z)
+    let r = Vec.filled(width,z)
+    for j in 0..n {
+        let i = n-1-j
+        let trial: Vec<u32> = [x[i]]
+        trial.append_move(move r)
+        let (diff,borrow) = b.plus(trial,y,true)
+        q[i] = b.flip(borrow)
+        r = [b.pick(borrow,diff[h],trial[h]) for h in 0..width]
+    }
+    if !rem { return move q }
+    for _ in width..n { r.push(z) }
+    move r
+}
