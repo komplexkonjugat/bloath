@@ -1,0 +1,212 @@
+import order
+import addition
+import capacity
+import unsigned
+import iteration
+import run
+import product
+import bridge
+import halves
+
+fn inc(a) = fork(nil,a);
+fn nat(a) = addition.add(a,nil);
+fn gap(b,a) = unsigned.sub(b,a);
+let width = iteration.thirty_two;
+fn limit(slot) = capacity.capacity(slot,width);
+pred Fits(slot,a) = order.Le(a,limit(slot));
+fn narrow32(slot,n) = select(order.le(n,limit(slot)),n,unsigned.remainder(slot,n,inc(limit(slot))));
+lemma narrow_exact(slot,inner,n) requires h: Fits(slot,n);
+ensures narrow32(slot,n) == n; { rewrite h forward at lhs; finish by compute; }
+
+lemma normalize(slot,a,b) requires h: order.Le(a,b);
+ensures order.Le(nat(a),b); {
+    finish by order.le_trans {a:nat(a),b:a,c:b} where { ab by order.drop_add {b:nil}; };
+}
+lemma widen(slot,a,b) requires h: order.Le(a,b);
+ensures order.Le(inc(a),inc(b)); {
+    rewrite order.drop_heads {x:nil,y:nil} forward at lhs;
+    finish by h;
+}
+lemma cancel(slot,a,b,j) requires h: order.Lt(addition.add(a,nat(j)),addition.add(a,nat(b)));
+ensures order.Lt(j,b); {
+    have a1: order.Lt(nat(j),nat(b)) by order.add_cancel {b:inc(nat(j)),c:nat(b)} where {
+        h by { rewrite addition.add_succ {b:nat(j)} forward at lhs; finish by h; };
+    };
+    have a2: order.Le(inc(j),inc(nat(j))) by widen {a:j,b:nat(j)} where { h by order.le_add {a:j,b:nil}; };
+    rewrite iteration.canonical_index {n:inc(j),i:b} backward at lhs;
+    finish by order.le_trans {a:inc(j),b:inc(nat(j)),c:nat(b)};
+}
+
+lemma shrink_left(slot,a,j,b) requires aj: order.Le(a,j); requires jb: order.Lt(j,b);
+ensures order.Lt(gap(j,a),gap(b,a)); {
+    have ab: order.Le(a,b) by order.le_trans {a:a,b:j,c:b} where { bc by order.weaken {a:j,b:b}; };
+    finish by cancel {j:gap(j,a),b:gap(b,a)} where {
+        h by {
+            rewrite unsigned.restore {b:j} forward at lhs;
+            rewrite unsigned.restore forward at lhs;
+            rewrite iteration.canonical_index {n:inc(nat(j)),i:b} forward at lhs;
+            finish by order.le_trans {a:inc(nat(j)),b:inc(j),c:b} where {
+                ab by widen {a:nat(j),b:j} where { h by order.drop_add {a:j,b:nil}; };
+            };
+        };
+    };
+}
+
+lemma shrink_right(slot,a,j,b) requires aj: order.Lt(a,j); requires jb: order.Le(j,b);
+ensures order.Lt(gap(b,j),gap(b,a)); {
+    have ab: order.Le(a,b) by order.le_trans {a:a,b:j,c:b} where { ab by order.weaken {b:j}; };
+    finish by cancel {j:gap(b,j),b:gap(b,a)} where {
+        h by {
+            rewrite unsigned.restore forward at lhs;
+            rewrite unsigned.restore {a:j} backward at lhs;
+            have more: inc(addition.add(a,nat(gap(b,j)))) == addition.add(inc(a),nat(gap(b,j))) by compute;
+            rewrite more forward at lhs;
+            finish by capacity.plus_mono {a:inc(a),b:nat(gap(b,j)),c:j,d:nat(gap(b,j))}
+                where { bd by order.le_refl {a:nat(gap(b,j))}; };
+        };
+    };
+}
+
+// Each use of a callee is indexed by the two represented arguments.
+// Compare the normal flag and canonical numeric result only on a call
+// whose arguments pass all three tests. A rejected call always faults.
+fn call(f,a,b) = product.apply(f,nat(a),nat(b));
+fn represented_pair(slot,a,b) = iteration.all(order.le(a,limit(slot)),order.le(b,limit(slot)));
+fn invalid(slot,a,b) = iteration.all(represented_pair(slot,a,b),order.lt(a,b));
+fn mean(a,b) = halves.right_size(addition.add(a,b));
+fn result(f,a,b) = nat(run.value(call(f,a,b)));
+fn report(slot,f,a,b) = select(invalid(slot,a,b),fork(run.normal(call(f,a,b)),result(f,a,b)),nil);
+fn expected(slot,a,b) = select(invalid(slot,a,b),fork(run.yes,mean(a,b)),nil);
+pred Midpoint(slot,f,a,b) = report(slot,f,a,b) == expected(slot,a,b);
+fn call_guard(slot,f,a,b) = left(report(slot,f,a,b));
+fn index(slot,f,a,b) = right(report(slot,f,a,b));
+fn guarded(slot,f,a,b,t) = run.guard(call_guard(slot,f,a,b),t);
+fn invoke(slot,f,a,b,p) = guarded(slot,f,a,b,product.apply(p,index(slot,f,a,b),nil));
+
+lemma valid(slot,inner,a,b) requires ha: Fits(slot,a); requires hb: Fits(slot,b); requires h: order.Lt(a,b);
+ensures invalid(slot,a,b) == nil; {
+    rewrite ha forward at lhs;
+    rewrite hb forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+lemma selected(slot,inner,outer,f,a,b) requires hf: Midpoint(slot,f,a,b);
+requires ha: Fits(slot,a); requires hb: Fits(slot,b); requires h: order.Lt(a,b);
+ensures report(slot,f,a,b) == fork(run.yes,mean(a,b)); {
+    rewrite hf forward at lhs;
+    rewrite valid forward at lhs;
+    finish by compute;
+}
+lemma mean_bounds(slot,a,b) requires h: order.Lt(a,b);
+ensures order.Le(a,mean(a,b)) && order.Lt(mean(a,b),b); {
+    rewrite unsigned.translate_half backward at goal where { h by order.weaken; };
+    have lo: order.Le(a,addition.add(a,halves.right_size(gap(b,a)))) by order.le_add {b:halves.right_size(gap(b,a))};
+    have hi: order.Lt(addition.add(a,halves.right_size(gap(b,a))),b) by unsigned.half_difference;
+    finish by congr using [lo,hi];
+}
+lemma lower(slot,a,b,m) requires ok: order.Le(a,m) && order.Lt(m,b);
+ensures order.Le(a,m); { finish by logic; }
+lemma upper(slot,a,b,m) requires ok: order.Le(a,m) && order.Lt(m,b);
+ensures order.Lt(m,b); { finish by logic; }
+lemma pair(slot,a,b,m) requires ok: bridge.Mean(a,b,m);
+ensures run.yes == run.yes && bridge.Mean(a,b,m); { finish by logic; }
+
+lemma call_ok(slot,inner,outer,f,a,b) requires hf: Midpoint(slot,f,a,b);
+requires ha: Fits(slot,a); requires hb: Fits(slot,b); requires h: order.Lt(a,b);
+ensures call_guard(slot,f,a,b) == run.yes && bridge.Mean(a,b,index(slot,f,a,b)); {
+    have ok: order.Le(a,mean(a,b)) && order.Lt(mean(a,b),b) by mean_bounds;
+    have mid: bridge.Mean(a,b,mean(a,b)) by bridge.mean_intro {x:a,y:b,n:mean(a,b)} where {
+        lo by lower {m:mean(a,b)}; hi by upper {m:mean(a,b)};
+        exact by order.same_refl {a:mean(a,b)};
+    };
+    have x: left(fork(run.yes,mean(a,b))) == run.yes by compute;
+    have y: right(fork(run.yes,mean(a,b))) == mean(a,b) by compute;
+    rewrite selected forward at goal;
+    rewrite x forward at goal;
+    rewrite y forward at goal;
+    finish by pair {m:mean(a,b)};
+}
+
+lemma apply_at(slot,inner,outer,c,m,p)
+ensures run.guard(left(select(c,fork(run.yes,m),nil)),
+    product.apply(p,right(select(c,fork(run.yes,m),nil)),nil)) == select(c,product.apply(p,m,nil),run.fault); {
+    induction c {
+        nil => {
+            have val: right(select(c,fork(run.yes,m),nil)) == m by compute;
+            rewrite val forward at lhs;
+            finish by compute;
+        }
+        fork(u,v) => { finish by compute; }
+    }
+}
+lemma replace_call(slot,inner,outer,frame,depth,f,g,a,b,p,q)
+requires hf: Midpoint(slot,f,a,b); requires hg: Midpoint(slot,g,a,b);
+requires same_result: product.apply(p,mean(a,b),nil) == product.apply(q,mean(a,b),nil);
+ensures invoke(slot,f,a,b,p) == invoke(slot,g,a,b,q); {
+    rewrite hf forward at lhs;
+    rewrite hg forward at rhs;
+    rewrite apply_at {c:invalid(slot,a,b),m:mean(a,b)} forward at lhs;
+    rewrite apply_at {c:invalid(slot,a,b),m:mean(a,b),p:q} forward at rhs;
+    rewrite same_result forward at lhs;
+    finish by refl;
+}
+
+// Agreement is observed at actual states. Each level checks that the
+// previous agreement implies agreement after one more unfolding.
+fn mismatch(x,y) = iteration.all(order.le(x,y),order.le(y,x));
+fn different(x,y) = iteration.all(mismatch(run.normal(x),run.normal(y)),
+    iteration.all(mismatch(run.excluded(x),run.excluded(y)),mismatch(run.value(x),run.value(y))));
+fn resume_at(more,s) = select(more,run.fault,product.apply(right(more),s,nil));
+fn visits(slot,inner,s,k,a) = resume_at(iteration.visits(slot,inner,s,k),a);
+fn check(slot,inner,s,t,k,a) = different(visits(slot,inner,s,k,a),visits(slot,inner,t,k,a));
+fn Aligned(slot,inner,outer,s,t,k,a) = fold(k,nil,u,iteration.extend(right(right(u)),
+    check(slot,inner,s,t,right(left(u)),a),check(slot,inner,s,t,left(u),a)));
+
+lemma unfold(slot,inner,outer,frame,depth,s,t,k,a,x)
+ensures Aligned(slot,inner,outer,s,t,fork(x,k),a) == iteration.extend(Aligned(slot,inner,outer,s,t,k,a),
+    check(slot,inner,s,t,k,a),check(slot,inner,s,t,fork(x,k),a)); {
+    have b: left(fork(fork(x,k),fork(Aligned(slot,inner,outer,s,t,x,a),Aligned(slot,inner,outer,s,t,k,a))))
+        == fork(x,k) by compute;
+    have c: right(right(fork(fork(x,k),fork(Aligned(slot,inner,outer,s,t,x,a),Aligned(slot,inner,outer,s,t,k,a)))))
+        == Aligned(slot,inner,outer,s,t,k,a) by compute;
+    have d: right(left(fork(fork(x,k),fork(Aligned(slot,inner,outer,s,t,x,a),Aligned(slot,inner,outer,s,t,k,a)))))
+        == k by compute;
+    calc step {
+        from Aligned(slot,inner,outer,s,t,fork(x,k),a);
+        == iteration.extend(right(right(fork(fork(x,k),fork(Aligned(slot,inner,outer,s,t,x,a),Aligned(slot,inner,outer,s,t,k,a))))),
+            check(slot,inner,s,t,right(left(fork(fork(x,k),fork(Aligned(slot,inner,outer,s,t,x,a),Aligned(slot,inner,outer,s,t,k,a))))),a),
+            check(slot,inner,s,t,left(fork(fork(x,k),fork(Aligned(slot,inner,outer,s,t,x,a),Aligned(slot,inner,outer,s,t,k,a)))),a)) by compute;
+        == iteration.extend(Aligned(slot,inner,outer,s,t,k,a),check(slot,inner,s,t,k,a),
+            check(slot,inner,s,t,fork(x,k),a)) by congr using [b,c,d];
+    }
+    finish by step;
+}
+lemma agreement(slot,inner,outer,frame,depth,s,t,k,a)
+ensures select(Aligned(slot,inner,outer,s,t,k,a),check(slot,inner,s,t,k,a),nil) == nil; {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite unfold {k:r} forward at lhs;
+            rewrite iteration.extend_guard {a:Aligned(slot,inner,outer,s,t,r,a),b:check(slot,inner,s,t,r,a),
+                c:check(slot,inner,s,t,k,a)} forward at lhs;
+            rewrite r_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma visit_eq(slot,inner,outer,frame,depth,s,t,k,a) requires h: Aligned(slot,inner,outer,s,t,k,a) == nil;
+ensures check(slot,inner,s,t,k,a) == nil; {
+    rewrite agreement backward at rhs;
+    rewrite h forward at rhs;
+    finish by compute;
+}
+fn trace(k,t) = fork(k,t);
+pred EqualRuns(x,y) = run.normal(right(x)) == run.yes && run.normal(right(y)) == run.yes &&
+    nat(run.value(right(x))) == nat(run.value(right(y)));
+lemma replace_run(slot,k,x,y) requires eq: x == y; requires ok: run.normal(x) == run.yes;
+ensures EqualRuns(trace(k,x),trace(k,y)); {
+    have a: right(trace(k,x)) == x by compute;
+    rewrite eq backward at goal;
+    rewrite a forward at goal;
+    finish by congr using [ok];
+}

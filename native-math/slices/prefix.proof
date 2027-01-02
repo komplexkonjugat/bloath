@@ -1,0 +1,143 @@
+import order
+import sequences
+import iteration
+import capacity
+import run
+import unsigned
+
+// Each pair carries a live bit and the number of equal heads so far.
+// Both exhaustion and inequality clear the bit permanently.
+fn same(x,y) = run.neg(iteration.all(order.le(x,y),order.le(y,x)));
+fn match_at(a,b,i) = select(order.le(a,i),nil,select(order.le(b,i),nil,
+    same(left(order.le(a,i)),left(order.le(b,i)))));
+let start = fork(run.yes,nil);
+fn bump(c,n) = select(c,n,fork(nil,n));
+fn update(c,r) = fork(run.both(left(r),c),bump(run.both(left(r),c),right(r)));
+fn scan(slot,a,b,k) = fold(k,start,t,update(match_at(a,b,right(left(t))),right(right(t))));
+fn common(slot,a,b) = right(scan(slot,a,b,a));
+fn Shorter(a,b) = select(order.le(sequences.length(a),sequences.length(b)),
+    sequences.length(a),sequences.length(b));
+fn FitsIndex(slot,a,b) = run.neg(order.le(Shorter(a,b),capacity.capacity(slot,iteration.thirty_two)));
+fn Always(a,b) = run.yes;
+fn FirstDiff(slot,a,b) = common(slot,a,b);
+fn drop(i,xs) = order.le(xs,i);
+fn read32(xs,i) = left(drop(i,xs));
+lemma readable(slot,i,xs) requires h: order.Lt(i,sequences.length(xs));
+ensures drop(i,xs) == fork(read32(xs,i),drop(fork(nil,i),xs)); {
+    have ok: order.Lt(i,xs) by {
+        rewrite iteration.canonical_index {n:fork(nil,i),i:xs} backward at lhs;
+        finish by h;
+    };
+    have pos: order.Lt(nil,drop(i,xs)) by unsigned.positive_difference {a:i,b:xs};
+    have tail: drop(fork(nil,i),xs) == right(drop(i,xs)) by compute;
+    rewrite tail forward at rhs;
+    finish by unsigned.unpack {n:drop(i,xs)};
+}
+
+lemma next(slot,inner,a,b,x,k)
+ensures scan(slot,a,b,fork(x,k)) == update(match_at(a,b,k),scan(slot,a,b,k)); {
+    have i: right(left(fork(fork(x,k),fork(scan(slot,a,b,x),scan(slot,a,b,k))))) == k by compute;
+    have r: right(right(fork(fork(x,k),fork(scan(slot,a,b,x),scan(slot,a,b,k))))) == scan(slot,a,b,k) by compute;
+    calc step {
+        from scan(slot,a,b,fork(x,k));
+        == update(match_at(a,b,right(left(fork(fork(x,k),fork(scan(slot,a,b,x),scan(slot,a,b,k)))))),
+            right(right(fork(fork(x,k),fork(scan(slot,a,b,x),scan(slot,a,b,k)))))) by compute;
+        == update(match_at(a,b,k),scan(slot,a,b,k)) by congr using [i,r];
+    }
+    finish by step;
+}
+
+// Prepending a matching pair shifts every live or stopped result by
+// one. A mismatch suppresses the rest of the comparison entirely.
+fn lift(c,r) = select(c,fork(nil,nil),fork(left(r),fork(nil,right(r))));
+lemma shift(c,n) ensures bump(c,fork(nil,n)) == fork(nil,bump(c,n)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(x,r) => { finish by compute; }
+    }
+}
+lemma move(c,d,r) ensures update(d,lift(c,r)) == lift(c,update(d,r)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have l: left(lift(c,r)) == left(r) by compute;
+            have n: right(lift(c,r)) == fork(nil,right(r)) by compute;
+            rewrite l forward at lhs;
+            rewrite n forward at lhs;
+            rewrite shift {c:run.both(left(r),d),n:right(r)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma begin(c) ensures update(c,start) == lift(c,start); {
+    induction c {
+        nil => { finish by compute; }
+        fork(x,k) => { finish by compute; }
+    }
+}
+lemma offset(slot,inner,x,a,y,b,k)
+ensures scan(slot,fork(x,a),fork(y,b),fork(x,k)) == lift(same(x,y),scan(slot,a,b,k)); {
+    induction k {
+        nil => {
+            have h: match_at(fork(x,a),fork(y,b),nil) == same(x,y) by {
+                have u: left(order.le(fork(x,a),nil)) == x by compute;
+                have v: left(order.le(fork(y,b),nil)) == y by compute;
+                rewrite u forward at lhs;
+                rewrite v forward at lhs;
+                finish by compute;
+            };
+            rewrite next {a:fork(x,a),b:fork(y,b)} forward at lhs;
+            rewrite h forward at lhs;
+            have z: scan(slot,fork(x,a),fork(y,b),nil) == start by compute;
+            have w: scan(slot,a,b,nil) == start by compute;
+            rewrite z forward at lhs;
+            rewrite w forward at rhs;
+            finish by begin {c:same(x,y)};
+        }
+        fork(tag,j) => {
+            rewrite next {a:fork(x,a),b:fork(y,b)} forward at lhs;
+            rewrite order.drop_heads {a:a,b:j,x:x,y:tag} forward at lhs;
+            rewrite order.drop_heads {a:b,b:j,x:y,y:tag} forward at lhs;
+            rewrite next {x:tag,k:j} forward at rhs;
+            have u: scan(slot,fork(x,a),fork(y,b),k) == scan(slot,fork(x,a),fork(y,b),fork(x,j)) by {
+                rewrite next {a:fork(x,a),b:fork(y,b),x:tag,k:j} forward at lhs;
+                rewrite next {a:fork(x,a),b:fork(y,b),k:j} forward at rhs;
+                finish by refl;
+            };
+            rewrite u forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by move {c:same(x,y),d:match_at(a,b,j),r:scan(slot,a,b,j)};
+        }
+    }
+}
+
+lemma project(c,r) ensures right(lift(c,r)) == select(c,nil,fork(nil,right(r))); {
+    induction c {
+        nil => { finish by compute; }
+        fork(x,k) => { finish by compute; }
+    }
+}
+lemma heads(slot,inner,x,a,y,b)
+ensures common(slot,fork(x,a),fork(y,b)) == select(same(x,y),nil,fork(nil,common(slot,a,b))); {
+    rewrite offset {k:a} forward at lhs;
+    finish by project {c:same(x,y),r:scan(slot,a,b,a)};
+}
+
+lemma empty(slot,inner,a,k) ensures right(scan(slot,a,nil,k)) == nil; {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,j) => {
+            have miss: match_at(a,nil,j) == nil by {
+                rewrite sequences.zero_le {b:j} forward at lhs;
+                have stop: select(nil,nil,same(left(order.le(a,j)),left(nil))) == nil by compute;
+                rewrite stop forward at lhs;
+                finish by order.constant_select {x:order.le(a,j),y:nil};
+            };
+            rewrite next {b:nil,k:j} forward at lhs;
+            rewrite miss forward at lhs;
+            rewrite run.both_false_right {a:left(scan(slot,a,nil,j)),b:nil} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
