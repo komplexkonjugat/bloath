@@ -71,7 +71,7 @@ ensures bounds.Composite(slot,bounds.plus(j,p),p,bounds.inc(q)); {
         rewrite bounds.clean_sum {x:j,y:p} forward at rhs;
         finish by refl;
     };
-    finish by auto;
+    finish by congr;
 }
 
 lemma stride_positive(slot,inner,outer,frame,depth,p,j)

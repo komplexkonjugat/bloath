@@ -155,7 +155,7 @@ ensures Tested(slot,inner,t0,bounds.inc(d)); {
     };
     have tail: right(bounds.inc(d)) == d by compute;
     rewrite tail forward at goal;
-    finish by auto;
+    finish by congr;
 }
 
 lemma bit_select(slot,inner,outer,frame,depth,x)
@@ -417,7 +417,7 @@ ensures primes.Composite(slot,t0,d,q); {
         rewrite eq forward at lhs;
         finish by e;
     };
-    finish by auto;
+    finish by congr;
 }
 
 lemma factors(slot,inner,outer,frame,depth,t0)
@@ -780,7 +780,7 @@ ensures counting.Returns(counting.Answer(slot,inner,outer,frame,n),decide_count(
         rewrite bounds.right_le {a:bounds.two,b:t0} forward at lhs;
         finish by logic;
     };
-    have yes: counting.Prime(slot,inner,outer,t0) by auto;
+    have yes: counting.Prime(slot,inner,outer,t0) by congr;
     rewrite stop forward at lhs;
     rewrite sel0 {x:counting.bump(slot,t0,c,k),y:counting.tick(slot,t0,c,k)} forward at lhs;
     finish by returned_bump where { h by counting.add_prime; };

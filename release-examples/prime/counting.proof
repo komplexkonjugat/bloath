@@ -54,7 +54,7 @@ ensures Tally(slot,inner,outer,frame,n,bounds.inc(t0),x); {
     have v: bounds.Le(bounds.two,bounds.inc(t0)) by bounds.raise {a:bounds.two,b:t0};
     rewrite u forward at goal;
     rewrite bounds.inside {k:t0} forward at goal;
-    finish by auto;
+    finish by congr;
 }
 
 lemma count_safe(slot,inner,outer,frame,depth,n,t0,c)
