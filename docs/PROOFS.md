@@ -51,7 +51,8 @@ underscores. A lone underscore cannot name a declaration. Use `//` for a
 line comment. Names and literals have a 64-byte limit. A source may have
 up to 262,144 bytes and 32,768 tokens; the parser caps nesting at 48.
 
-The [parser](../declarative/parser.blood) reads the following parts in order:
+The [parser](../declarative/parser.blood) reads the following parts in order.
+See the [formal grammar](#formal-grammar-ebnf) for the exact syntax.
 
 1. An optional `prelude words_v1` for an attachment.
 2. Zero or more `import` lines. Each takes one module name, followed by a
@@ -311,3 +312,230 @@ and [views](../math/views.proof) for sequences. The
 [library tests](../math/batch_a_tests.blood) show how the
 consumer supplies named sources and requests closed certificates. The
 [offline guide](OFFLINE.md) explains how to retain and check the exports.
+
+## Formal grammar (EBNF)
+
+Start at `file`. Quoted strings are literal spellings. Juxtaposition means
+sequence, `|` means choice, and parentheses group alternatives. The suffixes
+`?`, `*` and `+` mean optional, zero or more, and one or more. `-` excludes
+whole spellings. In lexical rules, `[...]` matches one character, `[^...]`
+excludes characters and `#x` introduces a hexadecimal character code.
+
+### Tokens and names
+
+The [scanner](../declarative/syntax.blood) skips `space` and `comment`
+between tokens. It takes the longest name or digit-led token, recognizes
+`//` before `/`, and takes a two-character symbol before a single one.
+Only LF advances the line number. Non-ASCII text is allowed only inside
+comments and selectors.
+
+```ebnf
+space       ::= #x20 | #x09 | #x0A | #x0C | #x0D
+comment     ::= "//" [^#x0A]*
+token       ::= name | numberToken | quoted | symbol
+name        ::= [A-Za-z_] [A-Za-z_0-9]*
+numberToken ::= [0-9] [A-Za-z_0-9]*
+quoted      ::= "`" ([^`] | "``")* "`"
+symbol      ::= "==" | "!=" | "<=" | ">=" | "=>" | "->" | "&&" | "||"
+              | "<<" | ">>" | ".." | "+%" | "-%" | "*%"
+              | "(" | ")" | "{" | "}" | "[" | "]" | "<" | ">" | "="
+              | "!" | ":" | "," | ";" | "?" | "+" | "-" | "*" | "/"
+              | "%" | "&" | "|" | "^" | "~" | "."
+
+id          ::= name - ("_" | reserved)
+reserved    ::= "prelude" | "import" | "attach" | "summarize" | "have"
+              | "calc" | "from" | "split" | "at" | "within" | "rewrite"
+              | "forward" | "backward" | "finish" | "by" | "using" | "where"
+              | "enumerate" | "in" | "lemma" | "requires" | "ensures" | "pred"
+              | "fn" | "let" | "witness" | "fold" | "induction" | "cases"
+              | "as" | "true" | "false" | "nil" | "fork" | "exists" | "Type"
+              | "Sigma" | "qed" | "sorry" | "admit" | "axiom" | "assume"
+              | "trust" | "unsafe"
+reference   ::= id ("." member)*
+member      ::= id - (negMethod | binaryMethod)
+selector    ::= quoted - "``"
+```
+
+Names are case-sensitive. Each `name` or `numberToken` has at most 64
+bytes. Inside backticks, `//` and line breaks are text. The scanner
+consumes doubled backticks as a pair; the parser decodes each pair to
+one backtick and rejects an empty selector. The file limits are 262,144
+bytes and 32,768 tokens, excluding the end marker. The parser allows 48
+simultaneously active calls to its block, reason and expression parsers
+combined, including recursive calls for operands.
+
+### Files and declarations
+
+In the [parser](../declarative/parser.blood), `EOF` tests for end of input.
+`LINE` tests whether the next token starts on a later line than the header
+name. Both tests consume nothing. A header consumes a following semicolon
+even across a line break. The only [prelude](../declarative/prelude.blood)
+is `words_v1`; it selects the attachment form.
+
+```ebnf
+file        ::= (prelude? import* attachment+ | import* declaration+) EOF
+prelude     ::= "prelude" "words_v1" headerEnd
+import      ::= "import" id headerEnd
+headerEnd   ::= ";" | LINE | EOF
+attachment  ::= "attach" id block
+declaration ::= definition | lemma
+definition  ::= (("let" id | "fn" id params) result? | "pred" id params) body
+result      ::= (":" | "->") id
+body        ::= "=" expr ";" | "{" expr "}"
+params      ::= "(" (param ("," param)*)? ")"
+param       ::= id (":" id)?
+lemma       ::= "lemma" id params requires* "ensures" expr ";" block
+requires    ::= "requires" field ";"
+field       ::= id ":" expr
+```
+
+Import names, declaration names and attachment roles must be distinct
+within a file. Parameters and `requires` labels must be distinct within
+a declaration.
+Parameters default to `Tree`. A `pred` always returns `bool`; `let` and
+`fn` infer the result sort when `result` is absent.
+
+### Blocks, steps and sites
+
+```ebnf
+block       ::= "{" step* closing "}"
+step        ::= have | summarize | calc | at | rewrite
+have        ::= "have" field reason ";"
+summarize   ::= "summarize" site "as" id reason ";"
+calc        ::= "calc" id "{" "from" expr ";" link+ "}"
+link        ::= "==" expr reason ";"
+at          ::= "at" site block
+rewrite     ::= "rewrite" method ("forward" | "backward") "at" endpoint tail ";"
+endpoint    ::= "lhs" | "rhs" | "goal" | site
+site        ::= ("ref" | "impl") "." kind selector ("within" selector)?
+kind        ::= "loop" | "bounds" | "read" | "expr" | "call"
+
+closing     ::= split | induction | finish
+split       ::= ("split" | "cases") expr "{"
+                "true" "=>" block "false" "=>" block "}"
+induction   ::= "induction" id "{" "nil" "=>" block
+                "fork" "(" id "," id ")" "=>" block "}"
+finish      ::= ("finish" reason | enumerate | witness) ";"
+```
+
+Each block has exactly one closing step. Its `have`, `summarize` and `calc`
+names must be distinct. The [checker](../declarative/block.blood) also
+rejects a local name that hides a binding or fact in scope. Only `rewrite`
+accepts `lhs`, `rhs` and `goal` as alternatives to a source site.
+
+### Reasons and methods
+
+```ebnf
+reason        ::= "by" justification
+justification ::= hole | enumerate | witness | block | method tail
+hole          ::= "?" (ADJACENT id)?
+enumerate     ::= "enumerate" id "in" expr ".." "=" expr reason
+witness       ::= "witness" expr reason
+method        ::= reference fields?
+fields        ::= "{" field ("," field)* ","? "}"
+tail          ::= using? where?
+using         ::= "using" "[" (reference ("," reference)*)? "]"
+where         ::= "where" "{" override+ "}"
+override      ::= id reason ";"
+```
+
+`ADJACENT` tests for no intervening bytes and consumes nothing: write
+`?name` or a bare `?`. Field names must be distinct within `fields`,
+and override labels within `where`.
+Only `fields` allows a trailing comma. A `rewrite` puts the method before
+the direction and its `using` and `where` clauses after the endpoint.
+
+`enumerate` and `witness` can close a block directly or follow `by`.
+Both still require a reason for the inner goal. The range delimiter `..=`
+is two tokens. The [branch checker](../declarative/branches.blood) requires
+unsuffixed natural literals as bounds, in ascending order or equal, and
+an integer index. It checks every case and coverage. Induction requires
+a tree variable and two distinct fresh child names.
+
+A method can name an in-scope fact or a lemma. The following lists give
+the [built-in methods](../declarative/methods.blood), [linked methods](../declarative/linked.blood)
+and prelude aliases. These names are contextual: the parser accepts a
+`reference` and the checker resolves it for the current goal.
+
+```ebnf
+builtinMethod ::= "refl" | "trans" | "congr" | "auto" | "exact" | "assumption"
+                | "compute" | "reduce" | "word" | "bv" | "decide" | "logic"
+                | "simp" | "normalize" | "obvious" | "symm"
+linkedMethod  ::= "recurrence" | "scan" | "shift_count" | "lanes" | "midpoint"
+                | "exits" | "columns" | "thresholds"
+preludeAlias  ::= "shift_count" | "halve_count"
+```
+
+For a lemma, fields name parameters and overrides name `requires` clauses.
+The [linked `shift_count` rule](../declarative/shift.blood) takes optional
+`stride`, `steps` and `samples` fields and accepts overrides for `covered`,
+`shift`, `end` and `safe`. The `words_v1` prelude maps `halve_count` to
+`invariants.halving_count` and `shift_count` to `invariants.stride_loop`.
+On a linked shift summary, `shift_count` uses the linked rule.
+
+### Expressions and precedence
+
+Each row from `expr` through `product` adds one left-associative tier,
+from weakest to strongest. Prefix operators nest to the right. Postfix
+word calls bind most tightly and can be chained.
+
+```ebnf
+expr         ::= conjunction ("||" conjunction)*
+conjunction  ::= comparison ("&&" comparison)*
+comparison   ::= bitOr (("==" | "!=" | "<" | "<=" | ">" | ">=") bitOr)*
+bitOr        ::= bitXor ("|" bitXor)*
+bitXor       ::= bitAnd ("^" bitAnd)*
+bitAnd       ::= shift ("&" shift)*
+shift        ::= sum (("<<" | ">>") sum)*
+sum          ::= product (("+" | "-" | "+%" | "-%") product)*
+product      ::= unary (("*" | "/" | "%" | "*%") unary)*
+unary        ::= ("!" | "-" | "~") unary | postfix
+postfix      ::= primary ("." (negMethod "(" ")" | binaryMethod "(" expr ")"))*
+negMethod    ::= "wrapping_neg" | "checked_neg"
+binaryMethod ::= "wrapping_add" | "wrapping_sub" | "wrapping_mul"
+               | "checked_add" | "checked_sub" | "checked_mul"
+               | "checked_div" | "checked_rem"
+primary      ::= numberToken | "true" | "false" | "nil" | "(" expr ")"
+               | (reference | "fork" | "fold" | "exists") arguments?
+arguments    ::= "(" (expr ("," expr)*)? ")"
+```
+
+A `reference` stops before a dot followed by a word method. The method
+can also be called as a function with the receiver as its first argument.
+`checked_add`, `checked_sub`, `checked_mul`, `checked_div` and `checked_rem`
+use `+`, `-`, `*`, `/` and `%`, respectively. The wrapping forms use
+`+%`, `-%` and `*%`. Both `checked_neg` and `wrapping_neg` subtract the
+receiver from zero, using `-` and `-%`, respectively.
+
+The [expression checker](../declarative/elaborate.blood) checks names,
+arity and sorts after parsing. In particular:
+
+| Form | Arguments |
+|---|---|
+| `left`, `right`, `fst`, `snd` | One tree |
+| `fork`, `select` | Two trees for `fork`; test, nil arm and fork arm for `select` |
+| `fold` | Input tree, base tree, binder name, tree step |
+| `exists` | Binder name, Boolean body |
+| `nat`, `int` | One unsigned or signed word, respectively |
+| `Def`, `Holds` | One expression for `Def`; one Boolean for `Holds` |
+| `math.pow2`, `math.capacity`, `math.narrow` | A natural width, plus a natural value for `math.narrow` |
+
+### Sorts and integer literals
+
+The parser reads a sort as an `id` and a numeric atom as a `numberToken`.
+The [sort and literal checks](../declarative/expr.blood) accept the
+following spellings, each within a single token:
+
+```ebnf
+sort        ::= "Tree" | "tree" | "bool" | "Nat" | "nat" | "Int" | "int" | wordSort
+wordSort    ::= [ui] ("8" | "16" | "32" | "64")
+integer     ::= (decimal | hex | binary) wordSort?
+decimal     ::= [0-9] ("_"? [0-9])*
+hex         ::= ("0x" | "0X") hexDigit ("_"? hexDigit)*
+hexDigit    ::= [0-9A-Fa-f]
+binary      ::= "0b" [01] ("_"? [01])*
+```
+
+The magnitude must fit `u64` before conversion and the value must fit
+its sort. A leading `-` is a prefix operator. Without a suffix or an
+inferred sort, a numeral defaults to `Nat` and a negated numeral to `Int`.
