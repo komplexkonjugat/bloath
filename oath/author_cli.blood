@@ -213,8 +213,9 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
 
 struct AuthorReport { text: str, code: u8 }
 
-fn AuthorRequest.exit_code(r: AuthorRequest, s: oath.declarative.Snapshot) -> u8 {
-    if s.goals.any(|g| g.path == "" && g.code != "") { 2u8 }
+fn AuthorRequest.exit_code(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display) -> u8 {
+    if s.refuted(view) { 1u8 }
+    else if s.goals.any(|g| g.path == "" && g.code != "") { 2u8 }
     else if r.op is "search" | "explain" | "scaffold" | "goals" | "diagnose" {
         0u8
     } else if r.focus is .Some(id) {
@@ -224,8 +225,11 @@ fn AuthorRequest.exit_code(r: AuthorRequest, s: oath.declarative.Snapshot) -> u8
 
 fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display)
     -> AuthorReport {
-    let code = r.exit_code(s)
+    let code = r.exit_code(s,view)
     if r.json { return AuthorReport { text: "${s.json_v2(view)}\n", code } }
+    if code == 1 && s.goals[0].witness is .Some(.ConsumerReplay { replay, .. }) && replay.len() == 3 {
+        return AuthorReport { text: "REFUTED  ${replay[0]}: ${replay[1]} at ${replay[2]}\n", code }
+    }
     if r.op == "scaffold" && view.skeleton is .Some(text) { return AuthorReport { text: text.clone(), code } }
     let open = s.goals.any(|g| g.path == "" && g.code != "")
     let text = ""
@@ -253,7 +257,7 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
     if r.costs && s.bill is .Some(b) {
         text.push("search: ${s.search} ticks; kernel: ${b.rows} rows, ${b.ticks} ticks\n")
     }
-    if r.focus is .None && r.op is "check" | "prove" | "replay" { text.push(if code == 0 { "PROVED\n" } else { "UNKNOWN\n" }) }
+    if r.focus is .None && r.op is "check" | "prove" | "replay" | "refute" { text.push(if code == 0 { "PROVED\n" } else { "UNKNOWN\n" }) }
     AuthorReport { text, code }
 }
 
@@ -286,6 +290,13 @@ fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declar
 {
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
     let s = r.verify(a,inputs.sources)?
+    // A failed generated comparison is inconclusive until the independent
+    // consumer confirms a difference. Authored steps keep their own result.
+    if s.verdict == .Unknown && !a.authored && a.goal is .Some(.Pinned) && r.op is "check" | "prove" &&
+       !r.deterministic && r.search_limit == oath_kernel.WORK_CAP && r.focus is .None && r.output is .None {
+        let result: Option<(oath.declarative.Snapshot,oath.declarative.Display)> = try r.counter_snapshot(a)
+        if result is .Some(found) { return move found }
+    }
     if r.json && r.op is "check" | "goals" && !r.deterministic &&
        s.goals.any(|g| g.file == a.source.name && g.status is .Hole | .Unproved) {
         if inputs.sources.installed.len() == 0 { inputs.sources.installed = oath.math.native_catalog() ?? [] }

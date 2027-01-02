@@ -79,7 +79,7 @@ fn AuthorRequest.batch(r: AuthorRequest, requests: Vec<AuthorRequest>) -> Author
             oath.declarative.Diagnostic { at, code, message } =>
                 item.open_target(oath.declarative.Diagnostic { at, code, message })
         }
-        result.code = std.num.max(result.code,item.exit_code(s))
+        result.code = std.num.max(result.code,item.exit_code(s,view))
         if r.json { rows.push((move s,move view)) }
         else { result.text.push(item.report(s,view).text) }
     }

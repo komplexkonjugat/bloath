@@ -258,6 +258,12 @@ pub fn batch_json_v2(op: str, rows: Vec<(Snapshot,Display)>) -> str {
     std.json.encode(report)
 }
 
+pub fn Snapshot.refuted(s: Snapshot, view: Display) -> bool {
+    s.focus is .None && !(s.verdict is .Proved) && view.counterexample is .Some(hash) &&
+        s.goals.len() == 1 && s.goals[0].status == .Falsified &&
+        s.goals[0].witness is .Some(.ConsumerReplay { digest: key, .. }) && key == hash
+}
+
 priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
     let focus = s.focus is .Some
     let keep = if s.focus is .Some(id) { s.slice(id) } else { Set.new<str>() }
@@ -300,12 +306,10 @@ priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
         }
         target.verdict = .Some(if ok { "PROVED" } else { "UNKNOWN" })
     }
-    let refuted = false
-    if !focus && !ok && view.counterexample is .Some(hash) && s.goals.len() == 1 &&
-       s.goals[0].status == .Falsified && s.goals[0].witness is .Some(.ConsumerReplay { digest: key, .. }) && key == hash {
-        target.counterexample = .Some(hash.clone())
+    let refuted = s.refuted(view)
+    if refuted {
+        target.counterexample = view.counterexample.clone()
         target.verdict = .Some("REFUTED")
-        refuted = true
     }
     target.stages.push(("replay",if ok || refuted { "ok" } else { "open" },if focus { "local" } else { "strict" }))
     let inspect = view.op is "diagnose" | "goals" | "scaffold" | "search" | "explain"

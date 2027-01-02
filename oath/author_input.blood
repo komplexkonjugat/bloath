@@ -257,6 +257,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     } else { sibling(file,candidate)? }
     let text: Option<str> = if r.op != "scaffold" && proof is .Some(f) { .Some(native_text(f)?) } else { .None }
     let pin: Option<str> = .None
+    let baseline: Option<NativeAttachment> = .None
     let goal: NativeGoal = if target.pin is .Some || r.reference is .Some {
         if target.pin is .Some && r.reference is .Some || r.mode is "contract" | "midpoint" | "first" { fail bad }
         if r.reference is .Some(ref_path) {
@@ -270,6 +271,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
         } else {
             let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
             pin = .Some(b.admitted.signature().oath_hash)
+            if text is .None && !r.deterministic && r.op is "check" | "prove" { baseline = b.attachment_source()? }
             if mode is .Typed { b.native_pair(mut tool,"$dir/typed",move candidate)? }
             else { .Equivalent { reference: move b.program, candidate, positive: false } }
         }
@@ -283,6 +285,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     }
     let result = goal.attachment(view,proof ?? file.clone(),text)?
     result.lock = lock.checksum.clone()
+    result.baseline = move baseline
     result
 }
 

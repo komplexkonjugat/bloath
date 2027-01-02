@@ -6,9 +6,16 @@ namespace oath
 // before reading them, then replay against the current executable links.
 fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorReport
     needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
+    let (snapshot,display) = r.counter_snapshot(a)?
+    r.report(snapshot,display)
+}
+
+fn AuthorRequest.counter_snapshot(r: AuthorRequest, a: AuthorInput)
+    -> (oath.declarative.Snapshot,oath.declarative.Display)
+    needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
     let bad = author_error("replay.refused","expected a confirmed counterexample for the selected function")
     let goal = a.goal ?? fail bad
-    if !r.counter || r.focus is .Some { fail bad }
+    if !r.counter && !(goal is .Pinned) || r.focus is .Some { fail bad }
     let p = goal.program()
     let key = match goal {
         .Contract(_) if a.display.pin is .None => p.key
@@ -46,7 +53,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
     if r.output is .Some(path) {
         store_counter(r.path,path,e)?
         saved = .Some(path.clone())
-    } else if saved is .None && r.op is "refute" | "prove" {
+    } else if saved is .None && r.counter && r.op is "refute" | "prove" {
         let path = "${p.target}.ocv"
         store_counter(r.path,path,e)?
         saved = .Some(move path)
@@ -72,6 +79,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
         format: .OKC1, focus: .None, revision: sha("${key.hex()}:$digest"), goals: [move row],
         rules: [move rule], roots: [id.clone()] }
     let display = a.display.clone()
+    display.skeleton = .None
     display.counterexample = .Some(digest)
     display.observation = .Some(oath.declarative.Refutation { subject: key.hex(), format: VIOLATION,
         evidence: saved.clone(), cached: cache is .Some && source is .Some,
@@ -80,8 +88,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
     if saved is .Some(path) {
         display.replay.push(["bloath","replay",r.path.clone(),p.target.clone(),path.clone(),"--json"])
     }
-    let text = if r.json { "${snapshot.json_v2(display)}\n" } else { "REFUTED  $point: $observation at $id\n" }
-    AuthorReport { text, code: 1 }
+    (move snapshot,move display)
 }
 
 priv fn observed_value(heap: blood.eval.Heap, value: blood.eval.Val, depth: u64,

@@ -37,6 +37,8 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     std.sys.Fs.write_atomic(path,text.replace("settings.CTRL","settings.ALT"))?
     let changed = req.link(mut tool,"$dir/changed",path)?
     assert changed.goal is .Some(g) && g.replay(art,.OKC1) == .Unknown
+    let (observed,view) = req.evaluate(changed.clone())?
+    assert req.report(observed,view).code == 1 && observed.refuted(view)
     let dest = "$dir/mods.ocv"
     let refute = author_request(["refute",path.clone(),name.clone(),"--out",dest.clone(),"--json"])
         ?? fail std.Malformed { at: 3 }

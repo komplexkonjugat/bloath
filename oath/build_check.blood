@@ -347,8 +347,18 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                 } else { .Contract(p.clone()) }
                 let proof = try { goal.authorize_native(native,if pr.translation { .OKP1 } else { .OKC1 })? } catch {
                     Problem { why } => {
-                        // Only a confirmed contract trap can refute the
-                        // selected source. A refused proof stays UNKNOWN.
+                        // A refused proof is inconclusive. A counterexample
+                        // must survive independent Replay on the same link.
+                        if goal is .Pinned(pair) && baseline is .Some(b) && native is .None {
+                            let request = AuthorRequest { op: "build", path: pr.root.clone() }
+                            if (try b.attachment_source()) is .Ok(src) &&
+                               (try request.compare_counter(pair,inputs.lock.checksum,src,.None)) is .Ok((_,v)) {
+                                let why = if v.expected is .Some(x) && v.observed is .Some(y) {
+                                    "expected $x, observed $y"
+                                } else { v.trap.clone() }
+                                fail BuildRefuted { report: "REFUTED  $name: $why at ${v.at.render(pr.root)}\n" }
+                            }
+                        }
                         if pr.translation && goal is .Contract &&
                            (try link_program(prog,link,read.sites,name,tool.id.image,library,
                                 LinkOptions { single_file: false, unit: .Some(row.id) })) is .Ok(q) &&
