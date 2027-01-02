@@ -55,10 +55,7 @@ priv fn batch_e() -> Vec<SortingModule> {
             laws: "lookup_stable lookup_build_index lookup_insertion index_substitution",
             extra_laws: 3, closure: index.clone(), export: true },
         SortingModule { name: "counter_index", definitions: "omit_last fixed rows truncated all_matches",
-            laws: "actual_all_matches refute_all_matches", extra_defs: 2, closure: "$index counter_index", export: true },
-        SortingModule { name: "examples", definitions: "Record row field records expected_rows",
-            laws: "duplicates duplicates_insertion missing empty_index",
-            extra_defs: 5, extra_laws: 1, closure: "$index examples", export: true }
+            laws: "actual_all_matches refute_all_matches", extra_defs: 2, closure: "$index counter_index", export: true }
     ]
 }
 
@@ -85,7 +82,7 @@ test "search declaration and export totals" provide { std.sys.SystemFs } {
     let batch = batch_e()
     let names = search_base()
     let offset = names.len()
-    assert batch.len() == 12 && offset == 15
+    assert batch.len() == 11 && offset == 15
     let definitions = 0u64
     let laws = 0u64
     let native_defs = 0u64
@@ -105,13 +102,13 @@ test "search declaration and export totals" provide { std.sys.SystemFs } {
         declarations += root.lemmas.len()
         if spec.export { exports += 1 }
     }
-    assert definitions == 83 && laws == 111 && native_defs == 139 && native_laws == 299
-    assert declarations == 594 && exports == 5
+    assert definitions == 78 && laws == 107 && native_defs == 129 && native_laws == 294
+    assert declarations == 589 && exports == 4
 }
 
 // Check each dependency as a root, since reachable grant packing can
 // omit individual imported proofs. OATH_NATIVE_MATH_OUT retains the
-// five standalone certificates and their independent statement pins.
+// four standalone certificates and their independent statement pins.
 priv fn replay_batch_e(target: str)
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
@@ -122,7 +119,7 @@ priv fn replay_batch_e(target: str)
     let names = search_base()
     let offset = names.len()
     let batch = batch_e()
-    assert batch.len() == 12 && offset == 15
+    assert batch.len() == 11 && offset == 15
     for spec in batch { names.push(spec.name.clone()) }
     let sources = sorting_sources(names)?
     let i = module_index(names,target)?
@@ -324,9 +321,4 @@ test "replay index.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys
 @timeout(secs: 180)
 test "replay counter_index.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
     replay_batch_e("counter_index")?
-}
-
-@timeout(secs: 180)
-test "replay examples.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
-    replay_batch_e("examples")?
 }

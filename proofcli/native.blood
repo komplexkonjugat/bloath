@@ -25,12 +25,12 @@ priv fn library_root() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
 // sha256sum math/*.proof | sha256sum (bytewise filename order).
 // Bind every name as well as every byte. Even the source-tree fallback
 // must match the installed catalog before any rule can be suggested.
-priv const NATIVE_CATALOG: str = "49065cf2f2f24ef3cf8fe0d844337f1962418a9e06e698bdd949daa4c89a3ce0"
+priv const NATIVE_CATALOG: str = "6bf9370ae8335c7147ba2ea7a93d347af21d09ef79cdcbac92f4989e61aacba3"
 
 priv fn catalog(dir: str) -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs } {
     let files = std.sys.Fs.list(dir) ?? return .None
     let names = [entry.name.clone() for entry in files if entry.name.ends_with(".proof")]
-    if names.len() != 62 { return .None }
+    if names.len() != 60 { return .None }
     names.sort()
     let manifest = ""
     let modules: Vec<oath.declarative.Source> = []

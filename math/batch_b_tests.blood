@@ -52,14 +52,7 @@ priv fn batch_b() -> Vec<Batch> {
         Batch { name: "recurrence", definitions: "Series Doubled",
             laws: "ascending advance_series increasing advance_even advance_odd advance_double double_step
                    cancel_sum double_order double_even double_odd",
-            helpers: 9, closure: "addition logic order bits product recurrence", export: true },
-        Batch { name: "primes",
-            definitions: "any_from_two Found composite prime prime_count Divisor Composite Prime",
-            laws: "find_witness find_member order_pair factor_row sorted_factors below_product factor_square
-                   square_lower include_factors composite_true prime_true is_prime prime_false factor_passed
-                   exact_factor factor_exact factor_product skip_composite multiple_gap adjacent_multiples
-                   prime_step count_prime count_composite count_bound count_start",
-            helpers: 43, closure: "addition logic order bits product euclidean primes", export: true }
+            helpers: 9, closure: "addition logic order bits product recurrence", export: true }
     ]
 }
 
@@ -87,10 +80,10 @@ priv fn compact_totals(batch: Vec<Batch>) -> (u64,u64,u64,u64,u64)
 
 test "arithmetic declaration and export totals" provide { std.sys.SystemFs } {
     let batch = batch_b()
-    assert batch.len() == 15
+    assert batch.len() == 14
     let (definitions,laws,auxiliary,lemmas,exports) = compact_totals(batch)?
-    assert definitions == 46 && laws == 176 && exports == 6
-    assert auxiliary == 89 && lemmas == 295
+    assert definitions == 38 && laws == 151 && exports == 5
+    assert auxiliary == 71 && lemmas == 227
 }
 
 priv fn replay_batch_b(target: str)
@@ -244,9 +237,4 @@ test "replay parity.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sy
 @timeout(secs: 180)
 test "replay recurrence.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
     replay_batch_b("recurrence")?
-}
-
-@timeout(secs: 180)
-test "replay primes.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
-    replay_batch_b("primes")?
 }

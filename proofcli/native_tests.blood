@@ -4,14 +4,14 @@ test "native catalog binds all modules and installed edges stay in the installed
     std.sys.SystemFs, std.sys.SystemProcess
 } {
     let modules = native_catalog() ?? fail std.Malformed { at: 1 }
-    assert modules.len() == 62
+    assert modules.len() == 60
     let count = 0u64
     for unit in modules {
         let file = oath.declarative.parse(unit.text)?
         count += file.lemmas.len()
         for edge in file.imports { assert modules.any(|s| s.name == edge.text) }
     }
-    assert count >= 670
+    assert count == 1695
     let text = "import order\nlemma le(slot,x) ensures order.Le(x,x); { finish by order.le_refl {a:x}; }"
     let src = native_sources("work.proof",text,false)?
     let lib = src.sources.load(oath.declarative.Source { name: "work", text })?
