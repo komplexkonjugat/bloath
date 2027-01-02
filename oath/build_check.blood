@@ -376,11 +376,34 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
         try {
             let verified = false
             if root is .Some(target) {
-                let opts = LinkOptions { single_file: false, views: row.views, pin: target.pin is .Some, unit: .Some(row.id) }
-                let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
                 let attachment = first_sibling(choices)?
                 inputs.siblings.push((move choices,attachment.clone()))
+                let native = inputs.native_attachment(attachment,pr.native_check)?
+                if pr.native_check || native is .Some {
+                    if pr.translation { fail Problem { why: "native attachments require a source build" } }
+                    let opts = LinkOptions { single_file: false, typed: true, unit: .Some(row.id) }
+                    tool.native_imports(mut read.sites,prog,link,opts.unit)?
+                    let p = link_program(prog,link,read.sites,name,tool.id.image,library,opts)?
+                    if p.sources[0].definition != row.def || !target.matches(p.sources[0]) {
+                        fail Problem { why: "native build entry differs from the selected root" }
+                    }
+                    let dir = "${pr.work}/native-${checked.checked}"
+                    let baseline = inputs.lock.baseline(mut tool,target,"$dir/pin",pr.root)?
+                    let goal: NativeGoal = if baseline is .Some(b) {
+                        let reference = b.native_reference(mut tool,"$dir/typed")?
+                        if pr.explain { checked.details.push("  pinned by oath.lock: ${b.admitted.signature().oath_hash}\n") }
+                        .Typed { reference, candidate: move p }
+                    } else { .Contract(move p) }
+                    goal.authorize_native(native)?
+                    checked.checked += 1
+                    if pr.explain { checked.details.push("PROVED  $name ($path, native Check and Replay)\n") }
+                    // This proof concerns the original unit. Only a separate
+                    // edit proof may authorize replacing any instruction.
+                    continue
+                }
+                let opts = LinkOptions { single_file: false, views: row.views, pin: target.pin is .Some, unit: .Some(row.id) }
+                let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
                 let required = row.clauses || attachment is .Some || target.pin is .Some
                 match move result {
                 .Ok(p) => {

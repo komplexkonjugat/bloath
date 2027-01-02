@@ -1,5 +1,34 @@
 namespace oath
 
+test "native build checks the captured bit reversal attachment and its complete sibling closure" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-build-bit-reverse")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/modular.bit_reverse.proof"
+    let law = "$dir/bounds.proof"
+    let text = "import bounds\nattach entry { finish by exits; }"
+    let bound = "import order\nlemma bound(slot,x) ensures order.Le(x,x); { finish by order.le_refl { a: x }; }"
+    std.sys.Fs.write_atomic(file,text)?
+    std.sys.Fs.write_atomic(law,bound)?
+    let inputs = BuildInputs { lock: OathLock {}, cache: .None, observed: Map.new(), store: blood.drive.QueryStd {} }
+    let native = inputs.native_attachment(.Some(file.clone()),false)?
+    assert native is .Some && inputs.proofs.len() == 2 && inputs.native_catalog
+    assert inputs.proofs.get_cloned(law) == .Some(sha(bound))
+    assert inputs.siblings == [(["$dir/order.proof"],Option<str>.None)]
+    let goal = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
+    goal.authorize_native(native)?
+    goal.authorize_native(.None)?
+    std.sys.Fs.write_atomic(law,bound.replace("order.le_refl { a: x }","?"))?
+    assert (try inputs.native_attachment(.Some(file.clone()),false)) is .Err
+    inputs.proofs = Map.new()
+    let changed = inputs.native_attachment(.Some(file.clone()),false)?
+    assert (try goal.authorize_native(changed)) is .Err
+    let bad = NativeGoal.Contract(boundary_program(REVERSE.replace("r < 256","r < 128"),"modular.bit_reverse")?)
+    assert (try bad.authorize_native(native)) is .Err
+}
+
 test "native consumer Replay requires an actual varint contract violation at the supplied point" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

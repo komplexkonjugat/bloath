@@ -36,6 +36,7 @@ pub fn native_catalog() -> Option<Vec<oath.declarative.Source>> needs { std.sys.
 pub struct NativeSources {
     pub sources: oath.declarative.Sources = oath.declarative.Sources {}
     pub files: Vec<(str,str)> = []
+    pub absent: Vec<str> = []
 }
 
 pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
@@ -46,7 +47,8 @@ pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
         message: "cannot read native proof closure for $file" }
     let root = oath.declarative.parse(text)?
     let out = NativeSources {}
-    let pending = [i.text.clone() for i in root.imports]
+    let fixed = root.prelude_imports()
+    let pending = [i.text.clone() for i in root.imports if !fixed.contains(i.text)]
     let visited = Set.new<str>()
     let installed = search || root.prelude is .Some
     while pending.len() != 0 {
@@ -54,11 +56,17 @@ pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
         if !visited.insert(name.clone()) { continue }
         if visited.len() > oath_kernel.MODULE_CAP { fail bad }
         let path = std.path.join(dir,"$name.proof")
-        if !(std.sys.Fs.exists(path) ?? fail bad) { installed = true; continue }
+        if !(std.sys.Fs.exists(path) ?? fail bad) {
+            installed = true
+            out.absent.push(path)
+            continue
+        }
         let bytes = std.sys.Fs.read_regular_bounded(path,262144) ?? fail bad
         let src = std.bytes.to_str(bytes.view_of()) ?? fail bad
         let unit = oath.declarative.parse(src)?
-        for i in unit.imports { pending.push(i.text.clone()) }
+        let deps = unit.prelude_imports()
+        if unit.prelude is .Some { installed = true }
+        for i in unit.imports { if !deps.contains(i.text) { pending.push(i.text.clone()) } }
         out.files.push((path,src.clone()))
         out.sources.project.push(oath.declarative.Source { name, text: src })
     }
