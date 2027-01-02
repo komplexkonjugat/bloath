@@ -18,7 +18,7 @@ env:
 jobs:
   build:
     if: github.event.created
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     outputs:
       commit: ${{ steps.tag.outputs.commit }}
@@ -62,7 +62,9 @@ jobs:
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
           sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
+          test -x bin/bloath
           test -x bin/bloath-e2ev
+          test -d bin/std-store-oath
           test ! -e bin/oath-replay
           ! ldd bin/bloath-e2ev | grep -i lean
           e2ev_rc=0
@@ -88,7 +90,7 @@ jobs:
 
   build-lean:
     if: github.event.created
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     outputs:
       archive: ${{ steps.tag.outputs.archive }}
@@ -150,7 +152,7 @@ jobs:
 
   publish:
     needs: [build, build-lean]
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write
@@ -172,6 +174,7 @@ jobs:
           VERSION=${TAG#v}
           sha256sum "$ARCHIVE" | diff -u "$ARCHIVE.sha256" -
           sha256sum "$LEAN_ARCHIVE" | diff -u "$LEAN_ARCHIVE.sha256" -
+          cat "$ARCHIVE.sha256" "$LEAN_ARCHIVE.sha256" > SHA256SUMS
           read -r digest _ < "$ARCHIVE.sha256"
           read -r lean_digest _ < "$LEAN_ARCHIVE.sha256"
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -180,7 +183,7 @@ jobs:
             echo "::error::Release tag no longer points to the verified commit"
             exit 1
           fi
-          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" "$LEAN_ARCHIVE" "$LEAN_ARCHIVE.sha256" \
+          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" "$LEAN_ARCHIVE" "$LEAN_ARCHIVE.sha256" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "Bloath $VERSION" --notes-file - <<EOF
           > [!WARNING]
