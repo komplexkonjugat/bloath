@@ -1,0 +1,5 @@
+lemma entry(slot,inner,a,b) requires fit: prefix.FitsIndex(slot,a,b) == run.yes;
+ensures slice_suffix.Returns(slot,a,b,first_diff.execute(slot,a,b));
+
+lemma live(slot,inner) ensures run.Admitted(prefix.FitsIndex(slot,inputs.a,inputs.b),
+    first_diff.execute(slot,inputs.a,inputs.b));

@@ -1,0 +1,3 @@
+lemma entry(slot,inner,outer,frame,f,xs,key)
+requires hf: narrow.Calls(slot,inner,outer,f,xs,key);
+ensures narrow.Safe(slot,inner,outer,f,xs,key);

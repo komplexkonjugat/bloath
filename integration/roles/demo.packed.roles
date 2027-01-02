@@ -1,0 +1,5 @@
+lemma entry(slot,inner,outer,frame,depth,index,marker,n)
+requires cap: agreement.InRange(slot,n);
+ensures counting.EqualRuns(candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),
+    agreement.compiled(slot,inner,outer,frame,depth,index,n,agreement.read_op,agreement.write_op,
+        counting.packed_visits(slot,n)));
