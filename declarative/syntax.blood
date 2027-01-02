@@ -80,6 +80,7 @@ pub struct Script {
     pub imports: Vec<Token> = []
     pub terms: Vec<Term> = []
     pub reasons: Vec<Reason> = []
+    reason_spans: Vec<(Position,u64)> = []
     pub blocks: Vec<Block> = []
     pub definitions: Vec<Definition> = []
     pub lemmas: Vec<Lemma> = []

@@ -1,0 +1,77 @@
+namespace oath.declarative
+
+// Keep the repair next to the stable code. No part of a suggestion is
+// interpreted as a hypothesis, a permission or a verdict.
+fn blame(code: str) -> str {
+    match code {
+        "kernel.refused" | "internal.disagreement" => "kernel_reject"
+        "method.limit" | "candidate.shape" | "dependency.open" => "tactic_incomplete"
+        "reconstruct" | "link.profile" | "select.outside_cone" | "SiteUnmapped" => "frontend_lowering"
+        _ => "script_error"
+    }
+}
+
+fn repair(code: str) -> str {
+    match code {
+        "syntax" => "Replace the malformed step with `finish by ?;` and parse again."
+        "role" => "Regenerate the ordered attachments with bloath scaffold."
+        "goal" => "Copy the current goal ID from bloath goals."
+        "name" => "Give each local a unique name and reference it after its declaration."
+        "limit" => "Extract a smaller lemma into a separate module."
+        "import" => "Add the missing module once as a direct import."
+        "E_TYPE" => "Give both operands the same sort, using nat(x) for a natural lift."
+        "E_PRELUDE_VERSION" => "Use `prelude words_v1` on the first line."
+        "method.unknown" => "Replace the method with a result from bloath search."
+        "method.limit" => "Split the claim into smaller named have steps."
+        "match.rigid" => "Match the named fields to the goal shown by bloath explain."
+        "rewrite.open" => "Prove the selected equality in a preceding have step."
+        "dependency.open" => "Fill the first blocked prerequisite before retrying."
+        "candidate.shape" => "Remove the explicit digit count and use the count from the linked image."
+        "expression.undefined" => "Guard the partial operation before evaluating it."
+        "SiteAmbiguous" => "Qualify the selector with within and a unique enclosing expression."
+        "SiteMissing" | "SiteChanged" | "SiteUnmapped" => "Copy the current selector from bloath scaffold."
+        "kernel.refused" | "internal.disagreement" => "Discard the rejected derivation and recheck from source."
+        "select.outside_cone" => "Select an @oath function or an entry in oath.lock."
+        "link.profile" => "Choose a supported capture target in bloath diagnose."
+        "reconstruct" => "Compare the linked reference and implementation signatures."
+        "cache.miss" => "Run a full check to populate the cache for these inputs."
+        "replay.refused" => "Regenerate the certificate for the selected program."
+        "hole" => "Replace ? with a checked reason using bloath try."
+        "falsified" => "Correct the step for the displayed input."
+        _ => "Check the selected path and flags against bloath guide."
+    }
+}
+
+/// Produce an in-memory revision. Parse the proposed reason in isolation
+/// first: a second command or a delimiter cannot change the continuation.
+pub fn Snapshot.probe(s: Snapshot, file: str, text: str, id: str, method: str) -> str fails { Diagnostic } {
+    let bad = problem(Position {},"goal","expected one authored reason in the root proof")
+    let index = s.unique_goal(id) ?? fail bad
+    let g = s.goals[index]
+    let start = g.at.offset
+    if g.file != file || start >= g.end || g.end > text.len || method.trim() != method ||
+       s.goals.any(|other| other.id != id && other.file == file && other.at.offset == start && other.end == g.end) {
+        fail bad
+    }
+    let script = parse(text)?
+    if !script.reason_spans.any(|r| r.0.offset == start && r.1 == g.end) { fail bad }
+    validate_reason(method,g.at)?
+    let revision = "${text[..start]}$method${text[g.end..]}"
+    let _ = parse(revision)?
+    revision
+}
+
+pub fn diagnostic_snapshot(file: str, e: Diagnostic, focus: Option<str>) -> Snapshot {
+    let id = "$file:${e.at.line}:${e.at.column}"
+    let rev = digest("$id:${e.code}:${e.message}")
+    let phase = if e.code is "reconstruct" | "link.profile" { "reconstruct" }
+        else if e.code is "goal" | "select.outside_cone" { "select" }
+        else if e.code is "cache.miss" | "replay.refused" { "replay" } else { "parse" }
+    let g = Goal { id: id.clone(), file: file.clone(), at: e.at, need: e.message.clone(),
+        obligation_key: digest("invalid:$id"), attempt: digest("attempt:$rev"), code: e.code.clone(),
+        phase: phase.clone(), detail: e.message.clone() }
+    let rule = AppliedRule { owner: id.clone(), name: phase.clone(), fields: [], premises: [],
+        conclusion: e.message.clone(), cases: 0, reason: e.code.clone() }
+    Snapshot { name: file.clone(), revision: rev, focus: focus.clone(), goals: [move g], roots: [id],
+               rules: [move rule], format: .OKC1, attachment: false }
+}

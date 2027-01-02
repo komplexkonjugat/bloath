@@ -1,5 +1,30 @@
 namespace oath.declarative
 
+test "native utilization exposes stable reason positions and isolated single-step probes" {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    let src = sample("lemma busy(x) ensures left(x) == left(x); {
+    have spare: 1u8 == 1 by ?;
+    finish by ?answer;
+}")
+    let s = check(src,r)?
+    let id = "busy.proof:3:15"
+    assert s.goals[1].id == id
+    let text = s.probe("busy.proof",src.text,id,"refl")?
+    assert text == src.text.replace("?answer","refl")
+    assert (try s.probe("busy.proof",src.text,id,"refl; finish by refl")) is .Err
+    let revised = check(sample(text),r)?
+    let wire = std.json.Value.parse(revised.json_v2())?.get("targets")?.at(0)?
+    assert wire.get("goals_proved")?.as_u64() == .Some(1) && wire.get("goals_total")?.as_u64() == .Some(2)
+    assert wire.get("unused_hints")?.len() == 1 && wire.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert wire.get("goals")?.at(0)?.get("blame_layer")?.as_str() == .Some("script_error")
+    r.focus = .Some(id.clone())
+    let probe = check(sample(text),r)?
+    let doc = std.json.Value.parse(probe.json_v2(Display { op: "try" }))?
+    assert doc.get("targets")?.at(0)?.get("verdict")?.is_null() && doc.get("exit")?.as_u64() == .Some(0)
+    assert probe.verdict == .Unknown && probe.goals[1].obligation_key == s.goals[1].obligation_key
+}
+
 test "utilization focus and explanation distinguish nested facts from induction branches in either order" {
     let r = utilization()
     let id = "utilization/keep/@nil/finish"
@@ -107,7 +132,7 @@ test "utilization v2 witness tags are closed and preserve the original word text
     let witnesses: Vec<Witness> = [
         .ClosedExpression { lhs: "64", rhs: "63" },
         .LocalExecution { inputs: values.clone(), expected: "None", actual: "Some(50)" },
-        .Transition { before: values.clone(), after: [("elapsed","0")], reachable: .None },
+        .Transition { before: values.clone(), transition: ["elapsed -= 1"], after: [("elapsed","0")], reachable: .None },
         .SummaryTrace { site: "busy * 100", trace: ["multiply","divide"] },
         .ConsumerReplay { format: "OCV1", digest: digest("utilization"), replay: ["utilization"] },
         .Model { assignments: values.clone() }

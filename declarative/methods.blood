@@ -11,6 +11,9 @@ fn Checker.subgoal(mut c: Checker, scope: Scope, mut t: Task, reason: u64) -> Re
     c.s.normal = Map.new()
     let start = c.s.proof.facts.len()
     let nested = c.lib.units[scope.unit].file.reasons[reason] is .Block
+    let (at,end) = c.lib.units[scope.unit].file.reason_spans[reason]
+    t.at = at
+    t.end = end
     let fact: Option<u16> = if t.error is .None || nested { c.reason(scope,mut t,reason) } else { .None }
     let r = c.record(scope,t,fact)
     if r.fact is .None {

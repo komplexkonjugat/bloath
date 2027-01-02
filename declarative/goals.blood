@@ -26,6 +26,8 @@ pub struct Request {
     pub format: Format = .OKP1
     pub budget: u64 = oath_kernel.WORK_CAP
     pub focus: Option<str> = .None
+    /// CLI locations are independent of the consumer's declaration identity.
+    pub file: Option<str> = .None
 }
 
 @derive(Copy, Eq)
@@ -36,7 +38,7 @@ pub enum Status { Proved, Hole, Falsified, Unproved }
 pub enum Witness {
     ClosedExpression { lhs: str, rhs: str }
     LocalExecution { inputs: Vec<(str,str)>, expected: str, actual: str }
-    Transition { before: Vec<(str,str)>, after: Vec<(str,str)>, reachable: Option<bool> }
+    Transition { before: Vec<(str,str)>, transition: Vec<str>, after: Vec<(str,str)>, reachable: Option<bool> }
     SummaryTrace { site: str, trace: Vec<str> }
     ConsumerReplay { format: str, digest: str, replay: Vec<str> }
     Model { assignments: Vec<(str,str)> }
@@ -57,10 +59,12 @@ pub struct Bill {
 
 pub struct Goal {
     pub id: str
+    pub path: str = ""
     pub obligation_key: str
     pub attempt: str
     pub file: str
     pub at: Position
+    pub end: u64 = 0
     pub need: str
     pub vars: Vec<(str,str)> = []
     pub given: Vec<(str,str)> = []
@@ -73,6 +77,7 @@ pub struct Goal {
     pub via: str = ""
     pub hole: Option<str> = .None
     pub witness: Option<Witness> = .None
+    pub triage: Option<str> = .None
     pub search: u64 = 0
     pub probes: u64 = 0
     pub probe_stop: str = "skipped"
@@ -92,6 +97,7 @@ pub struct AppliedRule {
     pub conclusion: str
     pub inputs: Vec<str> = []
     pub rows: Vec<(u64,u64,u64,u64)> = []
+    pub ticks: u64 = 0
     pub shared_by: Vec<str> = []
     pub cases: u64
     pub reason: str = ""
@@ -152,6 +158,7 @@ fn Scope.lookup(s: Scope, name: str) -> Option<Reference> {
 struct Task {
     name: str
     at: Position
+    end: u64 = 0
     need: str
     claim: u32
     guard: u32 = INVALID
@@ -188,6 +195,7 @@ struct Checker {
     charged: u64 = 0
     cases: u64 = 0
     linked: Option<Obligation> = .None
+    locations: Set<str> = Set.new()
 }
 
 fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {
@@ -278,11 +286,20 @@ priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> 
 /// Only accepted facts enter the context. Keep failed references as
 /// dependency edges so a later step can report its open ancestors.
 fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>) -> Reference {
-    let id = "${scope.path}/${t.name}"
+    let path = "${scope.path}/${t.name}"
+    let file = c.lib.units[scope.unit].name.clone()
+    let id = path.clone()
+    if c.request.file is .Some(root) {
+        file = if scope.unit+1 == c.lib.units.len() { root.clone() } else { "$file.proof" }
+        id = "$file:${t.at.line}:${t.at.column}"
+        // Premises, enumeration arms and structural closers can share an
+        // authored position. Keep the actual method's position addressable.
+        if t.end == 0 || !c.locations.insert(id.clone()) { id = "$id#$path" }
+    }
     let key = c.key(scope,t)
     let attempt = digest("${c.out.revision}:$id:$key:${t.via}:${c.request.budget}")
-    let g = Goal { id: id.clone(), obligation_key: move key, attempt,
-        file: c.lib.units[scope.unit].name.clone(), at: t.at, need: t.need.clone(),
+    let g = Goal { id: id.clone(), path, obligation_key: move key, attempt,
+        file, at: t.at, end: t.end, need: t.need.clone(),
         via: t.via.clone(), search: c.s.ticks-std.num.max(t.start,c.charged), probes: t.observed.operations,
         given: scope.given.clone() }
     c.charged = c.s.ticks
@@ -348,7 +365,7 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
     let rule = AppliedRule { owner: id, name: t.via.clone(), fields: t.fields.clone(),
         inputs: t.inputs.clone(), premises: g.deps.clone(), conclusion: g.need.clone(), cases: t.cases,
         certificate: g.certificate.clone(), reason: g.code.clone() }
-    if g.bill is .Some(cost) { rule.rows.push((0,0,0,cost.rows)) }
+    if g.bill is .Some(cost) { rule.rows.push((0,0,0,cost.rows)); rule.ticks = cost.ticks }
     c.out.rules.push(move rule)
     c.out.goals.push(move g)
     Reference { name: t.name.clone(), claim: t.claim, fact: accepted, origin: .Some(index) }
