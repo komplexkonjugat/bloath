@@ -7,8 +7,8 @@ namespace verify
 @derive(Copy)
 enum Phase { Full, Fast, Unit, Integration, Bench }
 
-const UNIT_MIN: u64 = 524
-const INTEGRATION_MIN: u64 = 140
+const UNIT_MIN: u64 = 534
+const INTEGRATION_MIN: u64 = 189
 
 fn parse_phase(options: Vec<str>) -> Option<Phase> {
     if options.len() == 0 { return .Some(.Full) }

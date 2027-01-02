@@ -42,8 +42,8 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("111","110")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","663")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","664")) is .Some
+    assert summary("native",row.replace("vm","native").replace("111","722")) is .None
+    assert summary("native",row.replace("vm","native").replace("111","723")) is .Some
     let focused = row.replace("vm","native").replace("111","25")
     assert summary("native",focused,.Fast) is .Some
     assert summary("native",focused.replace("25","24"),.Fast) is .None
@@ -57,20 +57,20 @@ test "verification requires clean lint and actual uncached tests" {
 }
 
 test "split suites enforce independent minima and reject incomplete results" {
-    let row = "{\"requested_engine\":\"native\",\"picked\":140,\"executed\":140,\"passed\":140,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
+    let row = "{\"requested_engine\":\"native\",\"picked\":189,\"executed\":189,\"passed\":189,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
     assert summary("native",row,.Integration) is .Some
-    assert summary("native",row.replace("140","139"),.Integration) is .None
-    assert summary("native",row.replace("140","524"),.Unit) is .Some
-    assert summary("native",row.replace("140","523"),.Unit) is .None
+    assert summary("native",row.replace("189","188"),.Integration) is .None
+    assert summary("native",row.replace("189","534"),.Unit) is .Some
+    assert summary("native",row.replace("189","533"),.Unit) is .None
     for engine in ["native","vm"] {
-        let pure = row.replace("native",engine).replace("140","9")
+        let pure = row.replace("native",engine).replace("189","9")
         assert summary(engine,pure,.Unit,true) is .Some
         assert summary(engine,pure.replace("9","8"),.Unit,true) is .None
     }
     for key in ["failed","cached","skipped","refused","omitted"] {
         assert summary("native",row.replace("\"$key\":0","\"$key\":1"),.Integration) is .None
     }
-    assert summary("native",row.replace("\"picked\":140","\"picked\":141"),.Integration) is .None
-    assert summary("native",row.replace("\"passed\":140","\"passed\":139"),.Integration) is .None
+    assert summary("native",row.replace("\"picked\":189","\"picked\":190"),.Integration) is .None
+    assert summary("native",row.replace("\"passed\":189","\"passed\":188"),.Integration) is .None
     assert summary("native",row.replace("native","vm"),.Integration) is .None
 }
