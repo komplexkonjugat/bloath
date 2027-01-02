@@ -391,9 +391,8 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                     let dir = "${pr.work}/native-${checked.checked}"
                     let baseline = inputs.lock.baseline(mut tool,target,"$dir/pin",pr.root)?
                     let goal: NativeGoal = if baseline is .Some(b) {
-                        let reference = b.native_reference(mut tool,"$dir/typed")?
                         if pr.explain { checked.details.push("  pinned by oath.lock: ${b.admitted.signature().oath_hash}\n") }
-                        .Typed { reference, candidate: move p }
+                        b.native_pair(mut tool,"$dir/typed",move p)?
                     } else { .Contract(move p) }
                     goal.authorize_native(native)?
                     checked.checked += 1

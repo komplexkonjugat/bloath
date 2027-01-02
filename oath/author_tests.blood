@@ -1,5 +1,42 @@
 namespace oath
 
+// Pin, reopen, and check two independent implementation checkouts.
+@timeout(secs: 120)
+test "native selection accepts an unmarked Carbon mapping only through the reopened pin" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-pinned-mods")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/mods.blood"
+    let name = "macos.carbon_mods"
+    let text = "$MODS { mods & settings.CTRL }".replace("@oath ","")
+    std.sys.Fs.write_atomic(path,text)?
+    let tool = test_compiler(dir)?
+    let req = AuthorRequest { op: "check", path: path.clone(), function: name.clone() }
+    let refused = try { let _ = req.link(mut tool,"$dir/before",path)?; false } catch {
+        oath.declarative.Diagnostic { code } => code == "select.outside_cone"
+        _ => ?
+    }
+    assert refused
+    let (p,_,_) = tool.selected_source(path,.Some(name.clone()),"$dir/original")?
+    let opt = PinOptions { file: path.clone(), target: .Some(name.clone()) }
+    let admission = admit_pin(p,.None)?
+    save_pin(mut tool,opt,p,admission,dir)?
+    let a = req.link(mut tool,"$dir/current",path)?
+    assert a.display.pin == .Some(admission.signature().oath_hash)
+    let .Some(.Pinned(pair)) = a.goal else { fail std.Malformed { at: 1 } }
+    let goal = NativeGoal.Pinned(pair.clone())
+    let checked = a.check(oath.declarative.Sources {},.None,.OKC1)?
+    let .Proved(art) = checked.verdict else { fail std.Malformed { at: 2 } }
+    assert goal.replay(art,.OKC1) is .Proved
+    let unpinned = NativeGoal.Typed { reference: pair.reference.clone(), candidate: pair.candidate.clone() }
+    assert (try unpinned.lower()) is .Err && (try NativeGoal.Contract(pair.candidate.clone()).lower()) is .Err
+    std.sys.Fs.write_atomic(path,text.replace("settings.CTRL","settings.ALT"))?
+    let changed = req.link(mut tool,"$dir/changed",path)?
+    assert changed.goal is .Some(g) && g.replay(art,.OKC1) == .Unknown
+}
+
 test "native build checks the captured bit reversal attachment and its complete sibling closure" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {

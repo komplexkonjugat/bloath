@@ -338,9 +338,9 @@ priv fn Boundary.exit_classes(b: Boundary) -> Vec<str> {
     names
 }
 
-fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
-    let a_types = typed_signatures(p)?
-    let b_types = typed_signatures(q)?
+fn native_typed(p: Program, q: Program, pinned: bool = false) -> oath.declarative.Linked fails { Problem } {
+    let a_types = typed_signatures(p,pinned)?
+    let b_types = typed_signatures(q,pinned)?
     let bad = Problem { why: "native parameter, result or failure types differ" }
     if a_types[0] != b_types[0] { fail bad }
     // Inlining can remove a helper. A retained definition must keep its

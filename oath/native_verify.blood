@@ -2,9 +2,18 @@
 /// The script supplies neither a statement nor a decoded trace.
 namespace oath
 
+// Constructed only from a reopened lock and its selected implementation.
+// Neither Program on its own carries permission to skip marker discovery.
+pub struct PinnedComparison {
+    reference: Program
+    candidate: Program
+    oath_hash: str
+}
+
 pub enum NativeGoal {
     Equivalent { reference: Program, candidate: Program, positive: bool }
     Typed { reference: Program, candidate: Program }
+    Pinned(PinnedComparison)
     Contract(Program)
     Midpoint(Program)
     First(Program)
@@ -88,6 +97,11 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
 fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } {
     match g {
         .Typed { reference, candidate } => native_typed(reference,candidate)?
+        .Pinned(pair) => {
+            let job = native_typed(pair.reference,pair.candidate,true)?
+            job.subject.linked.push(std.bytes.of_str("pinned:${pair.oath_hash}"))
+            job
+        }
         .Contract(p) => native_contract(p)?
         .Equivalent { reference, candidate, positive } => native_equivalence(reference,candidate,positive)?
         .Midpoint(p) => native_midpoint(p)?

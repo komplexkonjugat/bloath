@@ -146,7 +146,7 @@ priv fn spell_type(m: compiler.BirModule, nominals: Vec<NativeNominal>, ty: u32,
     }
 }
 
-priv fn typed_signatures(p: Program) -> Vec<Vec<u8>> fails { Problem } {
+priv fn typed_signatures(p: Program, pinned: bool = false) -> Vec<Vec<u8>> fails { Problem } {
     let image = report_image(p)?
     let m = image.wire.module
     let bad = Problem { why: "expected a closed native Library entry" }
@@ -163,12 +163,12 @@ priv fn typed_signatures(p: Program) -> Vec<Vec<u8>> fails { Problem } {
     let signatures: Vec<Vec<u8>> = []
     for i in 0..m.functions.len() {
         verify_original(image,i)?
-        signatures.push(frame_signature(m,p.nominals,p.sources[i],i)?)
+        signatures.push(frame_signature(m,p.nominals,p.sources[i],i,pinned)?)
     }
     signatures
 }
 
-priv fn frame_signature(m: compiler.BirModule, nominals: Vec<NativeNominal>, source: Source, i: u64)
+priv fn frame_signature(m: compiler.BirModule, nominals: Vec<NativeNominal>, source: Source, i: u64, pinned: bool)
     -> Vec<u8> fails { Problem }
 {
     let f = m.functions[i].function
@@ -179,7 +179,7 @@ priv fn frame_signature(m: compiler.BirModule, nominals: Vec<NativeNominal>, sou
     // Replay can receive a Program directly. Reconstruct the marker and
     // contract inventory from the source bound by the subject key.
     let tree = blood.parse(source.text) ?? fail bad
-    if tree.items.len() != 1 || (i == 0 && !(blood.resolve.oath_marked(tree.items[0]) ?? fail bad)) ||
+    if tree.items.len() != 1 || (i == 0 && !(blood.resolve.oath_marked(tree.items[0]) ?? fail bad) && !pinned) ||
        !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) ||
         !contract_traps_match(f,tree,0,source.spans) { fail bad }
     let sig = blood.codec.pack(f.params.len())

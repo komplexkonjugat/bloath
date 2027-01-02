@@ -25,6 +25,7 @@ fn native_text(path: str) -> str needs { std.sys.Fs } fails { oath.declarative.D
 fn NativeGoal.program(g: NativeGoal) -> Program {
     match g {
         .Equivalent { candidate, .. } | .Typed { candidate, .. } => candidate.clone()
+        .Pinned(pair) => pair.candidate.clone()
         .Contract(p) | .First(p) | .Midpoint(p) => p.clone()
     }
 }
@@ -65,6 +66,7 @@ fn NativeGoal.describe(g: NativeGoal, op: str, pin: Option<str>) -> oath.declara
     }
     let sites: Vec<str> = []
     if g is .Typed { reference, .. } | .Equivalent { reference, .. } { loop_headers(reference,"ref",mut sites) }
+    if g is .Pinned(pair) { loop_headers(pair.reference,"ref",mut sites) }
     loop_headers(p,"impl",mut sites)
     oath.declarative.Display { op: op.clone(), pin: pin.clone(), profile: .Some(move capture), sites }
 }
@@ -161,18 +163,22 @@ fn AuthorInput.methods(a: AuthorInput, snapshot: oath.declarative.Snapshot, id: 
     []
 }
 
-fn Baseline.native_reference(b: Baseline, mut tool: Compiler, dir: str) -> Program
+fn Baseline.native_pair(b: Baseline, mut tool: Compiler, dir: str, move candidate: Program) -> NativeGoal
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
+    let sig = b.admitted.signature()
+    if !b.locked || b.function != candidate.target || sig.target != b.program.target {
+        fail Problem { why: "expected a reopened pin for the selected function" }
+    }
     let input = capture_path(b.path,dir)?
     let ref = tool.checkout(input,"$dir/db",b.program.target,.Typed,b.program.sources[0].file)?
     if ref.sources[0].text != b.program.sources[0].text || ref.sources[0].definition != b.program.sources[0].definition {
         fail Problem { why: "the typed reference differs from the reopened pin" }
     }
-    ref
+    .Pinned(PinnedComparison { reference: move ref, candidate, oath_hash: move sig.oath_hash })
 }
 
-priv fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
+fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     -> AuthorInput needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
     let (root,prefix) = project_paths(path)?
@@ -216,20 +222,20 @@ priv fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path:
     let pin: Option<str> = .None
     let goal: NativeGoal = if target.pin is .Some || r.reference is .Some {
         if target.pin is .Some && r.reference is .Some || r.mode is "contract" | "midpoint" | "first" { fail bad }
-        let reference = if r.reference is .Some(ref_path) {
+        if r.reference is .Some(ref_path) {
             let input = capture_path(ref_path,"$dir/ref")?
             let refs = input.select(.Edit,read_lock(lock_root(ref_path)?)?,r.reference_fn.clone() ?? name.clone(),ref_path)?
             if refs.len() != 1 || !refs[0].marked || refs[0].pin is .Some { fail bad }
             let ref = tool.checkout(input,"$dir/ref/db",refs[0].name,mode,refs[0].file)?
             if !refs[0].matches(ref.sources[0]) { fail bad }
-            ref
+            if mode is .Typed { .Typed { reference: move ref, candidate } }
+            else { .Equivalent { reference: move ref, candidate, positive: false } }
         } else {
             let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
             pin = .Some(b.admitted.signature().oath_hash)
-            if mode is .Typed { b.native_reference(mut tool,"$dir/typed")? } else { move b.program }
+            if mode is .Typed { b.native_pair(mut tool,"$dir/typed",move candidate)? }
+            else { .Equivalent { reference: move b.program, candidate, positive: false } }
         }
-        if mode is .Typed { .Typed { reference, candidate } }
-        else { .Equivalent { reference, candidate, positive: false } }
     } else if r.mode == "midpoint" { .Midpoint(move candidate) }
     else if r.mode == "first" { .First(move candidate) }
     else if r.mode is "typed" | "u64" { fail bad }
