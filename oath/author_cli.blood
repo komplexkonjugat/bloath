@@ -1,6 +1,7 @@
 namespace oath
 
 const AUTHOR_USAGE: str = "Native proof authoring:
+  bloath guide [--json-version 2]
   bloath scaffold PATH [FUNCTION] [--reference REF]
   bloath diagnose|goals|check|explain PATH [FUNCTION] [--proof FILE] [--goal ID] [--json-version 2]
   bloath search PATH [FUNCTION] --goal ID [--limit N] [--json-version 2]
@@ -151,6 +152,7 @@ fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> Au
 pub fn author_command(args: Vec<str>) -> Option<u8>
     needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process }
 {
+    if native_guide(args) is .Some(code) { return .Some(code) }
     if !author_route(args) { return .None }
     let r = author_request(args) ?? {
         std.sys.Stdio.write_err_bytes(AUTHOR_USAGE) ?? ()

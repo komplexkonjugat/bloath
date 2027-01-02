@@ -1,0 +1,76 @@
+/// Keep examples as complete parser inputs. The text and JSON renderings
+/// share the same rows, including the argument vectors tested by the CLI.
+namespace oath
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Habit {
+    habit: str
+    write: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct AuthorGuide {
+    v: u64 = 2
+    op: str = "guide"
+    quickstart: str
+    commands: Vec<Vec<str>>
+    example: str
+    habits: Vec<Habit>
+    exit: u64 = 0
+}
+
+fn author_guide() -> AuthorGuide {
+    AuthorGuide {
+        quickstart: "Mark a Blood function with @oath or pin a reference in oath.lock.
+Save the scaffold as reverse.proof. Copy the goal ID from goals in place of ID.
+Try a reason in memory. Edit the file to keep it, then check the whole file.
+A focused check gives no target verdict. A hole anywhere keeps Check UNKNOWN.",
+        commands: [
+            ["diagnose","reverse.blood","--json-version","2"],
+            ["scaffold","reverse.blood"],
+            ["goals","reverse.proof","--json-version","2"],
+            ["search","reverse.proof","--goal","ID","--limit","5","--json-version","2"],
+            ["try","reverse.proof","--goal","ID","--by","exits","--json-version","2"],
+            ["explain","reverse.proof","--goal","ID","--json-version","2"],
+            ["check","reverse.proof","--json-version","2"]
+        ],
+        example: "attach entry {\n    finish by exits;\n}",
+        habits: [
+            Habit { habit: "Lean sorry or Coq/Rocq admit", write: "attach entry { finish by ?result; }" },
+            Habit { habit: "Legacy file header and assignment", write: "attach entry { finish by exits; }" },
+            Habit { habit: "Lean exact or Rocq assumption",
+                write: "lemma active(b: bool) requires live: b; ensures b; { finish by live; }" },
+            Habit { habit: "Positional theorem arguments",
+                write: "import order\nlemma bound(slot,x) ensures order.Le(x,x); { finish by order.le_refl { a: x }; }" },
+            Habit { habit: "Implicit rewriting",
+                write: "lemma elapsed(x) ensures left(fork(x,nil)) == x; { calc same { from left(fork(x,nil)); == x by compute; } finish by same; }" },
+            Habit { habit: "Unscoped arithmetic tactic",
+                write: "attach entry { have fits: 64 <= math.pow2(6) by word; finish by ?; }" },
+            Habit { habit: "Implicit loop invariant",
+                write: "prelude words_v1\nattach entry {\n    summarize ref.loop `while x >= 128u64` as length by shift_count { stride: 7, steps: 6 };\n    finish by lanes using [length];\n}" }
+        ]
+    }
+}
+
+fn AuthorGuide.render(page: AuthorGuide) -> str {
+    let text = "Bloath quickstart\n${page.quickstart}\n\n"
+    for args in page.commands { text.push("  bloath ${std.text.join(args," ")}\n") }
+    text.push("\nTyped attachment\n${page.example}\n\nWrite this, not that\nWrite this | Habit to replace\n")
+    for row in page.habits { text.push("${row.write} | ${row.habit}\n") }
+    text
+}
+
+fn native_guide(args: Vec<str>) -> Option<u8> needs { std.sys.Stdio } {
+    if args.len() == 0 || args[0] != "guide" { return .None }
+    if args.len() == 2 && args[1] is "--help" | "-h" {
+        std.sys.Stdio.write_out("Usage: bloath guide [--json-version 2]\n") ?? return .Some(2)
+        return .Some(0)
+    }
+    let json = args.len() == 3 && args[1] == "--json-version" && args[2] == "2"
+    if args.len() != 1 && !json { return .None }
+    let page = author_guide()
+    std.sys.Stdio.write_out(if json { "${std.json.encode(page)}\n" } else { page.render() }) ?? return .Some(2)
+    .Some(0)
+}
