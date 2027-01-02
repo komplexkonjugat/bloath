@@ -8,3 +8,17 @@ fn compile_view(source: str, target: str) -> Program
     let tool = test_compiler(dir)?
     tool.checkout(standalone(source,dir)?, "$dir/db", target, .Views)?
 }
+
+test "native refutation replays an out-of-bounds AAC table read on the exact sequence link" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let text = "namespace aac
+        @oath fn mod_u32_at(t: [u32], i: u64) -> u32 { if i <= t.len() { return t[i] }; 0 }"
+    let p = compile_view(text,"aac.mod_u32_at")?
+    let bytes = contract_counter(p,MAX_SEARCH)?
+    let v = replay_counter(p,bytes.view_of())?
+    assert v.trap == "bounds_check" && v.arguments == .Some("[[],0]")
+    let repaired = compile_view(text.replace("i <=","i <"),p.target)?
+    assert (try replay_counter(repaired,bytes.view_of())) is .Err
+    assert (try contract_counter(repaired,MAX_SEARCH)) is .Err
+}

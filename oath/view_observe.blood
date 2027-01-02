@@ -5,6 +5,60 @@ namespace oath
 
 struct LeafTrace { id: u32, index: u32, body: Trace }
 
+// Probe short immutable inputs and both sides of index and loop bounds.
+// As for words, a trial only proposes a point for independent Replay.
+fn discover_view(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
+    let t = trace(p)?
+    let leaves = p.leaf_traces()?
+    let miss = Problem { why: "no confirmed counterexample in the search budget" }
+    let lengths = Seeds { hi: 64 }
+    for n in [0u64,1,2,3,4,8,16,32,64] { lengths.add(n) }
+    for ty in t.certificate.types {
+        if ty is .Array(n) {
+            if n.to_u64() > lengths.hi { fail miss }
+            lengths.around(n.to_u64())
+        }
+    }
+    for v in t.values { if v.expr is .Literal(n) { lengths.around(n) } }
+    lengths.xs.sort()
+    let work = OBSERVATION_WORK
+    let left = limit
+    for n in lengths.xs {
+        for variant in 0..6 {
+            if left == 0 || work == 0 { fail miss }
+            left -= 1
+            let args: Vec<ViewArg> = []
+            for ty in t.certificate.types {
+                let arg = ViewArg { ty }
+                if ty.sequence() {
+                    let size = if ty is .Array(k) { k.to_u64() } else { n }
+                    arg.items = Vec.filled(size,if variant == 3 { 1u32 } else { 0u32 })
+                    if variant == 4 && size != 0 { arg.items[size-1] = 1 }
+                } else {
+                    arg.word = match variant {
+                        1 if n > 0 => n-1
+                        2 => n+1
+                        4 => 0
+                        5 => 1
+                        _ => n
+                    }
+                }
+                args.push(move arg)
+            }
+            let share = std.num.min(work,OBSERVATION_WORK/4)
+            let fuel = share
+            let result = try t.bounded_views(args,leaves,mut fuel)
+            work -= share-fuel
+            let .Ok(.Fault { kind: .Some(kind), caller, .. }) = result else { continue }
+            if kind is .RequiresViolation && caller is .None { continue }
+            let items = [if a.ty.sequence() { std.json.encode(a.items) } else { std.json.encode(a.word) } for a in args]
+            let text = "[${std.text.join(items,",")}]"
+            if text.len <= 8192 { return encode(p.key,.Structured(move text)) }
+        }
+    }
+    fail miss
+}
+
 // Decode only after linking. The consumer supplies arity, sequence
 // lengths and widths, and checks the same trap in the actual evaluator.
 fn replay_view(p: Program, text: str) -> Violation fails { Problem } {
