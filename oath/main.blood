@@ -3,6 +3,7 @@ namespace oath
 const USAGE: str = "Bloath verification:
   bloath guide [overview|grammar|tactics|math|workflow] [--json]
   bloath diagnose [PATH] [FUNCTION] [--proof FILE.proof] [--json]
+  bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
   bloath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
   bloath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
@@ -14,6 +15,7 @@ PATH is a Blood file, package or workspace (default: current directory).
 Member directories select local entries and use the enclosing workspace for dependencies.
 FUNCTION can be a unique short name or Type.method.
 diagnose inspects only @oath and pinned functions. It writes no proof, lock or cache.
+emit writes the selected linked BIR v33 Library image. No marker or proof is required.
 pin writes a reviewed reference snapshot to oath.lock. --hash-only leaves the file alone.
 prove and build automatically use pinned entries. check also accepts oath.lock or an oath manifest and emits no binary.
 --expect-oath HASH can additionally constrain the selected pin.

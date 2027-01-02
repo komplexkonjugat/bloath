@@ -2,6 +2,7 @@ namespace oath
 
 const AUTHOR_USAGE: str = "Native proof authoring:
   bloath guide [--json-version 2]
+  bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath scaffold PATH [FUNCTION] [--reference REF]
   bloath diagnose|goals|check|explain PATH [FUNCTION] [--proof FILE] [--goal ID] [--json-version 2]
   bloath search PATH [FUNCTION] --goal ID [--limit N] [--json-version 2]
@@ -35,7 +36,7 @@ struct AuthorRequest {
 
 fn author_route(args: Vec<str>) -> bool {
     if args.len() == 0 { return false }
-    if args[0] is "try" | "search" | "explain" | "scaffold" { return true }
+    if args[0] is "try" | "search" | "explain" | "scaffold" | "emit" { return true }
     if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay" | "refute") { return false }
     args.contains("--json-version") || args.contains("--goal") || args.contains("--mode") ||
         args.len() > 1 && args[1].ends_with(".proof") ||
@@ -56,12 +57,14 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if flag == "" { return .None }
         if !flag.starts_with("-") { paths.push(flag.clone()); continue }
         if !flags.insert(flag.clone()) { return .None }
-        if flag == "--json" && r.op is "check" | "goals" && !args.contains("--json-version") { r.json = true; continue }
+        if flag == "--json" && r.op is "check" | "goals" | "emit" && !args.contains("--json-version") { r.json = true; continue }
+        if r.op == "emit" && !(flag is "--out" | "--json-version") { return .None }
         let value = args.get_cloned(i) ?? return .None
         if value == "" || value.starts_with("--") { return .None }
         i += 1
         match flag {
             "--json-version" if value == "2" => r.json = true
+            "--out" if r.op == "emit" && value.ends_with(".bir") => r.output = .Some(move value)
             "--proof" => r.proof = .Some(move value)
             "--source" => source = .Some(move value)
             "--goal" => r.focus = .Some(move value)
@@ -82,6 +85,10 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
             }
             _ => return .None
         }
+    }
+    if r.op == "emit" {
+        if paths.len() < 1 || paths.len() > 2 || r.output is .None { return .None }
+        r.function = paths.pop() ?? return .None
     }
     if r.op == "replay" {
         if paths.len() < 2 { return .None }
@@ -150,6 +157,12 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
 fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
+    if r.op == "emit" {
+        let dir = blood.drive_core.scratch_work_dir("bloath-emit") ?? fail Problem { why: "cannot create scratch directory" }
+        defer { std.os.remove_all(dir) ?? () }
+        let tool = Compiler.open(dir)?
+        return r.emit(mut tool,dir)?
+    }
     let a = r.input()?
     if r.counter { return r.consumer_replay(a)? }
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
@@ -200,7 +213,7 @@ pub fn author_command(args: Vec<str>) -> Option<u8>
     if native_guide(args) is .Some(code) { return .Some(code) }
     if !author_route(args) { return .None }
     let r = author_request(args) ?? {
-        if args.contains("--json-version") && args.contains("2") {
+        if args.contains("--json") || args.contains("--json-version") && args.contains("2") {
             let invalid = AuthorRequest { op: args[0].clone(), json: true,
                 focus: if args.contains("--goal") { .Some("") } else { .None } }
             let failure = invalid.failure(author_error("usage","invalid arguments for ${args[0]}"))

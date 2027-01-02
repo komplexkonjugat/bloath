@@ -1,0 +1,43 @@
+namespace oath
+
+@timeout(secs: 120)
+test "native emit exports bit reversal and an unmarked mutable Carbon shortcut without proof selection" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-emit")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let tool = test_compiler(dir)?
+    let file = "$dir/keys.blood"
+    let text = "$REVERSE
+        namespace macos
+        struct Shortcut { mods: u32 }
+        fn rebind(mut s: Shortcut, mods: u32) { s.mods = mods & 15 }"
+    std.sys.Fs.write_atomic(file,text)?
+    for (name,target) in [("bit_reverse","modular.bit_reverse"),("rebind","macos.rebind")] {
+        let dest = "$dir/$name.bir"
+        let req = author_request(["emit",file.clone(),name.clone(),"--out",dest.clone(),"--json"])
+            ?? fail std.Malformed { at: 1 }
+        let report = req.emit(mut tool,"$dir/$name")?
+        let receipt = std.json.decode<Emission>(report.text)?
+        let raw = std.sys.Fs.read(dest)?
+        let linked = compiler.read_envelope(raw.view_of(),33)?
+        assert linked.entry_abi is .Library && linked.module.functions.len() == 1
+        let entry = linked.module.functions[0]
+        assert entry.def == linked.module.entry && (entry.function.params[0].convention is .Inout) == (name == "rebind")
+        assert report.code == 0 && !report.text.contains("verdict") && receipt.status == "emitted"
+        assert receipt.bir_path == dest && receipt.target == target && receipt.bir_bytes == raw.len()
+        assert receipt.bir_sha256 == sha(raw.view_of()) && std.sys.Fs.read_text(file)? == text
+    }
+    let dest = "$dir/refused.bir"
+    assert author_request(["emit",file.clone(),"rebind"]) is .None
+    assert author_request(["emit","rebind","--out",dest.clone()]) is .Some(AuthorRequest { path: ".", function: "rebind" })
+    let r = AuthorRequest { op: "emit", path: file.clone(), function: "missing", output: .Some(dest.clone()) }
+    assert (try r.emit(mut tool,"$dir/unknown")) is .Err && !std.sys.Fs.exists(dest)?
+    r.function = "rebind"
+    std.sys.Fs.write_atomic(file,"$text\nnamespace other\nfn rebind() {}")?
+    assert (try r.emit(mut tool,"$dir/ambiguous")) is .Err && !std.sys.Fs.exists(dest)?
+    std.sys.Fs.write_atomic(file,text.replace("mods & 15","missing_value"))?
+    std.sys.Fs.write_atomic(dest,"keep")?
+    assert (try r.emit(mut tool,"$dir/invalid")) is .Err && std.sys.Fs.read_text(dest)? == "keep"
+}

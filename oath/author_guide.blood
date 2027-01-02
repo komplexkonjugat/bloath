@@ -26,7 +26,8 @@ fn author_guide() -> AuthorGuide {
         quickstart: "Mark a Blood function with @oath or pin a reference in oath.lock.
 Save the scaffold as reverse.proof. Copy the goal ID from goals in place of ID.
 Try a reason in memory. Edit the file to keep it, then check the whole file.
-A focused check gives no target verdict. A hole anywhere keeps Check UNKNOWN.",
+A focused check gives no target verdict. A hole anywhere keeps Check UNKNOWN.
+Use emit to save linked BIR v33 for a named function, even without a proof or marker.",
         commands: [
             ["diagnose","reverse.blood","--json-version","2"],
             ["scaffold","reverse.blood"],
@@ -34,7 +35,8 @@ A focused check gives no target verdict. A hole anywhere keeps Check UNKNOWN.",
             ["search","reverse.proof","--goal","ID","--limit","5","--json-version","2"],
             ["try","reverse.proof","--goal","ID","--by","exits","--json-version","2"],
             ["explain","reverse.proof","--goal","ID","--json-version","2"],
-            ["check","reverse.proof","--json-version","2"]
+            ["check","reverse.proof","--json-version","2"],
+            ["emit","reverse.blood","modular.bit_reverse","--out","reverse.bir","--json"]
         ],
         example: "attach entry {\n    finish by exits;\n}",
         habits: [
