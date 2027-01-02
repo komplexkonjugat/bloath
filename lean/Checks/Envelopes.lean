@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.DirectResults
 import Checks.Translator
 import Checks.X64Elf

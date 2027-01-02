@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.X64Machine
 import Checks.X64Vector
 

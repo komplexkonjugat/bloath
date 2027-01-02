@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 import Oath.Source
 import Lean.Data.Json

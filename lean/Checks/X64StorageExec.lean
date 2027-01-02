@@ -1,5 +1,5 @@
 import Checks.X64Storage
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 
 namespace Checks.X64StorageExec

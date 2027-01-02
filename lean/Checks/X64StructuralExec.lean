@@ -1,6 +1,6 @@
 import Checks.X64Structural
 import Checks.Translator
-import Checks.Runner
+import Checks.Support
 
 namespace Checks.X64StructuralExec
 open Oath.X64 Oath.X64.Structural Checks.X64Structural

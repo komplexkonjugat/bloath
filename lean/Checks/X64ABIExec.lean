@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.X64ABI
 
 namespace Checks.X64ABIExec

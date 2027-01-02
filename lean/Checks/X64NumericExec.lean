@@ -1,5 +1,5 @@
 import Checks.X64Numeric
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 
 /- Blood 0.0.28 Library links of Checks/numeric/numeric.blood. Each
