@@ -108,6 +108,9 @@ fn verify_compiler(move args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
     for path in ["examples","release-examples"] {
         std.sys.Fs.symlink(std.sys.Fs.resolve(path)?,"$dir/$path")?
     }
+    if std.sys.Fs.exists("math")? {
+        std.sys.Fs.symlink(std.sys.Fs.resolve("math")?,"$dir/math")?
+    }
     let fixtures = std.sys.Env.var("BLOATH_TEST_ROOT") ?? "."
     for path in ["build","lean","docs",".github","LICENSE"] {
         std.sys.Fs.symlink(std.sys.Fs.resolve("$fixtures/$path")?,"$dir/$path")?

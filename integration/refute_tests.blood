@@ -55,6 +55,42 @@ test "refute distinguishes a failed assertion from an out-of-range byte lookup" 
     }
 }
 
+@timeout(secs: 180)
+test "refute confirms a mismatch against the pinned scalar export at the selected input" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-mismatch")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let exe = installed()?
+    // Older installations need two checked libraries for point comparison.
+    // Keep them private to this process and out of the installation.
+    if invoke(exe,".",["proof","--help"],0)?.stdout.contains("bloath proof certify ") {
+        let bin = "$dir/bin"
+        std.sys.Fs.make_dir_all(bin)?
+        let _ = invoke("cp",".",["-R",exe.clone(),"build/bin/std-store-oath","build/bin/std-store.current",bin.clone()],0)?
+        for module in ["machine","loops"] {
+            let path = "math/$module.proof"
+            let _ = invoke(exe,".",["proof","export",path.clone(),"--out","$bin/bridge-$module.pin"],0)?
+            let _ = invoke(exe,".",["proof","certify",path.clone(),"--out","$bin/bridge-$module.okp"],0)?
+        }
+        exe = "$bin/bloath"
+    }
+    let src = std.sys.Fs.read_text("lean/Checks/x64replay/identity.blood")?
+    let name = "example.copy"
+    std.sys.Fs.write_atomic("$dir/identity.blood",src)?
+    let _ = invoke(exe,dir,["pin","identity.blood",name.clone()],0)?
+    let lock = std.sys.Fs.read_text("$dir/oath.lock")?
+    std.sys.Fs.write_atomic("$dir/identity.blood",src.replace("{ x }","{ 1 }"))?
+    let r = report(exe,dir,["refute","identity.blood",name.clone(),"--counterexample","0","--out","copy.ocv"],1)?
+    let point = r.get("counterexample")?
+    assert r.get("verdict")?.as_str() == .Some("REFUTED")
+    assert point.get("kind")?.as_str() == .Some("mismatch")
+    assert point.get("input")?.at(0)?.get("value")?.as_u64() == .Some(0)
+    assert point.get("expected")?.as_u64() == .Some(0) && point.get("observed")?.as_u64() == .Some(1)
+    assert std.sys.Fs.read("$dir/copy.ocv")?.len() > 0 && std.sys.Fs.read_text("$dir/oath.lock")? == lock
+}
+
 test "assumed image dimensions give only conditional safety and cannot authorize a build" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
