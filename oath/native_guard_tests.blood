@@ -2,12 +2,13 @@ namespace oath
 
 // Kyza/blxl jxl/modular/predict.blood:154, abs_i32. Compare the wrapping
 // predictor to checked negation on the domain excluding the signed minimum.
-// Apply the same narrowing to the predictor's smaller sample widths.
+// Apply the same check to the predictor's smaller samples, and to
+// Coobyk/bzapfast blood/src/webp.blood:2254, abs_i64.
 @timeout(secs: 120)
 test "native guards check narrow signed absolute values and reject overflow" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
-    for (ty,hi) in [("i8","127"),("i16","32767"),("i32","2147483647")] {
+    for (ty,hi) in [("i8","127"),("i16","32767"),("i32","2147483647"),("i64","9223372036854775807")] {
         let name = "predict.abs_$ty"
         let header = "namespace predict
             @oath fn abs_$ty(x: $ty) -> $ty"
@@ -21,6 +22,51 @@ test "native guards check narrow signed absolute values and reject overflow" pro
             let broken = boundary_program(bad,name)?
             refuse_boundary(broken,broken,a)?
             refuse_goal(.Contract(move broken),a)?
+        }
+    }
+}
+
+// gustavominions/libopus-blood src/codec/opus_fix.blood:28, fix_mulbb.
+// Shift the low halves through the sign position instead of casting.
+@timeout(secs: 120)
+test "native guards preserve signed low halves through wrapping multiplication and arithmetic shifts" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "opus.fix_mulbb"
+    let header = "namespace opus
+        @oath @overflow(wrap)
+        priv fn fix_mulbb(a: i32, b: i32) -> i32"
+    let p = boundary_program("$header { a.to_i16().to_i32() * b.to_i16().to_i32() }",name)?
+    let shifted = "$header { ((a << 16) >> 16) * ((b << 16) >> 16) }"
+    let q = boundary_program(shifted,name)?
+    let a = boundary_receipt(p,q,"mulbb")?
+    let overflow = boundary_program("${header.replace("@overflow(wrap)","")} { a * b }",name)?
+    refuse_goal(.Contract(overflow.clone()),a)?
+    refuse_boundary(overflow,overflow,a)?
+}
+
+// Coobyk/bzapfast blood/src/chat_export.blood:84, floor_div. Compare
+// the quotient and remainder before the rounding correction, including
+// the two exceptional input classes for each operation.
+@timeout(secs: 120)
+test "native guards enforce signed division and remainder preconditions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "chat.floor_div"
+    let header = "namespace chat
+        @oath priv fn floor_div(a: i64, b: i64) -> i64"
+    let min = "(-9223372036854775807 - 1)"
+    let nz = "b != 0"
+    let safe = "a != $min || b != -1"
+    for (op,label) in [("/","quotient"),("%","remainder")] {
+        let body = "{ a $op b }"
+        let p = boundary_program("$header requires $nz requires $safe $body",name)?
+        let q = boundary_program("$header requires !(b == 0 || (a == $min && b == -1)) $body",name)?
+        let a = boundary_receipt(p,q,label)?
+        for clause in [nz.clone(),safe.clone()] {
+            let broken = boundary_program("$header requires $clause $body",name)?
+            refuse_goal(.Contract(broken.clone()),a)?
+            refuse_boundary(broken,broken,a)?
         }
     }
 }

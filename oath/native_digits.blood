@@ -35,6 +35,18 @@ fn Boundary.same(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
     equal
 }
 
+// A guard against zero, MIN or -1 can be written in the entry contract
+// or encountered inside a signed operation. Split on the same bit.
+priv fn Boundary.word_equal(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, signed: bool) -> u32 {
+    let equal = b.same(x,y)
+    let z = b.bit(false)
+    let o = b.bit(true)
+    if signed || (x.len() > 1 && x.any(|v| v != z && v != o) && y.any(|v| v != z && v != o)) {
+        return b.d.guard(equal)
+    }
+    equal
+}
+
 fn Boundary.plus(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
     let zero = b.bit(false)
     let carry = zero
@@ -147,12 +159,9 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
             }
         }
         .Eq | .Ne => {
-            let equal = b.same(x,y)
             // A short-circuit return can branch on this comparison where
             // a direct return carries it as a single boolean payload.
-            if n > 1 && x.any(|v| v != z && v != o) && y.any(|v| v != z && v != o) {
-                equal = b.d.guard(equal)
-            }
+            let equal = b.word_equal(x,y,signed)
             out.push(if op is .Eq { equal } else { b.flip(equal) })
         }
         .Lt | .Le | .Gt | .Ge => {
@@ -176,13 +185,13 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
         }
         .IntDivChecked | .IntRemChecked | .IntDivNonZero | .IntRemNonZero => {
             let zero = b.d.digits(0,n)
-            let divisor_zero = b.same(y,zero)
+            let divisor_zero = b.word_equal(y,zero,signed)
             checks.push(NativeGuard { pass: b.flip(divisor_zero), kind: .DivisionByZero })
             if signed {
                 let min = b.d.digits(1u64 << (n-1),n)
                 let neg_one = b.d.digits(maximum(n),n)
-                let low = b.same(x,min)
-                let neg = b.same(y,neg_one)
+                let low = b.word_equal(x,min,true)
+                let neg = b.word_equal(y,neg_one,true)
                 let overflow = b.pick(low,z,neg)
                 checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow })
             }
@@ -229,7 +238,7 @@ fn Boundary.scalar(mut b: Boundary, m: compiler.BirModule, frame: Frame, ty: u32
                     let zero = b.d.digits(0,n)
                     if !(kind is .IntNegWrap) {
                         let min = b.d.digits(1u64 << (n-1),n)
-                        let overflow = b.same(x,min)
+                        let overflow = b.word_equal(x,min,true)
                         checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow })
                     }
                     let (difference,_) = b.plus(zero,x,true)

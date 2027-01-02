@@ -127,17 +127,27 @@ fn Dag.product(mut d: Dag, x: Vec<u32>, y: Vec<u32>, width: u64, signed: bool) -
     d.extend(out,width,false)
 }
 
+// Count only repeated copies of the very same sign wire as padding.
+// An a-bit and a b-bit signed operand give |xy| <= 2^(a+b-2), so
+// a+b bits suffice even when both operands are the negative minimum.
+priv fn signed_width(x: Vec<u32>) -> u64 {
+    let k = x.len()
+    while k > 1 && x[k-1] == x[k-2] { k -= 1 }
+    k
+}
+
 // A narrow signed product is representable exactly when the discarded
 // high half is a sign extension of the retained half.
 pub fn Dag.word_product(mut d: Dag, x: Vec<u32>, y: Vec<u32>, n: u64, sort: Sort, wide: bool)
     -> (Vec<u32>,u32)
 {
     let sign = sort.signed()
-    let bits = d.product(x,y,if wide { 2*n } else { n },sign)
+    let high = wide && !(sign && signed_width(x) + signed_width(y) <= n)
+    let bits = d.product(x,y,if high { 2*n } else { n },sign)
     let z = d.bit(false)
     let o = d.bit(true)
     let fault = z
-    if wide {
+    if high {
         let fill = if sign { bits[n-1] } else { z }
         for i in n..2*n {
             let wrong = d.xor_bit(bits[i],fill)
