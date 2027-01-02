@@ -1,5 +1,34 @@
 namespace oath
 
+@timeout(secs: 120)
+test "native safety resolves a relative directory, its parent and a bare function for prove and Replay" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-safety-path")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/myproj"
+    std.sys.Fs.make_dir_all("$root/nested")?
+    std.sys.Fs.write_atomic("$root/package.blood","Package { name: \"myproj\" }\n")?
+    std.sys.Fs.write_atomic("$root/main.blood","$MODS { mods & settings.CTRL }\n")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    for (cwd,operand,leaf) in [(dir.clone(),"myproj","relative"),("$root/nested","..","parent"),
+                               (root.clone(),"carbon_mods","function")] {
+        let out = "$dir/$leaf.okp"
+        let cmd = std.sys.command(exe)
+        std.sys.in_dir(mut cmd,cwd)
+        cmd.args = ["prove",operand.clone(),"--safety","--out",out.clone()]
+        let proved = std.sys.Process.run_status(cmd)?
+        assert proved.status is .Code { code: 0 } && proved.stdout.contains("PROVED") && std.sys.Fs.exists(out)?
+        cmd.args = ["replay",operand.clone(),out,"--safety","--budget","0","--json"]
+        let replay = std.sys.Process.run_status(cmd)?
+        assert replay.status is .Code { code: 0 }
+        let row = std.json.Value.parse(replay.stdout)?.get("targets")?.at(0)?
+        assert row.get("name")?.as_str() == .Some("macos.carbon_mods") && row.get("mode")?.as_str() == .Some("safety")
+        assert row.get("verdict")?.as_str() == .Some("PROVED") && row.get("search")?.get("ticks")?.as_u64() == .Some(0)
+    }
+}
+
 // Coobyk/bzapfast blood/src/aac_decode.blood:1608, table_entry.
 @timeout(secs: 150)
 test "native safety binds both formats to table_entry, its linked guards and the safety mode" provide {

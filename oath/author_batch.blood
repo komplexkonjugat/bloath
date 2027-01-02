@@ -7,9 +7,17 @@ fn AuthorRequest.requests(r: AuthorRequest) -> Vec<AuthorRequest>
 {
     if r.path.ends_with(".proof") { return [r.clone()] }
     let req = r.clone()
-    let explicit_lock = (std.path.file_name_in(std.path.host_flavor(),r.path) ?? "") == "oath.lock"
-    if !explicit_lock && r.function != "" && r.path.ends_with(".blood") { return [req] }
-    let (root,prefix) = project_paths(r.path)?
+    // A single safety operand can be a relative directory or a function
+    // in the current package. Resolve it before looking up the lock.
+    if r.safety && r.function == "" && r.path != "." && r.path != ".." &&
+       !r.path.ends_with(".blood") && !r.path.contains("/") &&
+       !(std.sys.Fs.exists(r.path) ?? fail Problem { why: "cannot inspect ${r.path}" }) {
+        req.function = r.path.clone()
+        req.path = "."
+    }
+    let explicit_lock = (std.path.file_name_in(std.path.host_flavor(),req.path) ?? "") == "oath.lock"
+    if !explicit_lock && req.function != "" && req.path.ends_with(".blood") { return [req] }
+    let (root,prefix) = project_paths(req.path)?
     let lock = read_lock(root)?
     // An empty selection delegates to Blood only before verification,
     // with no explicit request and no pending pin. Blood owns its syntax

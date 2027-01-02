@@ -130,9 +130,6 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
     if r.safety {
         if r.proof is .Some || source is .Some || r.mode != "" || r.reference is .Some || r.focus is .Some ||
            r.evidence is .Some(ev) && ev.ends_with(".ocv") || paths.any(|p| p.ends_with(".proof")) { return .None }
-        if paths.len() == 1 && !paths[0].ends_with(".blood") && !paths[0].contains("/") && paths[0] != "." {
-            r.function = paths.pop() ?? return .None
-        }
     }
     r.counter = r.op == "refute" || r.evidence is .Some(e) && e.ends_with(".ocv")
     if r.evidence is .Some(path) {
