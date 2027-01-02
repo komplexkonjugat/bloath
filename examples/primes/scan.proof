@@ -1,59 +1,187 @@
-import spec
-import counting
+import row
 import marks
+import divisors
+import bounds
+import counting
+import million
+import primes
 
-// Neither the length nor the word bounds are assumptions about execution.
-theorem small_domain(n: Nat, h: Holds(D(n))) -> Small(n) {
-    le_trans(n,1000000,10000000,h,num_le(1000000,10000000))
+// Project one byte through all preceding rows. This first pass includes
+// redundant stores, so it can also compute the mark at a row's own index.
+fn raw(slot,inner,outer,t0,k) = fold(k,nil,cell,
+    row.sweep(slot,inner,right(right(cell)),divisors.probe(right(fst(cell))),t0));
+fn before(slot,inner,t0,k) = divisors.prefix(slot,inner,t0,divisors.probe(k));
+lemma raw_next(slot,inner,outer,frame,t0,label,k)
+ensures raw(slot,inner,outer,t0,fork(label,k)) ==
+    row.sweep(slot,inner,raw(slot,inner,outer,t0,k),divisors.probe(k),t0); {
+    have idx: right(fst(fork(fork(label,k),fork(raw(slot,inner,outer,t0,label),raw(slot,inner,outer,t0,k))))) == k
+        by compute;
+    have prev: right(right(fork(fork(label,k),fork(raw(slot,inner,outer,t0,label),raw(slot,inner,outer,t0,k)))))
+        == raw(slot,inner,outer,t0,k) by compute;
+    have expand: raw(slot,inner,outer,t0,fork(label,k)) == row.sweep(slot,inner,
+            right(right(fork(fork(label,k),fork(raw(slot,inner,outer,t0,label),raw(slot,inner,outer,t0,k))))),
+            divisors.probe(right(fst(fork(fork(label,k),fork(raw(slot,inner,outer,t0,label),raw(slot,inner,outer,t0,k)))))),
+            t0) by compute;
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
 }
-theorem in_bounds(n: Nat, i: Nat, h: Holds(D(n)), inside: Le(i,n)) -> Holds(lt(i,1000001)) {
-    let large: Succ(1000000) == 1000001 = trans(symm(add_one(1000000)),num_add(1000000,1));
-    rewrite(large,Lt(i),le_trans(i,n,1000000,inside,h))
+lemma next(slot,inner,outer,frame,depth,t0,k,label)
+ensures before(slot,inner,t0,fork(label,k)) ==
+    select(divisors.test(slot,t0,divisors.probe(k)),bounds.one,before(slot,inner,t0,k)); {
+    have more: divisors.probe(fork(label,k)) == bounds.inc(divisors.probe(k)) by compute;
+    rewrite more forward at lhs;
+    finish by marks.prefix_step {p:divisors.probe(k)} where { lo by divisors.lower; };
+}
+lemma projected(slot,inner,outer,frame,depth,t0,k)
+ensures raw(slot,inner,outer,t0,k) == before(slot,inner,t0,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite raw_next {label:tag,k:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite row.mark_total {k:j,v:before(slot,inner,t0,j)} forward at lhs;
+            rewrite next {label:tag,k:j} forward at rhs;
+            finish by refl;
+        }
+    }
 }
 
-// Counting after the outer loop needs only Complete. Its state is
-// (marked, count, candidate); the next visit keeps every mark.
-def Triple -> Type { And(Bytes,And(Nat,Nat)) }
-def distance(n: Nat, s: Triple) -> Nat { left(n,snd(snd(s))) }
-def counting(n: Nat, s: Triple) -> Type {
-    And(Complete(n,fst(s)),Tally(n,snd(snd(s)),fst(snd(s))))
+// At a covered p every multiple already has an earlier divisor. Use
+// the known covered row 4 only on the opposite side of the selector.
+fn flag(slot,inner,p) = divisors.prefix(slot,inner,p,p);
+fn covered(slot,inner,p) = select(flag(slot,inner,p),bounds.four,p);
+lemma lower(slot,g,a,b)
+ensures bounds.le(bounds.two,select(g,a,b)) == select(g,bounds.le(bounds.two,a),bounds.le(bounds.two,b)); {
+    induction g {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-def with_marks(a: Bytes, more: Triple -> Run, c: Nat, t: Nat) -> Run { more(pair(a,pair(c,t))) }
-def read_mark(a: Bytes, c: Nat, t: Nat, more: Triple -> Run) -> Run {
-    let k = with_marks(a,more);
-    guard(lt(t,1000001),branch(same(a(t),0),bump(t,c,k),tick(t,c,k)))
+lemma successor(g,a,b)
+ensures bounds.inc(select(g,a,b)) == select(g,bounds.inc(a),bounds.inc(b)); {
+    induction g {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-theorem read_count(n: Nat, a: Bytes, c: Nat, t: Nat, more: Triple -> Run,
-                   h: Holds(D(n)), go: Le(t,n), marks: Complete(n,a), total: Tally(n,t,c),
-                   again: Again(n,t,with_marks(a,more))) -> Returns(Answer(n),read_mark(a,c,t,more)) {
-    let k = with_marks(a,more);
-    let yes = bump(t,c,k);
-    let no = tick(t,c,k);
-    let cap = small_domain(n,h);
-    visit_guard(Answer(n),lt(t,1000001),branch(same(a(t),0),yes,no),in_bounds(n,t,h,go),
-        visit_branch(Answer(n),same(a(t),0),yes,no,
-            fn(z) => add_prime(n,t,c,k,total,go,cap,again,
-                pair(fst(total),unmarked(a(t),Composite(t),marks(t,go),z))),
-            fn(nz) => skip_value(n,t,c,k,total,go,cap,again,fst(marks(t,go))(nz))))
+lemma choice(slot,inner,outer,frame,depth,g,t0,a,b)
+ensures divisors.prefix(slot,inner,t0,select(g,a,b)) ==
+    select(g,divisors.prefix(slot,inner,t0,a),divisors.prefix(slot,inner,t0,b)); {
+    rewrite divisors.prefix_choice {r:g,x:t0,y:t0} backward at rhs;
+    rewrite bounds.constant_select {x:g,y:t0} forward at rhs;
+    finish by refl;
 }
-def scan(n: Nat, s: Triple, more: Triple -> Run) -> Run {
-    let c = fst(snd(s));
-    let t = snd(snd(s));
-    branch(le(t,n),read_mark(fst(s),c,t,more),returned(c))
+lemma cancel(g,x,y) ensures select(g,x,select(g,y,x)) == x; {
+    induction g {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-theorem scan_progress(n: Nat, h: Holds(D(n))) -> Progress(Triple,counting(n),distance(n),Answer(n),scan(n)) {
-    fn(s,more,ok,resume) =>
-    let a = fst(s);
-    let c = fst(snd(s));
-    let t = snd(snd(s));
-    visit_branch(Answer(n),le(t,n),read_mark(a,c,t,more),returned(c),
-        fn(go) => read_count(n,a,c,t,more,h,go,fst(ok),snd(ok),fn(x,keep) =>
-            resume(pair(a,pair(x,t+1)),pair(fst(ok),keep),decreases(n,t,t+1,go,next_lt(t)))),
-        finish(n,t,c,snd(ok)))
+lemma twice(g,x,y,z) ensures select(g,x,select(g,z,y)) == select(g,x,y); {
+    induction g {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-def collect(n: Nat, a: Bytes, k: Nat) -> Run { visits(Triple,scan(n),k,pair(a,pair(0,2))) }
-theorem scan_total(n: Nat, h: Holds(D(n)), a: Bytes, marked: Complete(n,a))
-    -> Returns(Answer(n),collect(n,a,Succ(Succ(n)))) {
-    loop_bound(Triple,counting(n),distance(n),Answer(n),scan(n),scan_progress(n,h),
-        Succ(n),pair(a,pair(0,2)),pair(marked,initial(n)),sub_bound(2,Succ(n)))
+lemma skip(slot,inner,outer,frame,depth,t0,p)
+requires lo: bounds.Le(bounds.two,p);
+ensures select(flag(slot,inner,p),divisors.prefix(slot,inner,t0,bounds.inc(p)),divisors.prefix(slot,inner,t0,p)) ==
+    divisors.prefix(slot,inner,t0,bounds.inc(p)); {
+    have four: flag(slot,inner,bounds.four) == bounds.one by
+        divisors.member {t0:bounds.four,k:right(right(bounds.four)),d:bounds.two,q:bounds.two};
+    have marked: marks.Covered(slot,inner,covered(slot,inner,p),covered(slot,inner,p)) by {
+        rewrite divisors.prefix_choice {r:flag(slot,inner,p),x:bounds.four,y:p,a:bounds.four,b:p} forward at lhs;
+        rewrite four forward at lhs;
+        finish by divisors.on_bit {r:marks.prior(slot,inner,p,p)};
+    };
+    have fit: bounds.Le(bounds.two,covered(slot,inner,p)) by {
+        rewrite lower {g:flag(slot,inner,p),a:bounds.four,b:p} forward at lhs;
+        have u: bounds.Le(bounds.two,bounds.four) by compute;
+        rewrite u forward at lhs;
+        rewrite lo forward at lhs;
+        finish by bounds.constant_select {x:flag(slot,inner,p),y:nil};
+    };
+    rewrite twice {g:flag(slot,inner,p),x:divisors.prefix(slot,inner,t0,bounds.inc(p)),
+        y:divisors.prefix(slot,inner,t0,p),z:divisors.prefix(slot,inner,t0,bounds.four)} backward at lhs;
+    rewrite choice {g:flag(slot,inner,p),a:bounds.four,b:p} backward at lhs;
+    rewrite marks.skip {p:covered(slot,inner,p)} backward at lhs;
+    rewrite successor {g:flag(slot,inner,p),a:bounds.four,b:p} forward at lhs;
+    rewrite choice {g:flag(slot,inner,p),a:bounds.inc(bounds.four),b:bounds.inc(p)} forward at lhs;
+    finish by cancel {g:flag(slot,inner,p),x:divisors.prefix(slot,inner,t0,bounds.inc(p)),
+        y:divisors.prefix(slot,inner,t0,bounds.inc(bounds.four))};
+}
+
+fn visit(slot,inner,outer,v,t0,k) = select(raw(slot,inner,outer,divisors.probe(k),k),
+    row.sweep(slot,inner,v,divisors.probe(k),t0),v);
+fn rows(slot,inner,outer,frame,t0,k) = fold(k,nil,cell,
+    visit(slot,inner,outer,right(right(cell)),t0,right(fst(cell))));
+lemma rows_next(slot,inner,outer,frame,depth,t0,k,label)
+ensures rows(slot,inner,outer,frame,t0,fork(label,k)) ==
+    visit(slot,inner,outer,rows(slot,inner,outer,frame,t0,k),t0,k); {
+    have idx: right(fst(fork(fork(label,k),fork(rows(slot,inner,outer,frame,t0,label),rows(slot,inner,outer,frame,t0,k)))))
+        == k by compute;
+    have prev: right(right(fork(fork(label,k),fork(rows(slot,inner,outer,frame,t0,label),rows(slot,inner,outer,frame,t0,k)))))
+        == rows(slot,inner,outer,frame,t0,k) by compute;
+    have expand: rows(slot,inner,outer,frame,t0,fork(label,k)) == visit(slot,inner,outer,
+            right(right(fork(fork(label,k),fork(rows(slot,inner,outer,frame,t0,label),rows(slot,inner,outer,frame,t0,k))))),
+            t0,right(fst(fork(fork(label,k),fork(rows(slot,inner,outer,frame,t0,label),rows(slot,inner,outer,frame,t0,k))))))
+            by compute;
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+lemma invariant(slot,inner,outer,frame,depth,t0,k)
+ensures rows(slot,inner,outer,frame,t0,k) == before(slot,inner,t0,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have lo: bounds.Le(bounds.two,divisors.probe(j)) by divisors.lower {k:j};
+            have more: divisors.probe(k) == bounds.inc(divisors.probe(j)) by compute;
+            rewrite rows_next {k:j,label:tag} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite projected {t0:divisors.probe(j),k:j} forward at lhs;
+            rewrite row.mark_total {v:before(slot,inner,t0,j),k:j} forward at lhs;
+            rewrite marks.prefix_step {p:divisors.probe(j)} backward at lhs;
+            rewrite more forward at rhs;
+            finish by skip {p:divisors.probe(j)};
+        }
+    }
+}
+lemma past(slot,inner,outer,frame,depth,t0) ensures bounds.Lt(t0,bounds.mul(slot,divisors.probe(t0),divisors.probe(t0))); {
+    have pos: bounds.Lt(nil,divisors.probe(t0)) by bounds.weaken {a:bounds.one,b:divisors.probe(t0)}
+        where { h by divisors.lower {k:t0}; };
+    have lt: bounds.Lt(t0,divisors.probe(t0)) by {
+        rewrite bounds.drop {x:t0,y:bounds.inc(bounds.nat(t0))} forward at lhs;
+        finish by bounds.raise {a:t0,b:bounds.nat(t0)} where { h by {
+            rewrite bounds.right_le {a:t0,b:t0} forward at lhs;
+            finish by bounds.le_refl {a:t0};
+        }; };
+    };
+    finish by bounds.lt_le {a:t0,b:divisors.probe(t0),c:bounds.mul(slot,divisors.probe(t0),divisors.probe(t0))}
+        where { v by primes.below_product {d:divisors.probe(t0),q:divisors.probe(t0)}; };
+}
+lemma read_mark(slot,inner,outer,frame,depth,t0)
+ensures rows(slot,inner,outer,frame,t0,t0) == divisors.composite(slot,inner,outer,t0); {
+    rewrite invariant {k:t0} forward at lhs;
+    finish by divisors.prefix_exact {p:divisors.probe(t0)} where { stop by past; };
+}
+lemma read_count(slot,inner,outer,frame,depth,n,t0,c)
+requires h: bounds.Le(n,million.limit(slot)); requires go: bounds.Le(t0,n);
+requires inv: counting.Tally(slot,inner,outer,frame,n,t0,c);
+ensures bounds.Lt(t0,million.length(slot)) && bounds.I64Nat(slot,bounds.inc(c)) &&
+    bounds.I64Nat(slot,bounds.inc(t0)) && bounds.Lt(bounds.left(n,bounds.inc(t0)),bounds.left(n,t0)); {
+    have cap: bounds.Small(slot,n) by million.small_domain;
+    have read: bounds.Lt(t0,million.length(slot)) by million.in_bounds {i:t0};
+    have bump: bounds.I64Nat(slot,bounds.inc(c)) by counting.count_safe;
+    have tick: bounds.I64Nat(slot,bounds.inc(t0)) by bounds.increment_ok {i:t0} where { h by bounds.smaller {i:t0}; };
+    have step: bounds.Lt(bounds.left(n,bounds.inc(t0)),bounds.left(n,t0)) by
+        bounds.decreases {i:t0,j:bounds.inc(t0)} where { step by bounds.next_lt {i:t0}; };
+    rewrite read forward at goal;
+    rewrite bump forward at goal;
+    rewrite tick forward at goal;
+    rewrite step forward at goal;
+    finish by compute;
 }

@@ -1,11 +1,8 @@
+import runs
 import spec
 import areas
+import run
+import logic
 
-attach entry := fn(n,h) =>
-    let a = smaller(n,h);
-    let b = side(n,h);
-    rw(fits(n,a),fits(n+2,b),area_fits(n+2,b),area_fits(n,a),
-       contains(n),difference(n),border_fits(n,h),pair(refl,refl))
-attach live :=
-    let h = num_le(5,1000000);
-    pair(h,fst(goal.entry(5,h)))
+attach entry { finish by runs.frame_value; }
+attach live { finish by runs.live; }

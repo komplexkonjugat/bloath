@@ -1,37 +1,18 @@
 import spec
+import words
 import loops
-import recursion
+import divide
 import parts
+import five
 
-theorem entry(n: Nat) ->
-  Terminates(D(n),fn(r: Nat) => r == S(n),fn(k: Nat) =>
-    guard(I64NatBool(n),with_depth(And(Nat,Nat),pair(0,0),
-      fn(s: Nat, more: Nat -> Outcome(And(Nat,Nat))) =>
-        select(And(Nat,Nat),same(s,0),yield_value(And(Nat,Nat),pair(0,0)),
-          require(And(Nat,Nat),pair(0,0),lt(0,2),
-            bind(And(Nat,Nat),pair(0,0),more(quotient(s,2)),fn(v) =>
-              let x = snd(v)+remainder(s,2);
-              require(And(Nat,Nat),pair(0,0),lt(0,2),
-              require(And(Nat,Nat),pair(0,0),I64NatBool(x),
-              require(And(Nat,Nat),pair(0,0),I64NatBool(x+x),
-                yield_value(And(Nat,Nat),pair(x,x+x)))))))),
-      k,fn(f: Nat -> Outcome(And(Nat,Nat))) =>
-        invoke(And(Nat,Nat),f(n),fn(v) => returned(snd(v)))))) {
-    total(n)
+fn calls(slot,inner,n) = loops.trace(words.inc(n),parts.run(slot,inner,n,words.inc(n)));
+
+lemma entry(slot,inner,outer,frame,n) requires h: divide.small(slot,n);
+ensures loops.Terminates(spec.D(slot,n),loops.equal_to(spec.S(slot,n)),calls(slot,inner,n)); {
+    finish by parts.total;
 }
-theorem live ->
-  Live(D(5),fn(k: Nat) =>
-    guard(I64NatBool(5),with_depth(And(Nat,Nat),pair(0,0),
-      fn(s: Nat, more: Nat -> Outcome(And(Nat,Nat))) =>
-        select(And(Nat,Nat),same(s,0),yield_value(And(Nat,Nat),pair(0,0)),
-          require(And(Nat,Nat),pair(0,0),lt(0,2),
-            bind(And(Nat,Nat),pair(0,0),more(quotient(s,2)),fn(v) =>
-              let x = snd(v)+remainder(s,2);
-              require(And(Nat,Nat),pair(0,0),lt(0,2),
-              require(And(Nat,Nat),pair(0,0),I64NatBool(x),
-              require(And(Nat,Nat),pair(0,0),I64NatBool(x+x),
-                yield_value(And(Nat,Nat),pair(x,x+x)))))))),
-      k,fn(f: Nat -> Outcome(And(Nat,Nat))) =>
-        invoke(And(Nat,Nat),f(5),fn(v) => returned(snd(v)))))) {
-    loop_live(D(5),answer(5),run(5),total(5),within(5,num_le(5,1000000)))
+lemma live(slot,inner,outer,frame) ensures loops.Live(spec.D(slot,five.five),calls(slot,inner,five.five)); {
+    have h: divide.small(slot,five.five) by five.domain;
+    finish by loops.loop_live {d:spec.D(slot,five.five),p:loops.equal_to(spec.S(slot,five.five)),
+        r:calls(slot,inner,five.five)} where { ok by entry {n:five.five}; };
 }

@@ -180,7 +180,7 @@ fn Checker.lanes(mut c: Checker, s: Shift, goal: u32, summary: u16) -> Option<u1
     let cuts = c.d.cuts(s)
     let visits = c.count_cut(s,summary) ?? return .None
     let _ = c.close_cut(cuts[0],visits) ?? return .None
-    let spread = c.spread_cut(s) ?? return .None
+    let spread = c.spread_cut(s.input,s.spread,s.groups,s.steps,s.skip,s.stride) ?? return .None
     let _ = c.close_cut(cuts[1],spread) ?? return .None
     let windows = s.windows()
     for j in 0..windows.len() {

@@ -1,8 +1,17 @@
-import loops
-import bounded
+import agreement
+import candidates
+import counting
 
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,10000000),h);
-    let fit: Holds(le(n,capacity(32))) =
-        le_trans(n,10000000,capacity(32),hi,bound_fits(32,10000000,num_bound(10000000,32)));
-    rw(fit,hi,same_refl(625000),bounded_agreement(n,hi))
+// Use the separate trial and packed visit counts. Each side must
+// terminate before removing its outer input check.
+attach entry {
+    have same: counting.EqualRuns(candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),
+        agreement.compiled(slot,inner,outer,frame,depth,index,n,agreement.read_op,agreement.write_op,
+            counting.packed_visits(slot,n))) by agreement.agreement {
+        other:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n))
+    } where { ok by candidates.trial_total; };
+    finish by counting.remove_guards {i:counting.trial_visits(n),j:counting.packed_visits(slot,n),
+        a:candidates.trial_body(slot,inner,outer,n,counting.trial_visits(n)),
+        b:agreement.body(slot,inner,outer,frame,depth,index,n,agreement.read_op,agreement.write_op,
+            counting.packed_visits(slot,n))};
+}

@@ -19,6 +19,7 @@ fn Boundary.flip(mut b: Boundary, x: u32) -> u32 {
 
 priv fn Boundary.diff(mut b: Boundary, x: u32, y: u32) -> u32 {
     if x == y { return b.bit(false) }
+    if x == b.bit(false) { return y }
     if y == b.bit(false) { return x }
     if y == b.bit(true) { return b.flip(x) }
     let inv = b.flip(y)
@@ -56,7 +57,7 @@ fn Boundary.plus(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u
         out.push(b.diff(different,carry))
         // Adding or subtracting a padding zero with no incoming carry
         // cannot carry or borrow, independently of this input digit.
-        if y[i] == zero && carry == zero { continue }
+        if carry == zero && (y[i] == zero || (!sub && x[i] == zero)) { continue }
         carry = if sub { b.pick(different,carry,y[i]) } else { b.pick(different,x[i],carry) }
     }
     (move out,carry)
@@ -70,7 +71,9 @@ fn Boundary.less(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
     let o = b.bit(true)
     if x.all(|v| v == z || v == o) || y.all(|v| v == z || v == o) {
         let (_,lt) = b.plus(x,y,true)
-        return if x.len() == 64 { b.d.guard(lt) } else { lt }
+        if x.len() != 64 { return lt }
+        let raw = b.d.guard(lt)
+        return b.scaled_less(x,y,raw)
     }
     let a = b.d.pack(x)
     let c = b.d.pack(y)
@@ -90,6 +93,7 @@ priv fn Boundary.arithmetic(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool
                            wrap: bool, mut checks: Vec<NativeGuard>) -> Vec<u32> {
     let (result,overflow) = b.plus(x,y,sub)
     if !signed && x.len() == 64 {
+        if !sub { overflow = b.leading_sum(x,y,mut result,overflow) }
         b.remember_delta(x,y,sub,result)
         if !sub && !wrap && b.small_span(y) is .Some(k) { overflow = b.past_last(x,k) }
     }
@@ -179,7 +183,11 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
         }
         .IntMulChecked | .IntMulNoWrap | .IntMulWrap => {
             let checked = !(op is .IntMulWrap)
-            let (product,overflow) = b.d.word_product(x,y,n,.Word(n,signed),checked)
+            let (product,overflow) = if !signed && b.literal_bits(y) is .Some(k) {
+                let (low,high) = b.literal_product(x,k)
+                let carry = b.scaled_product(x,k,low,high)
+                (move low,carry)
+            } else { b.d.word_product(x,y,n,.Word(n,signed),checked) }
             if checked { checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow }) }
             out = move product
         }
@@ -195,7 +203,12 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
                 let overflow = b.pick(low,z,neg)
                 checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow })
             }
-            out = b.d.divide(x,y,.Word(n,signed),op is .IntRemChecked | .IntRemNonZero)
+            let rem = op is .IntRemChecked | .IntRemNonZero
+            out = if !signed && b.literal_bits(y) is .Some(k) && k != 0 {
+                let bits = b.literal_divide(x,k,rem)
+                if !rem { b.note_quotient(x,k,bits) }
+                move bits
+            } else { b.d.divide(x,y,.Word(n,signed),rem) }
         }
         .ShlChecked | .ShlInRange | .ShlWrap | .ShrChecked | .ShrInRange | .ShrWrap |
         .RotateLeft | .RotateRight => out = b.shift_word(x,y,op,signed,mut checks)

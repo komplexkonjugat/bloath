@@ -7,6 +7,7 @@ pub enum Fragment { Scan(u64), Scalar, Shift(Shift), Midpoint(u64), Typed }
 pub struct Obligation {
     pub root: u32
     pub summary: Option<u32> = .None
+    pub thresholds: Option<Thresholds> = .None
     pub fragment: Fragment
 }
 
@@ -36,6 +37,10 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
         declarations = l.dag.cuts(s)
         decl.imports = cut_sources(declarations.len())
     }
+    if l.obligation.thresholds is .Some(t) {
+        declarations = t.cuts.clone()
+        decl.imports = t.sources.clone()
+    }
     declarations.push(move decl)
     let plan = l.dag.plan(l.subject,[Module { declarations }]) ?? return .None
     .Some(move plan.statement)
@@ -63,8 +68,10 @@ fn Checker.link_method(mut c: Checker, scope: Scope, mut t: Task, m: Method, sel
     if ob.fragment is .Shift(s) && ob.summary == .Some(t.claim) && selected.len() == 0 &&
        m.name.text == "shift_count" { return c.shift_count(scope,mut t,m,s) }
     if m.fields.len() != 0 || m.overrides.len() != 0 { return .None }
-    if ob.fragment is .Typed && t.claim == ob.root && selected.len() == 0 && m.name.text == "exits" {
-        let result = c.exits(t.claim)
+    if ob.fragment is .Typed && t.claim == ob.root && selected.len() == 0 {
+        if m.name.text == "thresholds" && ob.thresholds is .Some(h) { return c.threshold_proof(h,t.claim) }
+        if !(m.name.text is "exits" | "columns") { return .None }
+        let result = c.exits(t.claim,m.name.text == "columns")
         if result is .None && c.s.proof.facts.len() >= oath_kernel.CAP-1 {
             return t.reject("method.limit","native exit derivation reached the kernel fact bound")
         }

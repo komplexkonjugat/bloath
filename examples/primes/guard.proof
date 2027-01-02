@@ -1,24 +1,48 @@
+import bounds
+import counting
 import loops
 
-// Both entries already contain this branch. Above the limit both runs
-// finish immediately. Below it the existing counting proofs apply.
-def guarded_body(n: Nat, k: Nat, run: Nat -> Run) -> Run {
-    branch(lt(10000000,n),returned(0),run(k))
+// The u32 precondition covers the full input word. A large input
+// terminates before the first load, with no visits and result zero.
+let width = bounds.inc(bounds.bits31);
+pred Word(slot,n) = bounds.Le(n,bounds.ceiling(slot,width));
+fn early(g,r) = select(g,r,loops.trace(nil,bounds.returned(nil)));
+fn enter(f,g,r) = select(f,early(g,r),loops.trace(nil,bounds.fault));
+fn guarded(slot,n,r) = enter(bounds.le(n,bounds.ceiling(slot,width)),bounds.le(n,bounds.limit(slot)),r);
+fn trial(n) = counting.trial_visits(n);
+fn packed(slot,n) = counting.packed_visits(slot,n);
+pred EqualRuns(a,b) = counting.EqualRuns(a,b);
+pred Finite(slot,inner,outer,frame,n,r) = counting.Finite(slot,inner,outer,frame,n,r);
+
+lemma above(slot,n,r) requires fit: Word(slot,n); requires high: bounds.Lt(bounds.limit(slot),n);
+ensures guarded(slot,n,r) == loops.trace(nil,bounds.returned(nil)); {
+    rewrite fit forward at lhs;
+    rewrite bounds.fail_le {a:n,b:bounds.limit(slot),x:r,y:loops.trace(nil,bounds.returned(nil))} forward at lhs;
+    finish by compute;
 }
-theorem dispatch(n: Nat, h: Le(n,4294967295), a: Nat -> Run, b: Nat -> Run,
-        eq: Le(n,10000000) -> EqualRuns(fn(k) => guard(I64NatBool(n),a(k)),fn(k) => guard(I64NatBool(n),b(k)))) ->
-    EqualRuns(fn(k) => guard(le(n,capacity(32)),guarded_body(n,k,a)),
-              fn(k) => guard(le(n,capacity(32)),guarded_body(n,k,b))) {
-    let high = bound_fits(32,4294967295,num_bound(4294967295,32));
-    let fit: Holds(le(n,capacity(32))) = le_trans(n,4294967295,capacity(32),h,high);
-    let yes = fn(c: Bool) => EqualRuns(fn(k: Nat) => branch(c,returned(0),a(k)),
-                                       fn(k: Nat) => branch(c,returned(0),b(k)));
-    let proof: yes(lt(10000000,n)) = cases lt(10000000,n) {
-        True(stop) => rw(stop,pair(0,pair(0,pair(refl,pair(refl,refl)))))
-        False(go) =>
-            let ok = not_lt(10000000,n,go);
-            let cap = i64_below(n,10000000,ok,i64_bound(10000000,num_bound(10000000,63)));
-            rw(go,rewrite(cap,fn(c: Bool) => EqualRuns(fn(k) => guard(c,a(k)),fn(k) => guard(c,b(k))),eq(ok)))
-    };
-    rw(fit,proof)
+lemma below(slot,n,r) requires fit: Word(slot,n); requires low: bounds.Small(slot,n);
+ensures guarded(slot,n,r) == r; {
+    rewrite fit forward at lhs;
+    rewrite low forward at lhs;
+    finish by compute;
+}
+lemma choose(slot,g,a,b) requires eq: EqualRuns(a,b);
+ensures EqualRuns(enter(nil,g,a),enter(nil,g,b)); {
+    induction g {
+        nil => {
+            have x: enter(nil,g,a) == a by compute;
+            have y: enter(nil,g,b) == b by compute;
+            rewrite x forward at goal;
+            rewrite y forward at goal;
+            finish by logic;
+        }
+        fork(head,tail) => { finish by compute; }
+    }
+}
+lemma dispatch(slot,inner,outer,frame,depth,n,a,b)
+requires fit: Word(slot,n); requires left_ok: Finite(slot,inner,outer,frame,n,a);
+requires right_ok: Finite(slot,inner,outer,frame,n,b);
+ensures EqualRuns(guarded(slot,n,a),guarded(slot,n,b)); {
+    rewrite fit forward at goal;
+    finish by choose {g:bounds.le(n,bounds.limit(slot))} where { eq by counting.compare; };
 }

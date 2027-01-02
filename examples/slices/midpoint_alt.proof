@@ -1,39 +1,146 @@
-// The independent scalar obligation is Mean, including the widened sum.
-// Commutativity puts the last addition in the order used by translate_half.
-theorem all_widths(w: Nat, wide: Le(2,w), lo: Nat, hi: Nat, hl: Fits(w,lo), hh: Fits(w,hi)) ->
-    Correct(lt(lo,hi),Mean(lo,hi),
-        branch(lt(lo,hi),guard(le(lo,hi),guard(lt(0,2),
-            guard(le(add(right_size(sub(hi,lo)),lo),capacity(w)),
-                returned(add(right_size(sub(hi,lo)),lo))))),denied)) {
-    let half = right_size(sub(hi,lo));
-    let m = add(lo,half);
-    let P = Mean(lo,hi);
-    let pass = guard(le(m,capacity(w)),returned(m));
-    let divide = guard(lt(0,2),pass);
-    rw(add_comm(half,lo),
-        decide_path(lt(lo,hi),P,lt(lo,hi),guard(le(lo,hi),divide),denied,
-            fn(h) =>
-                let order = weaken(lo,hi,h);
-                let bound = half_difference(lo,hi,h);
-                safe_guard(lt(lo,hi),P,le(lo,hi),divide,order,
-                safe_guard(lt(lo,hi),P,lt(0,2),pass,refl,
-                safe_guard(lt(lo,hi),P,le(m,capacity(w)),returned(m),below_fits(w,m,hi,bound,hh),
-                    done(lt(lo,hi),P,m,h,
-                        mean_intro(lo,hi,m,le_add(lo,half),bound,translate_half(lo,hi,order)))))),
-            fn(h) => rejected(lt(lo,hi),P,h)))
+import order
+import addition
+import halves
+import unsigned
+import bridge
+import run
+import capacity
+import iteration
+
+// Evaluate the quotient before adding the lower endpoint. Equality to
+// the widened average is an independent postcondition on the result.
+let two = fork(nil,run.yes);
+fn half(a,b) = halves.right_size(unsigned.sub(b,a));
+fn sum(a,b) = addition.add(half(a,b),addition.add(a,nil));
+fn average(a,b) = halves.right_size(addition.add(a,b));
+fn body(slot,w,a,b) = select(order.le(a,b),select(order.lt(nil,two),
+    select(order.le(sum(a,b),capacity.capacity(slot,w)),run.returned(sum(a,b)),run.fault),run.fault),run.fault);
+fn execute(slot,w,a,b) = select(order.lt(a,b),body(slot,w,a,b),run.denied);
+fn reference(a,b) = select(order.lt(a,b),run.returned(average(a,b)),run.denied);
+
+lemma commute(slot,a,b) ensures sum(a,b) == addition.add(a,half(a,b)); {
+    rewrite addition.add_comm {a:half(a,b),b:a,c:nil} forward at lhs;
+    rewrite unsigned.right_unary {n:unsigned.sub(b,a)} forward at lhs;
+    finish by refl;
 }
 
-theorem entry(lo: Nat, hi: Nat, hl: Fits(32,lo), hh: Fits(32,hi)) ->
-    Correct(lt(lo,hi),Mean(lo,hi),
-        branch(lt(lo,hi),guard(le(lo,hi),guard(lt(0,2),
-            guard(le(add(right_size(sub(hi,lo)),lo),capacity(32)),
-                returned(add(right_size(sub(hi,lo)),lo))))),denied)) {
-    all_widths(32,refl,lo,hi,hl,hh)
+lemma accepted(slot,inner,w,a,b) requires h: order.Lt(a,b); requires hb: unsigned.Fits(slot,w,b);
+ensures body(slot,w,a,b) == run.returned(average(a,b)); {
+    have le: order.Le(a,b) by order.weaken;
+    have mid: order.Lt(addition.add(a,half(a,b)),b) by unsigned.half_difference;
+    have fit: unsigned.Fits(slot,w,addition.add(a,half(a,b)))
+        by bridge.below_fits {x:addition.add(a,half(a,b)),y:b};
+    rewrite commute forward at lhs;
+    rewrite fit forward at lhs;
+    rewrite unsigned.translate_half forward at lhs;
+    rewrite le forward at lhs;
+    finish by compute;
 }
 
-theorem live ->
-    Admitted(lt(0,1),branch(lt(0,1),guard(le(0,1),guard(lt(0,2),
-        guard(le(add(right_size(sub(1,0)),0),capacity(32)),
-            returned(add(right_size(sub(1,0)),0))))),denied)) {
-    pair(refl,refl)
+// Give the inactive arm the harmless pair (0,1). The outer selection
+// erases its value, so excluded inputs require no subtraction.
+fn lo(c,a) = select(c,a,nil);
+fn hi(c,b) = select(c,b,run.yes);
+lemma mask_order(slot,c,a,b)
+ensures order.lt(lo(c,a),hi(c,b)) == select(c,order.lt(a,b),nil); {
+    induction c {
+        nil => {
+            have l: lo(c,a) == a by compute;
+            have r: hi(c,b) == b by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            finish by compute;
+        }
+        fork(u,v) => { finish by compute; }
+    }
+}
+lemma mask_fit(slot,c,b,m)
+ensures order.le(hi(c,b),m) == select(c,order.le(b,m),order.le(run.yes,m)); {
+    induction c {
+        nil => {
+            have h: hi(c,b) == b by compute;
+            rewrite h forward at lhs;
+            finish by compute;
+        }
+        fork(u,v) => {
+            have h: hi(c,b) == run.yes by compute;
+            rewrite h forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma mask_body(slot,inner,c,w,a,b)
+ensures select(c,body(slot,w,a,b),run.denied) == select(c,body(slot,w,lo(c,a),hi(c,b)),run.denied); {
+    induction c {
+        nil => {
+            have l: lo(c,a) == a by compute;
+            have r: hi(c,b) == b by compute;
+            rewrite l forward at rhs;
+            rewrite r forward at rhs;
+            finish by refl;
+        }
+        fork(u,v) => { finish by compute; }
+    }
+}
+lemma mask_average(slot,c,a,b)
+ensures select(c,run.returned(average(lo(c,a),hi(c,b))),run.denied) ==
+    select(c,run.returned(average(a,b)),run.denied); {
+    induction c {
+        nil => {
+            have l: lo(c,a) == a by compute;
+            have r: hi(c,b) == b by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            finish by refl;
+        }
+        fork(u,v) => { finish by compute; }
+    }
+}
+
+lemma all_widths(slot,inner,w,a,b) requires wide: order.Le(two,w);
+requires hl: unsigned.Fits(slot,w,a); requires hh: unsigned.Fits(slot,w,b);
+ensures execute(slot,w,a,b) == reference(a,b); {
+    have good: order.Lt(lo(order.lt(a,b),a),hi(order.lt(a,b),b)) by {
+        rewrite mask_order {c:order.lt(a,b)} forward at lhs;
+        finish by unsigned.zero_test {r:order.lt(a,b)};
+    };
+    have fit: unsigned.Fits(slot,w,hi(order.lt(a,b),b)) by {
+        rewrite mask_fit {c:order.lt(a,b),m:capacity.capacity(slot,w)} forward at lhs;
+        rewrite hh forward at lhs;
+        rewrite bridge.one_fits forward at lhs;
+        finish by order.constant_select {x:order.lt(a,b),y:nil};
+    };
+    rewrite mask_body {c:order.lt(a,b)} forward at lhs;
+    rewrite accepted {a:lo(order.lt(a,b),a),b:hi(order.lt(a,b),b)} forward at lhs;
+    finish by mask_average {c:order.lt(a,b)};
+}
+lemma entry(slot,inner,a,b)
+requires hl: unsigned.Fits(slot,iteration.thirty_two,a); requires hh: unsigned.Fits(slot,iteration.thirty_two,b);
+ensures execute(slot,iteration.thirty_two,a,b) == reference(a,b); {
+    finish by all_widths {w:iteration.thirty_two};
+}
+lemma post(slot,inner,w,a,b) requires wide: order.Le(two,w); requires h: order.Lt(a,b);
+requires hl: unsigned.Fits(slot,w,a); requires hh: unsigned.Fits(slot,w,b);
+ensures bridge.Mean(a,b,run.value(execute(slot,w,a,b))); {
+    have val: run.value(reference(a,b)) == average(a,b) by { rewrite h forward at lhs; finish by compute; };
+    rewrite all_widths forward at goal;
+    rewrite val forward at goal;
+    finish by bridge.mean_intro {x:a,y:b,n:average(a,b)} where {
+        lo by {
+            rewrite unsigned.translate_half backward at lhs where { h by order.weaken; };
+            finish by order.le_add {b:half(a,b)};
+        };
+        hi by {
+            rewrite unsigned.translate_half backward at lhs where { h by order.weaken; };
+            finish by unsigned.half_difference;
+        };
+        exact by order.same_refl {a:average(a,b)};
+    };
+}
+lemma live(slot,inner) ensures run.Admitted(run.neg(order.lt(nil,run.yes)),execute(slot,iteration.thirty_two,nil,run.yes)); {
+    rewrite entry {a:nil,b:run.yes} forward at goal where {
+        hl by bridge.zero_fits {w:iteration.thirty_two};
+        hh by bridge.one_fits {w:iteration.thirty_two};
+    };
+    finish by compute;
 }

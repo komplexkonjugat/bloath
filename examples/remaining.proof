@@ -1,96 +1,125 @@
-// Replace entry_KEY and live_KEY with the two labels from
-// `prove examples/remaining.blood demo.remaining --dump-obligations`.
-theorem entry_KEY(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y)) ->
-  Correct(le(add(x,y),60),fn (r: Nat) =>
-    Holds(both(both(le(add(r,x),capacity(add(8,8))),le(add(add(r,x),y),capacity(add(8,8)))),
-               same(add(add(r,x),y),60))),
-    guard(le(add(x,y),capacity(add(8,8))),
-      guard(le(add(x,y),capacity(add(8,8))),
-        branch(le(add(x,y),60),
-          guard(le(x,60),
-            guard(le(y,sub(60,x)),
-              guard(le(add(sub(sub(60,x),y),x),capacity(add(8,8))),
-                guard(le(add(add(sub(sub(60,x),y),x),y),capacity(add(8,8))),
-                  branch(same(add(add(sub(sub(60,x),y),x),y),60),
-                    returned(sub(sub(60,x),y)),
-                    fault))))),
-          denied)))) {
-    // Work symbolically in both the limit and the wide capacity. The
-    // applications below supply the actual capacity, its bounds and 60.
-    (fn(k: Nat, fits_k: Fits(add(8,8),k)) =>
-      (fn(cap: Nat, k_le: Le(k,cap), hw: Le(add(x,y),cap)) =>
-        let d = le(add(x,y),k);
-        let P = fn(v: Nat) => Holds(both(
-            both(le(add(v,x),cap),le(add(add(v,x),y),cap)),
-            same(add(add(v,x),y),k)));
-        let wide = le(add(x,y),cap);
-        let rest = sub(k,x);
-        let r = sub(rest,y);
-        let part = add(r,x);
-        let total = add(part,y);
-        let exact = same(total,k);
-        let check = branch(exact,returned(r),fault);
-        let last = guard(le(total,cap),check);
-        let sums = guard(le(part,cap),last);
-        let second = guard(le(y,rest),sums);
-        let body = guard(le(x,k),second);
-        let run = branch(d,body,denied);
-        // The source precondition and the linked addition both need hw.
-        safe_guard(d,P,wide,guard(wide,run),hw,
-        safe_guard(d,P,wide,run,hw,
-        decide_path(d,P,d,body,denied,
-            fn(h) =>
-                // x+y <= k gives x <= k and y <= k-x by cancellation.
-                let hx = le_trans(x,add(x,y),k,le_add(x,y),h);
-                let back = restore(x,k,hx);
-                let hy = add_cancel(x,y,rest,rw(back,h));
-                // Rearrange (r+x)+y into x+(y+r) and undo both subtractions.
-                let eq = trans(add_assoc(r,x,y),add_comm(r,add(x,y)),
-                    add_assoc(x,y,r),cong(add(x),restore(y,rest,hy)),back);
-                // Bind the equality once for all uses in the bounds and result.
-                (fn(balance: total == k) =>
-                    let success = eq_same(total,k,balance);
-                    let ht: Le(total,cap) = rw(balance,k_le);
-                    let hp = le_trans(part,total,cap,le_add(part,y),ht);
-                    let bounds = both_intro(le(part,cap),le(total,cap),hp,ht);
-                    safe_guard(d,P,le(x,k),second,hx,
-                    safe_guard(d,P,le(y,rest),sums,hy,
-                    safe_guard(d,P,le(part,cap),last,hp,
-                    safe_guard(d,P,le(total,cap),check,ht,
-                    take_yes(d,P,exact,returned(r),fault,success,
-                    done(d,P,r,h,both_intro(both(le(part,cap),le(total,cap)),exact,bounds,success))))))))
-                (eq),
-            fn(h) => rejected(d,P,h)))))
-      (capacity(add(8,8)),fits_k,double_sum(8,x,y,refl,fits_x,fits_y)))
-    (60,
-        // Avoid normalizing the full comparison with capacity(6).
-        (fn(quarter: Fits(4,15)) =>
-            (fn(half: Fits(5,30)) => wide_sum(5,add(8,8),30,30,half,half,refl))
-            (wide_sum(4,5,15,15,quarter,quarter,refl)))
-        (le_refl(15)))
-}
+import order
+import unsigned
+import words
+import run
+import capacity
+import iteration
+import logic
 
-theorem live_KEY ->
-  Admitted(le(add(0,0),60),
-    guard(le(add(0,0),capacity(add(8,8))),
-      guard(le(add(0,0),capacity(add(8,8))),
-        branch(le(add(0,0),60),
-          guard(le(0,60),
-            guard(le(0,sub(60,0)),
-              guard(le(add(sub(sub(60,0),0),0),capacity(add(8,8))),
-                guard(le(add(add(sub(sub(60,0),0),0),0),capacity(add(8,8))),
-                  branch(same(add(add(sub(sub(60,0),0),0),0),60),
-                    returned(sub(sub(60,0),0)),
-                    fault))))),
-          denied)))) {
-    let d = le(add(0,0),60);
-    let cap = capacity(add(8,8));
-    let r = sub(sub(60,0),0);
-    let total = add(add(r,0),0);
-    let wide = le(add(0,0),cap);
-    let run = guard(wide,guard(wide,branch(d,
-        guard(le(0,60),guard(le(0,sub(60,0)),
-        guard(le(add(r,0),cap),guard(le(total,cap),
-        branch(same(total,60),returned(r),fault))))),denied)));
-    live(d,run,fst(entry_KEY(0,0,zero_fits(8),zero_fits(8))),refl)
+let six = words.plus(iteration.four,words.two);
+let sixty = words.plus(iteration.thirty_two,
+    words.plus(iteration.sixteen,words.plus(iteration.eight,iteration.four)));
+fn result(k,x,y) = unsigned.sub(unsigned.sub(k,x),y);
+fn sum(r,x,y) = words.plus(words.plus(r,x),y);
+fn fits(n,limit) = run.neg(order.le(n,limit));
+fn domain(x,y) = fits(words.plus(x,y),sixty);
+fn wide(slot) = capacity.capacity(slot,iteration.sixteen);
+
+fn post(limit,k,r,x,y) = run.guard(fits(words.plus(r,x),limit),run.guard(fits(sum(r,x,y),limit),
+    run.guard(run.both(fits(sum(r,x,y),k),fits(k,sum(r,x,y))),run.returned(r))));
+fn body(limit,k,x,y) = run.guard(fits(x,k),run.guard(fits(y,unsigned.sub(k,x)),
+    post(limit,k,result(k,x,y),x,y)));
+fn execute(slot,x,y) = run.guard(fits(words.plus(x,y),wide(slot)),run.guard(fits(words.plus(x,y),wide(slot)),
+    run.branch(domain(x,y),body(wide(slot),sixty,x,y),run.denied)));
+
+lemma safe_sum(slot,inner,x,y)
+requires hx: unsigned.Fits(slot,iteration.eight,x);
+requires hy: unsigned.Fits(slot,iteration.eight,y);
+ensures order.Le(words.plus(x,y),wide(slot)); {
+    finish by unsigned.wide_sum {w:iteration.eight,v:iteration.sixteen,y:words.nat(y)}
+        where { hy by words.clean_le {a:y,b:capacity.capacity(slot,iteration.eight)}; };
+}
+lemma room(slot,inner) ensures order.Le(sixty,wide(slot)); {
+    finish by unsigned.wider {w:six,v:iteration.sixteen,x:sixty} where { hx by compute; };
+}
+lemma second(slot,inner,k,x,y)
+requires h: order.Le(words.plus(x,y),k);
+requires a: order.Le(x,k);
+ensures order.Le(y,unsigned.sub(k,x)); {
+    have t: order.Le(words.plus(x,y),words.plus(x,unsigned.sub(k,x))) by {
+        rewrite unsigned.restore {a:x,b:k} forward at lhs;
+        rewrite words.right_le {a:words.plus(x,y),b:k} forward at lhs;
+        finish by h;
+    };
+    have z: order.Le(words.nat(y),words.nat(unsigned.sub(k,x))) by
+        order.add_cancel {a:x,b:words.nat(y),c:words.nat(unsigned.sub(k,x))};
+    finish by order.le_trans {a:y,b:words.nat(y),c:unsigned.sub(k,x)} where {
+        ab by order.le_add {a:y,b:nil};
+        bc by { rewrite words.right_le {a:words.nat(y),b:unsigned.sub(k,x)} backward at lhs; finish by z; };
+    };
+}
+lemma restore(slot,inner,k,x,y) requires a: order.Le(x,k);
+requires b: order.Le(y,unsigned.sub(k,x));
+ensures sum(result(k,x,y),x,y) == words.nat(k); {
+    rewrite words.comm {x:result(k,x,y),y:x} forward at lhs;
+    rewrite words.assoc {y:result(k,x,y),z:y} forward at lhs;
+    rewrite words.comm {x:result(k,x,y),y:y} forward at lhs;
+    rewrite unsigned.restore {a:y,b:unsigned.sub(k,x)} forward at lhs;
+    rewrite words.sum_clean {y:unsigned.sub(k,x)} forward at lhs;
+    finish by unsigned.restore {a:x,b:k};
+}
+lemma checked(slot,inner,limit,k,r,x,y) requires hi: order.Le(k,limit);
+requires eq: sum(r,x,y) == k;
+ensures post(limit,k,r,x,y) == run.returned(r); {
+    have partial: order.Le(words.plus(r,x),limit) by order.le_trans {
+        a:words.plus(r,x),b:sum(r,x,y),c:limit} where {
+        ab by words.sum_le {x:words.plus(r,x),y:y};
+        bc by { rewrite eq forward at lhs; finish by hi; };
+    };
+    rewrite eq forward at lhs;
+    rewrite partial forward at lhs;
+    rewrite hi forward at lhs;
+    rewrite order.le_refl {a:k} forward at lhs;
+    finish by compute;
+}
+lemma amount(slot,inner,x,y) requires h: order.Le(words.plus(x,y),sixty);
+ensures body(wide(slot),sixty,x,y) == run.returned(result(sixty,x,y)) &&
+    sum(result(sixty,x,y),x,y) == sixty; {
+    have a: order.Le(x,sixty) by order.le_trans {a:x,b:words.plus(x,y),c:sixty} where { ab by words.sum_le; };
+    have b: order.Le(y,unsigned.sub(sixty,x)) by second {k:sixty};
+    have eq: sum(result(sixty,x,y),x,y) == sixty by {
+        rewrite restore {k:sixty} forward at lhs;
+        finish by words.clean_sum {x:iteration.thirty_two,
+            y:words.plus(iteration.sixteen,words.plus(iteration.eight,iteration.four))};
+    };
+    rewrite checked {limit:wide(slot),k:sixty,r:result(sixty,x,y)} forward at goal where { hi by room; };
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    rewrite eq forward at goal;
+    finish by compute;
+}
+lemma entry(slot,inner,x,y)
+requires hx: unsigned.Fits(slot,iteration.eight,x);
+requires hy: unsigned.Fits(slot,iteration.eight,y);
+requires h: order.Le(words.plus(x,y),sixty);
+ensures execute(slot,x,y) == run.returned(result(sixty,x,y)) && sum(result(sixty,x,y),x,y) == sixty; {
+    have done: body(wide(slot),sixty,x,y) == run.returned(result(sixty,x,y)) &&
+        sum(result(sixty,x,y),x,y) == sixty by amount;
+    have take: execute(slot,x,y) == body(wide(slot),sixty,x,y) by {
+        rewrite safe_sum forward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    rewrite take forward at goal;
+    finish by done;
+}
+lemma denied(slot,inner,x,y)
+requires hx: unsigned.Fits(slot,iteration.eight,x);
+requires hy: unsigned.Fits(slot,iteration.eight,y);
+requires over: order.Lt(sixty,words.plus(x,y));
+ensures execute(slot,x,y) == run.denied; {
+    rewrite safe_sum forward at lhs;
+    rewrite order.fail_le {a:words.plus(x,y),b:sixty,x:run.yes,y:nil} forward at lhs;
+    finish by compute;
+}
+lemma live(slot,inner) ensures run.Admitted(domain(nil,nil),execute(slot,nil,nil)); {
+    have ok: execute(slot,nil,nil) == run.returned(result(sixty,nil,nil)) by {
+        have fit: unsigned.Fits(slot,iteration.eight,nil) by words.zero_le {x:capacity.capacity(slot,iteration.eight)};
+        have both: execute(slot,nil,nil) == run.returned(result(sixty,nil,nil)) &&
+            sum(result(sixty,nil,nil),nil,nil) == sixty by entry {x:nil,y:nil};
+        finish by logic.first_eq {a:execute(slot,nil,nil),b:run.returned(result(sixty,nil,nil)),
+            c:sum(result(sixty,nil,nil),nil,nil),d:sixty};
+    };
+    rewrite ok forward at goal;
+    finish by compute;
 }

@@ -1,49 +1,538 @@
+import bounds
 import coordinates
-import marks
+import odds
+import words
 
-def mask(t: Nat) -> Nat { shl(8,1,pos(t)) }
-// Keep the explicit quotient inside both folds. This lets conversion
-// compare the byte reads directly without expanding the eight digits.
-def seen(a: Bytes, t: Nat) -> Bool { bit_at(pos(t),a(quotient(t,16))) }
-def clear(a: Bytes, t: Nat) -> Bool { same(bit_zip(both,8,a(quotient(t,16)),mask(t)),0) }
-def paint(a: Bytes, j: Nat, i: Nat) -> Nat {
-    let b = quotient(j,16);
-    Choose(Nat,same(i,b),bit_zip(either_bit,8,a(b),mask(j)),a(i))
-}
-theorem clear_test(a: Bytes, t: Nat) -> clear(a,t) == neg(seen(a,t)) {
-    test_bit(8,a(quotient(t,16)),pos(t),pos_ok(t))
-}
-theorem hit_byte(a: Bytes, j: Nat, t: Nat, eq: Holds(same(addr(t),addr(j)))) ->
-    seen(paint(a,j),t) == Choose(Bool,same(pos(t),pos(j)),True,seen(a,t)) {
-    let b = quotient(j,16);
-    let v = bit_zip(either_bit,8,a(b),mask(j));
-    let e = choose_yes(Nat,same(quotient(t,16),b),v,a(quotient(t,16)),eq);
-    let hit = trans(cong(bit_at(pos(t)),e),set_bit(8,a(b),pos(j),pos(t),pos_ok(j),pos_ok(t)));
-    let read: seen(a,t) == bit_at(pos(t),a(b)) =
-        cong(bit_at(pos(t)),cong(a,same_eq(addr(t),b,eq)));
-    rw(read,hit)
-}
-theorem paint_here(a: Bytes, j: Nat) -> Holds(seen(paint(a,j),j)) {
-    trans(hit_byte(a,j,j,same_refl(addr(j))),
-        choose_yes(Bool,same(pos(j),pos(j)),True,seen(a,j),same_refl(pos(j))))
+// Work at an arbitrary byte i. The argument v is the byte read there.
+// A store changes it only at addr(j); a load observes it at addr(t).
+// In particular the framing law covers two different bits in one byte.
+fn mask(slot,t0) = words.shl(slot,bounds.eight,words.one,coordinates.pos(slot,t0));
+fn seen(slot,v,t0) = words.bit_at(slot,coordinates.pos(slot,t0),v);
+fn byte_clear(slot,inner,w,v,t0) = bounds.neg(words.band(slot,inner,w,v,mask(slot,t0)));
+fn clear(slot,inner,v,t0) = byte_clear(slot,inner,bounds.eight,v,t0);
+fn paint(slot,inner,v,j,i) = select(odds.diff(i,coordinates.addr(slot,j)),words.bor(slot,inner,bounds.eight,v,
+    mask(slot,j)),v);
+
+lemma clear_test(slot,inner,outer,v,t0)
+ensures clear(slot,inner,v,t0) == bounds.neg(seen(slot,v,t0)); {
+    finish by words.test_bit {w:bounds.eight,x:v,k:coordinates.pos(slot,t0)} where { h by coordinates.pos_ok; };
 }
 
-// Prove framing pointwise, including neighbors stored in the same byte.
-theorem paint_other(a: Bytes, j: Nat, t: Nat, oj: Odd(j), ot: Odd(t), diff: Fails(same(t,j))) ->
-    seen(paint(a,j),t) == seen(a,t) {
-    cases same(addr(t),addr(j)) {
-        True(eq) =>
-            let hit = hit_byte(a,j,t,eq);
-            cases same(pos(t),pos(j)) {
-                True(e) =>
-                    let same_t = same_location(t,j,ot,oj,same_eq(addr(t),addr(j),eq),same_eq(pos(t),pos(j),e));
-                    void(seen(paint(a,j),t) == seen(a,t),clash(same(t,j),eq_same(t,j,same_t),diff))
-                False(f) => trans(hit,choose_no(Bool,same(pos(t),pos(j)),True,seen(a,t),f))
-            }
-        False(miss) =>
-            let i = quotient(t,16);
-            let b = quotient(j,16);
-            let v = bit_zip(either_bit,8,a(b),mask(j));
-            cong(bit_at(pos(t)),choose_no(Nat,same(i,b),v,a(i),miss))
+lemma choose_here(x,y)
+ensures select(nil,x,y) == x; { finish by compute; }
+
+lemma hit_byte(slot,inner,outer,v,j,t0)
+requires eq: odds.diff(coordinates.addr(slot,t0),coordinates.addr(slot,j)) == nil;
+ensures seen(slot,paint(slot,inner,v,j,coordinates.addr(slot,t0)),t0) == select(words.same(coordinates.pos(slot,t0),
+    coordinates.pos(slot,j)),seen(slot,v,t0),words.one); {
+    rewrite eq forward at lhs;
+    rewrite choose_here {x:words.bor(slot,inner,bounds.eight,v,mask(slot,j)),y:v} forward at lhs;
+    finish by words.set_bit {w:bounds.eight,x:v,k:coordinates.pos(slot,j),i:coordinates.pos(slot,t0)} where { hi
+        by coordinates.pos_ok; hk by coordinates.pos_ok {t0:j}; };
+}
+
+lemma same_self(slot,inner,outer,i)
+ensures words.same(i,i) == words.one; {
+    induction i {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have e: words.same(i,i) == select(bounds.le(i,j),nil,bounds.neg(bounds.le(i,i))) by compute;
+            rewrite e forward at lhs;
+            rewrite bounds.le_refl {a:i} forward at lhs;
+            rewrite bounds.fail_le {a:i,b:j,x:nil,y:bounds.neg(nil)} forward at lhs where { h by {
+                rewrite bounds.drop_heads {a:j,b:j,x:nil,y:tag} forward at lhs;
+                finish by bounds.le_refl {a:j};
+            }; };
+            finish by compute;
+        }
     }
 }
+
+lemma paint_here(slot,inner,outer,v,j)
+ensures seen(slot,paint(slot,inner,v,j,coordinates.addr(slot,j)),j) == words.one; {
+    rewrite hit_byte {t0:j} forward at lhs where { eq by odds.self {x:coordinates.addr(slot,j)}; };
+    rewrite same_self {i:coordinates.pos(slot,j)} forward at lhs;
+    finish by compute;
+}
+
+// Characterize the one-hot comparison by equality of the two spine
+// lengths. The positive-index case subtracts one fewer predecessor.
+lemma direct_gap(slot,inner,outer,j,k)
+ensures select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil) == nil; {
+    have ok: bounds.Le(select(bounds.le(k,j),k,j),j) by {
+        rewrite bounds.upper_choice {c:bounds.le(k,j),a:k,b:j,k:j} forward at lhs;
+        rewrite bounds.le_refl {a:j} forward at lhs;
+        finish by bounds.clear {c:bounds.le(k,j)};
+    };
+    have u: bounds.neg(bounds.lt(j,j)) == nil by bounds.fail_lt {a:j,b:j,x:words.one,y:nil} where { h
+        by bounds.le_refl {a:j}; };
+    calc res {
+        from select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil);
+        == select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),bounds.neg(bounds.lt(j,j))) by congr using [u];
+        == bounds.neg(bounds.lt(j,select(bounds.le(k,j),k,j))) by {
+        rewrite bounds.guard_pair {c:bounds.le(k,j),b:words.inc(j),x:k,y:j} forward at rhs;
+        rewrite odds.neg_choice {r:bounds.le(k,j),x:bounds.lt(j,k),y:bounds.lt(j,j)} forward at rhs;
+        finish by refl;
+    };
+        == nil by bounds.fail_lt {a:j,b:select(bounds.le(k,j),k,j),x:words.one,y:nil};
+    }
+    finish by res;
+}
+
+lemma opposite_table(r,s,x)
+ensures select(select(r,nil,s),select(select(r,bounds.neg(s),nil),select(r,nil,x),nil),nil) == select(select(r,nil,s),
+    select(select(r,bounds.neg(s),nil),select(s,x,nil),nil),nil); {
+    induction r {
+        nil => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+        fork(label0,tail0) => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma reverse_order(slot,inner,outer,j,k,x)
+ensures select(bounds.le(k,j),nil,x) == select(bounds.lt(j,k),x,nil); {
+    have p: select(bounds.le(k,j),nil,bounds.lt(j,k)) == nil by odds.below {t0:j,b:k};
+    have q: select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil) == nil by direct_gap;
+    calc eq {
+        from select(bounds.le(k,j),nil,x);
+        == select(select(bounds.le(k,j),nil,bounds.lt(j,k)),select(select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil),
+            select(bounds.le(k,j),nil,x),nil),nil) by {
+        rewrite p forward at rhs;
+        rewrite q forward at rhs;
+        finish by compute;
+    };
+        == select(select(bounds.le(k,j),nil,bounds.lt(j,k)),select(select(bounds.le(k,j),bounds.neg(bounds.lt(j,k)),nil),
+            select(bounds.lt(j,k),x,nil),nil),nil) by opposite_table {r:bounds.le(k,j),s:bounds.lt(j,k)};
+        == select(bounds.lt(j,k),x,nil) by {
+        rewrite p forward at lhs;
+        rewrite q forward at lhs;
+        finish by compute;
+    };
+    }
+    finish by eq;
+}
+
+lemma head_flag(slot,inner,outer,h,j,k,x)
+ensures select(bounds.le(fork(h,j),k),x,nil) == select(bounds.lt(j,k),x,nil); {
+    induction k {
+        nil => { finish by compute; }
+        fork(a,u) => {
+            rewrite bounds.drop_heads {a:j,b:u,x:h,y:a} forward at lhs;
+            rewrite bounds.drop_heads {a:j,b:u,x:nil,y:a} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma neg_pair(r,s)
+ensures select(r,bounds.neg(s),nil) == bounds.neg(select(r,s,words.one)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma same_diff(slot,inner,outer,i,k)
+ensures words.same(i,k) == bounds.neg(odds.diff(i,k)); {
+    induction i {
+        nil => {
+            rewrite words.zero_le {x:k} forward at rhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have e: words.same(i,k) == select(bounds.le(k,j),nil,bounds.neg(bounds.le(k,i))) by compute;
+            rewrite e forward at lhs;
+            rewrite reverse_order {x:bounds.neg(bounds.le(k,i))} forward at lhs;
+            rewrite head_flag {h:tag,x:bounds.neg(bounds.le(k,i))} backward at lhs;
+            finish by neg_pair {r:bounds.le(i,k),s:bounds.le(k,i)};
+        }
+    }
+}
+
+// A nil address comparison and a nil bit comparison together imply
+// a nil input comparison. Rebuild the odd index before using equality.
+fn coord(slot,t0,j) = select(odds.diff(coordinates.addr(slot,t0),coordinates.addr(slot,j)),
+    odds.diff(coordinates.pos(slot,t0),coordinates.pos(slot,j)),words.one);
+
+lemma pair_guard(r,s,x,y)
+ensures select(select(r,s,words.one),x,y) == select(r,select(s,x,y),y); {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma take_left(r,x)
+ensures select(r,x,x) == x; {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma combine_at(r,s,x,y)
+ensures select(select(r,s,words.one),x,y) == select(select(r,s,words.one),select(r,x,y),y); {
+    induction r {
+        nil => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+        fork(label0,tail0) => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma combine_bit(r,s,x,y)
+ensures select(select(r,s,words.one),x,y) == select(select(r,s,words.one),select(s,x,y),y); {
+    induction r {
+        nil => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+        fork(label0,tail0) => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma merge_addr(slot,inner,outer,t0,j)
+ensures select(coord(slot,t0,j),words.nat(coordinates.addr(slot,t0)),words.nat(coordinates.addr(slot,j)))
+    == words.nat(coordinates.addr(slot,j)); {
+    rewrite combine_at {r:odds.diff(coordinates.addr(slot,t0),coordinates.addr(slot,j)),
+        s:odds.diff(coordinates.pos(slot,t0),coordinates.pos(slot,j)),x:words.nat(coordinates.addr(slot,t0)),
+        y:words.nat(coordinates.addr(slot,j))} forward at lhs;
+    rewrite odds.substitute {x:coordinates.addr(slot,t0),y:coordinates.addr(slot,j)} forward at lhs;
+    finish by take_left {r:coord(slot,t0,j),x:words.nat(coordinates.addr(slot,j))};
+}
+
+lemma merge_pos(slot,inner,outer,t0,j)
+ensures select(coord(slot,t0,j),words.nat(coordinates.pos(slot,t0)),words.nat(coordinates.pos(slot,j)))
+    == words.nat(coordinates.pos(slot,j)); {
+    rewrite combine_bit {r:odds.diff(coordinates.addr(slot,t0),coordinates.addr(slot,j)),
+        s:odds.diff(coordinates.pos(slot,t0),coordinates.pos(slot,j)),x:words.nat(coordinates.pos(slot,t0)),
+        y:words.nat(coordinates.pos(slot,j))} forward at lhs;
+    rewrite odds.substitute {x:coordinates.pos(slot,t0),y:coordinates.pos(slot,j)} forward at lhs;
+    finish by take_left {r:coord(slot,t0,j),x:words.nat(coordinates.pos(slot,j))};
+}
+
+lemma merge_location(slot,inner,outer,r,x,y,a,b)
+ensures coordinates.index_of(slot,select(r,x,y),select(r,a,b)) == select(r,coordinates.index_of(slot,x,a),
+    coordinates.index_of(slot,y,b)); {
+    induction r {
+        nil => {
+            have arm0: select(r,a,b) == a by compute;
+            rewrite arm0 forward at lhs;
+            have arm1: select(r,x,y) == x by compute;
+            rewrite arm1 forward at lhs;
+            have arm: select(r,coordinates.index_of(slot,x,a),coordinates.index_of(slot,y,b))
+                == coordinates.index_of(slot,x,a) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,a,b) == b by compute;
+            rewrite arm0 forward at lhs;
+            have arm1: select(r,x,y) == y by compute;
+            rewrite arm1 forward at lhs;
+            have arm: select(r,coordinates.index_of(slot,x,a),coordinates.index_of(slot,y,b))
+                == coordinates.index_of(slot,y,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma clean_location(slot,inner,outer,b,i)
+ensures coordinates.index_of(slot,words.nat(b),words.nat(i)) == coordinates.index_of(slot,b,i); {
+    rewrite words.mul_clean {a:bounds.sixteen} forward at lhs;
+    rewrite bounds.add_zero {n:i,b:words.nat(words.nat(i))} forward at lhs;
+    rewrite words.clean {n:i} forward at lhs;
+    finish by refl;
+}
+
+lemma merge_input(slot,inner,outer,t0,j)
+requires ot: odds.Odd(slot,t0);
+requires oj: odds.Odd(slot,j);
+ensures select(coord(slot,t0,j),words.nat(t0),words.nat(j)) == words.nat(j); {
+    rewrite coordinates.location backward at lhs;
+    rewrite coordinates.location {t0:j} backward at lhs;
+    rewrite clean_location {b:coordinates.addr(slot,t0),i:coordinates.pos(slot,t0)} backward at lhs;
+    rewrite clean_location {b:coordinates.addr(slot,j),i:coordinates.pos(slot,j)} backward at lhs;
+    rewrite merge_location {r:coord(slot,t0,j),x:words.nat(coordinates.addr(slot,t0)),
+        y:words.nat(coordinates.addr(slot,j)),a:words.nat(coordinates.pos(slot,t0)),b:words.nat(coordinates.pos(slot,
+        j))} backward at lhs;
+    rewrite merge_addr forward at lhs;
+    rewrite merge_pos forward at lhs;
+    rewrite clean_location {b:coordinates.addr(slot,j),i:coordinates.pos(slot,j)} forward at lhs;
+    finish by coordinates.location {t0:j};
+}
+
+lemma diff_choice(slot,inner,outer,r,x,y,b)
+ensures odds.diff(select(r,x,y),b) == select(r,odds.diff(x,b),odds.diff(y,b)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,odds.diff(x,b),odds.diff(y,b)) == odds.diff(x,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,odds.diff(x,b),odds.diff(y,b)) == odds.diff(y,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma nat_guard(slot,inner,outer,r,x,y)
+ensures select(words.nat(r),x,y) == select(r,x,y); {
+    induction r {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma diff_clean(slot,inner,outer,x,y)
+ensures bounds.neg(odds.diff(words.nat(x),words.nat(y))) == bounds.neg(odds.diff(x,y)); {
+    rewrite words.right_le {a:words.nat(x),b:y} forward at lhs;
+    rewrite words.right_le {a:words.nat(y),b:x} forward at lhs;
+    rewrite words.left_le {a:x,b:y} forward at lhs;
+    rewrite words.left_le {a:y,b:x} forward at lhs;
+    rewrite nat_guard {r:bounds.le(x,y),x:words.nat(bounds.le(y,x)),y:words.one} forward at lhs;
+    rewrite neg_pair {r:bounds.le(x,y),s:words.nat(bounds.le(y,x))} backward at lhs;
+    rewrite nat_guard {r:bounds.le(y,x),x:words.one,y:nil} forward at lhs;
+    finish by neg_pair {r:bounds.le(x,y),s:bounds.le(y,x)};
+}
+
+lemma coord_sound(slot,inner,outer,t0,j)
+requires ot: odds.Odd(slot,t0);
+requires oj: odds.Odd(slot,j);
+ensures select(coord(slot,t0,j),bounds.neg(odds.diff(t0,j)),words.one) == words.one; {
+    rewrite diff_clean {x:t0,y:j} backward at lhs;
+    have u: bounds.neg(odds.diff(words.nat(j),words.nat(j))) == words.one by {
+        rewrite odds.self {x:words.nat(j)} forward at lhs;
+        finish by compute;
+    };
+    calc res {
+        from select(coord(slot,t0,j),bounds.neg(odds.diff(words.nat(t0),words.nat(j))),words.one);
+        == select(coord(slot,t0,j),bounds.neg(odds.diff(words.nat(t0),words.nat(j))),bounds.neg(odds.diff(words.nat(j),
+            words.nat(j)))) by congr using [u];
+        == bounds.neg(odds.diff(select(coord(slot,t0,j),words.nat(t0),words.nat(j)),words.nat(j))) by {
+        rewrite diff_choice {r:coord(slot,t0,j),x:words.nat(t0),y:words.nat(j),b:words.nat(j)} forward at rhs;
+        rewrite odds.neg_choice {r:coord(slot,t0,j),x:odds.diff(words.nat(t0),words.nat(j)),y:odds.diff(words.nat(j),
+            words.nat(j))} forward at rhs;
+        finish by refl;
+    };
+        == words.one by {
+        rewrite merge_input forward at lhs;
+        finish by u;
+    };
+    }
+    finish by res;
+}
+
+lemma seen_choice(slot,inner,outer,r,x,y,t0)
+ensures seen(slot,select(r,x,y),t0) == select(r,seen(slot,x,t0),seen(slot,y,t0)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,seen(slot,x,t0),seen(slot,y,t0)) == seen(slot,x,t0) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,seen(slot,x,t0),seen(slot,y,t0)) == seen(slot,y,t0) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma reverse_bit(r,x)
+ensures select(bounds.neg(r),x,words.one) == select(r,words.one,x); {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma read_paint(slot,inner,outer,v,j,t0)
+ensures seen(slot,paint(slot,inner,v,j,coordinates.addr(slot,t0)),t0) == select(coord(slot,t0,j),words.one,seen(slot,
+    v,t0)); {
+    rewrite seen_choice {r:odds.diff(coordinates.addr(slot,t0),coordinates.addr(slot,j)),x:words.bor(slot,inner,
+        bounds.eight,v,mask(slot,j)),y:v} forward at lhs;
+    rewrite words.set_bit {w:bounds.eight,x:v,k:coordinates.pos(slot,j),i:coordinates.pos(slot,
+        t0)} forward at lhs where { hi by coordinates.pos_ok; hk by coordinates.pos_ok {t0:j}; };
+    rewrite same_diff {i:coordinates.pos(slot,t0),k:coordinates.pos(slot,j)} forward at lhs;
+    rewrite reverse_bit {r:odds.diff(coordinates.pos(slot,t0),coordinates.pos(slot,j)),x:seen(slot,v,t0)} forward at lhs;
+    rewrite pair_guard {r:odds.diff(coordinates.addr(slot,t0),coordinates.addr(slot,j)),
+        s:odds.diff(coordinates.pos(slot,t0),coordinates.pos(slot,j)),x:words.one,y:seen(slot,v,t0)} forward at rhs;
+    finish by refl;
+}
+
+lemma prune(r,x)
+ensures select(r,words.one,x) == select(select(r,nil,words.one),words.one,x); {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma paint_other(slot,inner,outer,v,j,t0)
+requires oj: odds.Odd(slot,j);
+requires ot: odds.Odd(slot,t0);
+requires neq: bounds.neg(odds.diff(t0,j)) == nil;
+ensures seen(slot,paint(slot,inner,v,j,coordinates.addr(slot,t0)),t0) == seen(slot,v,t0); {
+    have ok: select(coord(slot,t0,j),nil,words.one) == words.one by {
+        calc e {
+            from select(coord(slot,t0,j),nil,words.one);
+            == select(coord(slot,t0,j),bounds.neg(odds.diff(t0,j)),words.one) by congr using [neq];
+            == words.one by coord_sound;
+        }
+        finish by e;
+    };
+    rewrite read_paint forward at lhs;
+    rewrite prune {r:coord(slot,t0,j),x:seen(slot,v,t0)} forward at lhs;
+    rewrite ok forward at lhs;
+    finish by compute;
+}
+
+lemma coord_choice(slot,inner,outer,r,x,y,b)
+ensures coord(slot,select(r,x,y),b) == select(r,coord(slot,x,b),coord(slot,y,b)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,coord(slot,x,b),coord(slot,y,b)) == coord(slot,x,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,coord(slot,x,b),coord(slot,y,b)) == coord(slot,y,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma coord_clean(slot,inner,outer,t0,j)
+ensures coord(slot,words.nat(t0),j) == coord(slot,t0,j); {
+    rewrite bounds.divmod_spine {n:t0,d:bounds.sixteen} forward at lhs;
+    rewrite bounds.divmod_spine {n:t0,d:words.two} forward at lhs;
+    finish by refl;
+}
+
+lemma coord_self(slot,inner,outer,j)
+ensures coord(slot,j,j) == nil; {
+    rewrite odds.self {x:coordinates.addr(slot,j)} forward at lhs;
+    rewrite odds.self {x:coordinates.pos(slot,j)} forward at lhs;
+    finish by compute;
+}
+
+lemma coord_complete(slot,inner,outer,t0,j)
+ensures select(odds.diff(t0,j),coord(slot,t0,j),nil) == nil; {
+    have z: coord(slot,j,j) == nil by coord_self;
+    calc res {
+        from select(odds.diff(t0,j),coord(slot,t0,j),nil);
+        == select(odds.diff(t0,j),coord(slot,t0,j),coord(slot,j,j)) by congr using [z];
+        == coord(slot,select(odds.diff(t0,j),words.nat(t0),words.nat(j)),j) by {
+        rewrite coord_choice {r:odds.diff(t0,j),x:words.nat(t0),y:words.nat(j),b:j} forward at rhs;
+        rewrite coord_clean forward at rhs;
+        rewrite coord_clean {t0:j} forward at rhs;
+        finish by refl;
+    };
+        == nil by {
+        rewrite odds.substitute {x:t0,y:j} forward at lhs;
+        rewrite coord_clean {t0:j} forward at lhs;
+        finish by z;
+    };
+    }
+    finish by res;
+}
+
+lemma coord_table(r,s,x)
+ensures select(select(s,r,nil),select(select(r,bounds.neg(s),words.one),nil,select(r,words.one,x)),nil)
+    == select(select(s,r,nil),select(select(r,bounds.neg(s),words.one),nil,select(s,words.one,x)),nil); {
+    induction r {
+        nil => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+        fork(label0,tail0) => {
+            induction s {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma match_point(r,s,x)
+requires a: select(s,r,nil) == nil;
+requires b: select(r,bounds.neg(s),words.one) == words.one;
+ensures select(r,words.one,x) == select(s,words.one,x); {
+    calc equal {
+        from select(r,words.one,x);
+        == select(select(s,r,nil),select(select(r,bounds.neg(s),words.one),nil,select(r,words.one,x)),nil) by {
+        rewrite a forward at rhs;
+        rewrite b forward at rhs;
+        finish by compute;
+    };
+        == select(select(s,r,nil),select(select(r,bounds.neg(s),words.one),nil,select(s,words.one,x)),nil) by coord_table;
+        == select(s,words.one,x) by {
+        rewrite a forward at lhs;
+        rewrite b forward at lhs;
+        finish by compute;
+    };
+    }
+    finish by equal;
+}
+
+lemma paint_update(slot,inner,outer,v,j,t0)
+requires oj: odds.Odd(slot,j);
+requires ot: odds.Odd(slot,t0);
+ensures seen(slot,paint(slot,inner,v,j,coordinates.addr(slot,t0)),t0) == select(odds.diff(t0,j),words.one,seen(slot,v,
+    t0)); {
+    rewrite read_paint forward at lhs;
+    finish by match_point {r:coord(slot,t0,j),s:odds.diff(t0,j),x:seen(slot,v,t0)} where { a by coord_complete; b
+        by coord_sound; };
+}
+
+fn address(slot,t0) = coordinates.addr(slot,t0);
+fn offset(slot,t0) = coordinates.pos(slot,t0);
+
+lemma address_bound(slot,inner,t0) requires h: odds.Odd(slot,t0);
+requires cap: bounds.Small(slot,t0);
+ensures bounds.Lt(address(slot,t0),bounds.bytes(slot)); { finish by coordinates.addr_ok; }
+
+lemma offset_bound(slot,inner,t0) ensures bounds.Lt(offset(slot,t0),bounds.eight); { finish by coordinates.pos_ok; }

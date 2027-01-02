@@ -1,48 +1,74 @@
+import bounds
+import counting
 import odd_loop
+import packed_bits
 
-// Isolate the byte instructions before comparing the two runs. Keep
-// their operands explicit so conversion never unrolls eight symbolic
-// digits in the two nested loops. The kernel compares both run shapes.
-def ByteOp -> Type { Nat -> Nat -> Nat }
-def marking(op: ByteOp, n: Nat, outer: Candidates -> Run, s: Multiples, more: Multiples -> Run) -> Run {
-    let a = fst(s);
-    let c = fst(snd(s));
-    let p = fst(snd(snd(s)));
-    let j = snd(snd(snd(s)));
-    let b = quotient(j,16);
-    let updated = fn(i: Nat) => Choose(Nat,same(i,b),op(a(b),mask(j)),a(i));
-    branch(le(j,n),
-        guard(lt(0,16),access(j,guard(lt(addr(j),625000),guard(I64NatBool(2*p),guard(I64NatBool(j+2*p),
-            more(pair(updated,pair(c,pair(p,j+2*p))))))))),
-        advance_odd_run(a,c,p,outer))
-}
-def checking(read: ByteOp, write: ByteOp, n: Nat, k: Nat, s: Candidates, more: Candidates -> Run) -> Run {
-    let a = fst(s);
-    let c = fst(snd(s));
-    let p = snd(snd(s));
-    let bit = same(read(a(quotient(p,16)),mask(p)),0);
-    let start: Multiples = pair(a,pair(c+1,pair(p,p*p)));
-    let yes = guard(I64NatBool(c+1),guard(I64NatBool(p*p),visits(Multiples,marking(write,n,more),k,start)));
-    branch(le(p,n),access(p,branch(bit,yes,advance_odd_run(a,c,p,more))),returned(c))
-}
-def compiled(n: Nat, read: ByteOp, write: ByteOp, k: Nat) -> Run {
-    guard(I64NatBool(n),branch(lt(n,2),returned(0),
-        visits(Candidates,checking(read,write,n,k),k,pair(blank,pair(1,3)))))
+// A binary bit operation is its four-entry table. Read and write are
+// separate parameters of the compiled scan. Each instruction consumes
+// eight low digits; the equations expose the linked AND and OR steps.
+fn ByteOp(slot,inner,op,x,y) = bounds.bit_zip(slot,inner,op,bounds.eight,x,y);
+let read_op = bounds.both;
+let write_op = bounds.either;
+let seven = right(bounds.eight);
+fn tail_op(slot,inner,op,x,y) = bounds.bit_zip(slot,inner,op,seven,bounds.quotient(slot,x,bounds.two),
+    bounds.quotient(slot,y,bounds.two));
+
+lemma read_instruction(slot,inner,outer,x,y)
+ensures ByteOp(slot,inner,read_op,x,y) == bounds.digit(bounds.and_bit(bounds.remainder(slot,x,bounds.two),
+    bounds.remainder(slot,y,bounds.two)),tail_op(slot,inner,read_op,x,y)); {
+    have w: bounds.eight == bounds.inc(seven) by compute;
+    rewrite w forward at lhs;
+    finish by bounds.band_fold {w:seven};
 }
 
-// The two NatElim terms are the actual AND and OR instructions. Fold
-// them separately from the reference precondition and array size test.
-theorem agreement(n: Nat, hi: Small(n), left: Nat -> Run, h: Finite(Answer(n),left)) ->
-    EqualRuns(left,compiled(n,
-        NatElim(fn(_: Nat) => Nat -> Nat -> Nat,fn(_: Nat,_: Nat) => 0,
-            fn(j: Nat, more: (fn(_: Nat) => Nat -> Nat -> Nat)(j), x: Nat, y: Nat) =>
-                Choose(Nat,both(same(remainder(x,2),1),same(remainder(y,2),1)),
-                    Succ(more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),
-                    more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),8),
-        NatElim(fn(_: Nat) => Nat -> Nat -> Nat,fn(_: Nat,_: Nat) => 0,
-            fn(j: Nat, more: (fn(_: Nat) => Nat -> Nat -> Nat)(j), x: Nat, y: Nat) =>
-                Choose(Nat,Choose(Bool,same(remainder(y,2),1),True,same(remainder(x,2),1)),
-                    Succ(more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),
-                    more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),8))) {
-    rw(band_fold(8),bor_fold(8),substitute(prime_count(n),left,packed_run(n),h,packed_total(n,hi)))
+lemma write_instruction(slot,inner,outer,x,y)
+ensures ByteOp(slot,inner,write_op,x,y) == bounds.digit(bounds.either_bit(bounds.remainder(slot,x,bounds.two),
+    bounds.remainder(slot,y,bounds.two)),tail_op(slot,inner,write_op,x,y)); {
+    have w: bounds.eight == bounds.inc(seven) by compute;
+    rewrite w forward at lhs;
+    finish by bounds.bor_fold {w:seven};
+}
+
+// Project a store at j onto the address read at t. A row is visited
+// from p squared in steps of twice p, as in the strike recurrence.
+fn different(i,b) = select(bounds.le(i,b),bounds.le(b,i),bounds.one);
+fn marking(slot,inner,store_op,v,j,t0) = select(bounds.le(j,t0),select(different(packed_bits.address(slot,t0),
+    packed_bits.address(slot,j)),ByteOp(slot,inner,store_op,v,packed_bits.mask(slot,j)),v),v);
+fn checking(slot,inner,load_op,v,p) = bounds.neg(ByteOp(slot,inner,load_op,v,packed_bits.mask(slot,p)));
+fn mark_row(slot,inner,outer,store_op,v,k,m) = fold(m,v,cell,marking(slot,inner,store_op,right(right(cell)),
+    bounds.multiple(slot,k,right(fst(cell))),bounds.odd_at(m)));
+fn all_rows_at(slot,inner,outer,frame,store_op,m,k) = fold(k,nil,cell,mark_row(slot,inner,outer,store_op,
+    right(right(cell)),right(fst(cell)),m));
+fn prior_byte(slot,inner,outer,frame,depth,load_op,store_op,m,k) = fold(k,nil,cell,select(checking(slot,inner,load_op,
+    all_rows_at(slot,inner,outer,frame,store_op,right(fst(cell)),right(fst(cell))),bounds.odd_at(right(fst(cell)))),
+    right(right(cell)),mark_row(slot,inner,outer,store_op,right(right(cell)),right(fst(cell)),m)));
+fn linked_scan(slot,inner,outer,frame,depth,index,load_op,store_op,k) = fold(k,bounds.one,cell,select(checking(slot,
+    inner,load_op,prior_byte(slot,inner,outer,frame,depth,load_op,store_op,right(fst(cell)),right(fst(cell))),
+    bounds.odd_at(right(fst(cell)))),right(right(cell)),bounds.inc(right(right(cell)))));
+fn linked_count(slot,inner,outer,frame,depth,index,n,load_op,store_op) = select(bounds.le(bounds.two,n),
+    linked_scan(slot,inner,outer,frame,depth,index,load_op,store_op,odd_loop.visits_after_two(slot,
+    bounds.nat(right(right(n))))),nil);
+fn body(slot,inner,outer,frame,depth,index,n,load_op,store_op,k) = counting.observe(counting.packed_visits(slot,n),k,
+    linked_count(slot,inner,outer,frame,depth,index,n,load_op,store_op));
+fn compiled(slot,inner,outer,frame,depth,index,n,load_op,store_op,k) = counting.enter(slot,n,k,body(slot,inner,outer,
+    frame,depth,index,n,load_op,store_op,k));
+pred InRange(slot,n) = bounds.Small(slot,n);
+pred Covers(visits,k) = bounds.Le(visits,k);
+
+lemma linked(slot,inner,outer,frame,depth,index,marker,n)
+ensures linked_count(slot,inner,outer,frame,depth,index,n,read_op,write_op) == odd_loop.amount(slot,inner,outer,frame,
+    depth,index,n); { finish by refl; }
+
+lemma body_ok(slot,inner,outer,frame,depth,index,marker,n,k)
+requires enough: bounds.Le(counting.packed_visits(slot,n),k);
+ensures counting.Finite(slot,inner,outer,frame,n,body(slot,inner,outer,frame,depth,index,n,read_op,write_op,
+    k)); { finish by odd_loop.packed_body_ok; }
+
+lemma agreement(slot,inner,outer,frame,depth,index,marker,n,other)
+requires cap: bounds.Small(slot,n);
+requires ok: counting.Finite(slot,inner,outer,frame,n,other);
+ensures counting.EqualRuns(other,compiled(slot,inner,outer,frame,depth,index,n,read_op,write_op,
+    counting.packed_visits(slot,n))); {
+    finish by counting.compare {a:other,b:compiled(slot,inner,outer,frame,depth,index,n,read_op,write_op,
+        counting.packed_visits(slot,n))} where { y by odd_loop.packed_total; };
 }

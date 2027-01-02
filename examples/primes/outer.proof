@@ -1,57 +1,107 @@
-import row
+import bounds
+import million
+import counting
+import marks
+import crossing
+import scan
+import loops
 
-def Ready(n: Nat, a: Bytes, p: Nat) -> Type { And(Le(2,p),And(Cursor(p),Rows(n,p,a))) }
-def ready(n: Nat, s: Row) -> Type { Ready(n,fst(s),snd(s)) }
-def pending(n: Nat, s: Row) -> Nat { left(n,snd(s)) }
-def choose_row(n: Nat, a: Bytes, p: Nat, k: Nat, more: Row -> Run) -> Run {
-    guard(lt(p,1000001),branch(same(a(p),0),run_row(n,a,p,k,more),advance_row(a,p,more)))
+// The only observation of the completed array at candidate t is
+// marked[t]. A row starting beyond t makes no contribution there.
+fn clear(slot,inner,outer,frame,t0) = select(bounds.le(bounds.two,bounds.nat(t0)),
+    bounds.neg(scan.rows(slot,inner,outer,frame,t0,t0)),nil);
+fn add(slot,inner,outer,frame,c,t0) = bounds.bump(clear(slot,inner,outer,frame,t0),c);
+fn collect(slot,inner,outer,frame,depth,n) = fold(n,nil,cell,
+    add(slot,inner,outer,frame,right(right(cell)),bounds.inc(right(fst(cell)))));
+fn body(slot,inner,outer,frame,depth,n,k) = counting.observe(counting.trial_visits(n),k,
+    collect(slot,inner,outer,frame,depth,n));
+fn sieve_run(slot,inner,outer,frame,depth,n,k) =
+    counting.enter(slot,n,k,body(slot,inner,outer,frame,depth,n,k));
+
+lemma begin(slot,inner,outer,frame,depth,n,p,v,t0)
+requires h: bounds.Le(n,million.limit(slot)); requires go: bounds.Le(p,n); requires lo: bounds.Le(bounds.two,p);
+requires ready: marks.Rows(slot,inner,n,p,v,t0);
+ensures crossing.Partial(slot,inner,n,p,bounds.mul(slot,p,p),v,t0); {
+    finish by crossing.begin_row {p:p};
 }
-def sieve_step(n: Nat, k: Nat, s: Row, more: Row -> Run) -> Run {
-    let a = fst(s);
-    let p = snd(s);
-    guard(I64NatBool(p*p),branch(le(p*p,n),choose_row(n,a,p,k,more),collect(n,a,k)))
+lemma square_ok(slot,inner,n,p) requires h: bounds.Le(n,million.limit(slot)); requires go: bounds.Le(p,n);
+ensures bounds.I64Nat(slot,bounds.mul(slot,p,p)) && bounds.Lt(p,million.length(slot)) &&
+    bounds.I64Nat(slot,bounds.inc(p)) && bounds.Lt(bounds.left(n,bounds.inc(p)),bounds.left(n,p)); {
+    have cap: bounds.Small(slot,n) by million.small_domain;
+    have low: bounds.Small(slot,p) by bounds.smaller {i:p};
+    have square: bounds.I64Nat(slot,bounds.mul(slot,p,p)) by bounds.square_ok {i:p}
+        where { h by bounds.cursor {i:p}; };
+    have valid: bounds.Lt(p,million.length(slot)) by million.in_bounds {i:p};
+    have tick: bounds.I64Nat(slot,bounds.inc(p)) by bounds.increment_ok {i:p};
+    have rank: bounds.Lt(bounds.left(n,bounds.inc(p)),bounds.left(n,p)) by
+        bounds.decreases {i:p,j:bounds.inc(p)} where { step by bounds.next_lt {i:p}; };
+    rewrite square forward at goal;
+    rewrite valid forward at goal;
+    rewrite tick forward at goal;
+    rewrite rank forward at goal;
+    finish by compute;
 }
-theorem row_choice(n: Nat, a: Bytes, p: Nat, more: Row -> Run, h: Holds(D(n)),
-                   ok: Ready(n,a,p), go: Le(p,n), again: Next(n,p,more))
-    -> Returns(Answer(n),choose_row(n,a,p,Succ(Succ(n)),more)) {
-    let yes = run_row(n,a,p,Succ(Succ(n)),more);
-    let no = advance_row(a,p,more);
-    let rows = snd(snd(ok));
-    visit_guard(Answer(n),lt(p,1000001),branch(same(a(p),0),yes,no),in_bounds(n,p,h,go),
-        visit_branch(Answer(n),same(a(p),0),yes,no,
-            fn(_) => mark_total(n,a,p,more,h,go,fst(ok),fst(snd(ok)),rows,again),
-            fn(nz) => next_row(n,a,p,more,small_domain(n,h),go,again,skip_row(n,p,a,go,rows,nz))))
+lemma retire(slot,inner,outer,frame,depth,n,p,j,v,t0)
+requires done: bounds.Lt(n,j); requires crossed: crossing.Partial(slot,inner,n,p,j,v,t0);
+requires stop: bounds.Lt(n,bounds.mul(slot,bounds.inc(p),bounds.inc(p)));
+ensures marks.Complete(slot,inner,outer,n,v,t0); {
+    finish by marks.all_rows {p:bounds.inc(p)} where { h by crossing.end_row; };
 }
-theorem sieve_progress(n: Nat, h: Holds(D(n))) ->
-    Progress(Row,ready(n),pending(n),Answer(n),sieve_step(n,Succ(Succ(n)))) {
-    fn(s,more,ok,resume) =>
-    let a = fst(s);
-    let p = snd(s);
-    let k = Succ(Succ(n));
-    let yes = choose_row(n,a,p,k,more);
-    let no = collect(n,a,k);
-    visit_guard(Answer(n),I64NatBool(p*p),branch(le(p*p,n),yes,no),square_ok(p,fst(snd(ok))),
-        visit_branch(Answer(n),le(p*p,n),yes,no,
-            fn(test) =>
-                let go = le_trans(p,p*p,n,square_lower(p,fst(ok)),test);
-                let lo = le_trans(2,p,p+1,fst(ok),le_add(p,1));
-                let bound = next_cursor(p,smaller(p,n,go,small_domain(n,h)));
-                row_choice(n,a,p,more,h,ok,go,fn(b,rows) =>
-                    resume(pair(b,p+1),pair(lo,pair(bound,rows)),decreases(n,p,p+1,go,next_lt(p)))),
-            fn(stop) => scan_total(n,h,a,all_rows(n,p,a,not_le(p*p,n,stop),snd(snd(ok))))))
+lemma collect_next(slot,inner,outer,frame,depth,index,n,label)
+ensures collect(slot,inner,outer,frame,depth,fork(label,n)) ==
+    add(slot,inner,outer,frame,collect(slot,inner,outer,frame,depth,n),bounds.inc(n)); {
+    have idx: right(fst(fork(fork(label,n),fork(collect(slot,inner,outer,frame,depth,label),
+        collect(slot,inner,outer,frame,depth,n))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(collect(slot,inner,outer,frame,depth,label),
+        collect(slot,inner,outer,frame,depth,n))))) == collect(slot,inner,outer,frame,depth,n) by compute;
+    have step: collect(slot,inner,outer,frame,depth,fork(label,n)) ==
+        add(slot,inner,outer,frame,right(right(fork(fork(label,n),fork(collect(slot,inner,outer,frame,depth,label),
+            collect(slot,inner,outer,frame,depth,n))))),bounds.inc(right(fst(fork(fork(label,n),
+            fork(collect(slot,inner,outer,frame,depth,label),collect(slot,inner,outer,frame,depth,n))))))) by compute;
+    rewrite step forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
 }
-// The attachment rewrites the constant length comparison with same_refl.
-// The remaining conversion therefore never evaluates a million successors.
-def sieve_run(n: Nat, k: Nat) -> Run {
-    guard(I64NatBool(n),branch(True,visits(Row,sieve_step(n,k),k,pair(blank,2)),fault))
+lemma read(slot,inner,outer,frame,depth,t0)
+ensures clear(slot,inner,outer,frame,t0) == counting.prime(slot,inner,outer,t0); {
+    rewrite scan.read_mark forward at lhs;
+    finish by refl;
 }
-theorem sieve_total(n: Nat) -> Terminates(D(n),Answer(n),sieve_run(n)) {
-    fn(h) =>
-    let k = Succ(Succ(n));
-    let start: Row = pair(blank,2);
-    let step = sieve_step(n,k);
-    let init: ready(n,start) = pair(refl,pair(num_le(2,10000001),no_rows(n)));
-    let ok = loop_bound(Row,ready(n),pending(n),Answer(n),step,sieve_progress(n,h),
-        Succ(n),start,init,sub_bound(2,Succ(n)));
-    pair(k,visit_guard(Answer(n),I64NatBool(n),visits(Row,step,k,start),input_ok(n,small_domain(n,h)),ok))
+lemma scan_total(slot,inner,outer,frame,depth,index,n)
+ensures collect(slot,inner,outer,frame,depth,n) == million.pi(slot,inner,outer,frame,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite collect_next {label:tag,n:j} forward at lhs;
+            rewrite read {t0:bounds.inc(j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            have eq: bounds.nat(n) == bounds.nat(bounds.inc(j)) by compute;
+            rewrite eq forward at rhs;
+            rewrite counting.step {t0:bounds.inc(j)} forward at rhs;
+            have prev: right(bounds.inc(j)) == j by compute;
+            rewrite prev forward at rhs;
+            finish by refl;
+        }
+    }
+}
+lemma sieve_total(slot,inner,outer,frame,depth,index,n)
+requires h: bounds.Le(n,million.limit(slot));
+ensures counting.Finite(slot,inner,outer,frame,n,sieve_run(slot,inner,outer,frame,depth,n,counting.fuel(n))); {
+    finish by counting.entry_guard {k:counting.fuel(n),r:body(slot,inner,outer,frame,depth,n,counting.fuel(n))}
+        where { cap by million.small_domain;
+            ok by counting.bounded {visits:counting.trial_visits(n),k:counting.fuel(n),
+                x:collect(slot,inner,outer,frame,depth,n)} where { enough by counting.trial_bound; eq by scan_total; };
+        };
+}
+lemma live(slot,inner,outer,frame,depth,index)
+ensures loops.Live(million.D(slot,million.six),sieve_run(slot,inner,outer,frame,depth,million.six,
+    counting.fuel(million.six))); {
+    have ok: counting.Finite(slot,inner,outer,frame,million.six,
+        sieve_run(slot,inner,outer,frame,depth,million.six,counting.fuel(million.six)))
+        by sieve_total {n:million.six} where { h by million.six_fits; };
+    rewrite million.domain forward at goal;
+    finish by loops.loop_live {d:bounds.one,p:counting.Answer(slot,inner,outer,frame,million.six),
+        r:sieve_run(slot,inner,outer,frame,depth,million.six,counting.fuel(million.six))}
+        where { ok by { rewrite ok forward at lhs; finish by compute; }; };
 }

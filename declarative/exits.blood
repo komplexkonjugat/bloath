@@ -11,6 +11,8 @@ priv struct Head {
 }
 
 priv struct ExitProof {
+    columns: bool = false
+    order: BitOrder = BitOrder {}
     whole: bool = true
     factor: bool = true
     factored: bool = false
@@ -55,6 +57,12 @@ priv fn ExitProof.step(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Op
         return .Some(h)
     }
     if n.op is 3 | 4 {
+        if p.columns && c.node(n.a).op == 6 && ctx == c.d.add(.Top) &&
+           c.progress_field(n.a,n.op == 3) is .Some(change) {
+            let h = p.head(mut c,ctx,c.conclusion(change).b) ?? return .None
+            h.change = c.trans(change,h.change)
+            return .Some(h)
+        }
         // A projection of a free input has no constructor reduction.
         let root = c.node(n.a)
         while root.op is 3 | 4 { root = c.node(root.a) }
@@ -113,6 +121,11 @@ priv fn ExitProof.compare(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32, y:
         let left = p.compare(mut c,ctx,l.a,r.a) ?? return .None
         let right = p.compare(mut c,ctx,l.b,r.b) ?? return .None
         c.pair_eq(left,right)
+    } else if p.columns {
+        let left = p.order.column(mut c,a.value) ?? return .None
+        let right = p.order.column(mut c,b.value) ?? return .None
+        let back = c.reverse_eq(right)
+        c.trans(left,back)
     } else if p.factor && l.op == 5 && r.op == 5 && l.a == r.a && (l.b == r.b || l.c == r.c) {
         // Identical fast path: prove the delta once and put it back
         // under the common selector by congruence. A delta which needs
@@ -146,10 +159,14 @@ priv fn ExitProof.compare(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32, y:
     .Some(i)
 }
 
-fn Checker.exits(mut c: Checker, claim: u32) -> Option<u16> {
+fn Checker.exits(mut c: Checker, claim: u32, columns: bool = false) -> Option<u16> {
     let eq = c.node(claim)
     if eq.op != 9 { return .None }
     let top = c.d.add(.Top)
+    if columns {
+        let proof = ExitProof { columns }
+        return proof.compare(mut c,top,eq.a,eq.b)
+    }
     let start = c.s.proof.facts.len()
     let size = c.d.nodes.len()
     let factor = true

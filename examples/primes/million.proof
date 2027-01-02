@@ -1,23 +1,59 @@
-import machine
+import bounds
+import product
+import counting
+import primes
 
-def D(n: Nat) -> Bool { le(n,1000000) }
+// 8 * 5^6 = 125000. Eight such blocks give the inclusive sieve limit.
+fn block(slot) = bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+    bounds.scale(slot,bounds.scale(slot,bounds.eight))))));
+fn limit(slot) = bounds.mul(slot,bounds.eight,block(slot));
+fn length(slot) = bounds.inc(limit(slot));
+fn D(slot,n) = bounds.neg(bounds.le(n,limit(slot)));
+fn pi(slot,inner,outer,frame,n) = counting.count(slot,inner,outer,frame,n);
+let six = bounds.inc(bounds.five);
 
-// For t = k+1, the k values 2..t are exactly the allowed factors.
-// The two inner folds compute an existential over all ordered pairs.
-def pi(n: Nat) -> Nat {
-    induction n {
-        Zero => 0
-        Succ(k,total) =>
-            let composite: Bool = induction k {
-                Zero => False
-                Succ(i,seen) =>
-                    let row: Bool = induction k {
-                        Zero => False
-                        Succ(j,found) =>
-                            Choose(Bool,same(Succ(k),Succ(Succ(i))*Succ(Succ(j))),True,found)
-                    };
-                    Choose(Bool,row,True,seen)
-            };
-            Choose(Nat,both(le(2,Succ(k)),neg(composite)),Succ(total),total)
-    }
+lemma larger(slot,inner,x,m) requires pos: bounds.Lt(nil,m);
+ensures bounds.Le(x,bounds.mul(slot,m,x)); {
+    rewrite bounds.mul_comm {a:m,b:x} forward at lhs;
+    finish by primes.below_product {d:x,q:m};
+}
+lemma times_five(slot,inner,x) requires h: bounds.Le(bounds.eight,x);
+ensures bounds.Le(bounds.eight,bounds.scale(slot,x)); {
+    finish by bounds.le_trans {a:bounds.eight,b:x,c:bounds.scale(slot,x)}
+        where { bc by larger {m:bounds.five}; };
+}
+lemma block_size(slot,inner) ensures bounds.Le(bounds.eight,block(slot)); {
+    have a: bounds.Le(bounds.eight,bounds.scale(slot,bounds.eight)) by times_five {x:bounds.eight};
+    have b: bounds.Le(bounds.eight,bounds.scale(slot,bounds.scale(slot,bounds.eight)))
+        by times_five {x:bounds.scale(slot,bounds.eight)};
+    have c: bounds.Le(bounds.eight,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.eight))))
+        by times_five {x:bounds.scale(slot,bounds.scale(slot,bounds.eight))};
+    have d: bounds.Le(bounds.eight,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.eight)))))
+        by times_five {x:bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.eight)))};
+    have e: bounds.Le(bounds.eight,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+        bounds.scale(slot,bounds.eight)))))) by times_five {x:bounds.scale(slot,bounds.scale(slot,
+            bounds.scale(slot,bounds.scale(slot,bounds.eight))))};
+    finish by times_five {x:bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+        bounds.scale(slot,bounds.eight)))))};
+}
+lemma six_fits(slot,inner) ensures bounds.Le(six,limit(slot)); {
+    have h: bounds.Le(bounds.eight,limit(slot)) by bounds.le_trans {a:bounds.eight,b:block(slot),c:limit(slot)}
+        where { ab by block_size; bc by larger {x:block(slot),m:bounds.eight}; };
+    finish by bounds.le_trans {a:six,b:bounds.eight,c:limit(slot)};
+}
+lemma domain(slot,inner) ensures D(slot,six) == bounds.one; {
+    rewrite six_fits forward at lhs;
+    finish by compute;
+}
+lemma small_domain(slot,inner,n) requires h: bounds.Le(n,limit(slot));
+ensures bounds.Small(slot,n); {
+    have hi: bounds.Le(limit(slot),bounds.limit(slot)) by
+        product.mul_mono {a:bounds.eight,b:block(slot),c:bounds.sixteen,d:bounds.bytes(slot)}
+        where { bd by larger {x:block(slot),m:bounds.five}; };
+    finish by bounds.le_trans {a:n,b:limit(slot),c:bounds.limit(slot)};
+}
+lemma in_bounds(slot,inner,i,n) requires h: bounds.Le(n,limit(slot)); requires inside: bounds.Le(i,n);
+ensures bounds.Lt(i,length(slot)); {
+    rewrite bounds.drop {x:i,y:limit(slot)} forward at lhs;
+    finish by bounds.le_trans {a:i,b:n,c:limit(slot)};
 }

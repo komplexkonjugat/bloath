@@ -1,9 +1,21 @@
-import views
+import count_inv
+import sequences
+import run
+import order
+import inputs
 
-// Count by filtering the list. Neither order nor uniqueness is assumed.
-def FitsCount(xs: List<Nat>, key: Nat) -> Bool { le(length(Nat,xs),capacity(32)) }
-def Size(xs: List<Nat>, key: Nat) -> Nat { length(Nat,xs) }
-def Always(xs: List<Nat>, key: Nat) -> Bool { True }
-def CountLT(xs: List<Nat>, key: Nat) -> Nat {
-    length(Nat,filter(Nat,fn(x) => lt(x,key),xs))
+fn FitsCount(slot,xs,key) = run.neg(count_inv.FitsCount(slot,xs));
+fn Size(xs,key) = sequences.length(xs);
+fn Always(xs,key) = run.yes;
+fn CountLT(slot,xs,key) = count_inv.CountLT(slot,xs,key);
+
+lemma domain(slot,inner) ensures inputs.Key(slot,inputs.sample,inputs.two) &&
+    inputs.word(slot,inputs.one) == nil && FitsCount(slot,inputs.sample,inputs.two) == run.yes &&
+    Always(inputs.sample,inputs.two) == run.yes; {
+    rewrite inputs.short {xs:inputs.sample} forward at goal;
+    rewrite inputs.small {x:inputs.two} forward at goal;
+    rewrite inputs.small {x:inputs.one} forward at goal;
+    rewrite inputs.small {x:sequences.length(inputs.sample)} forward at goal;
+    finish by compute;
 }
+lemma expected(slot,inner) ensures CountLT(slot,inputs.sample,inputs.two) == inputs.one; { finish by compute; }

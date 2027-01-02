@@ -1,45 +1,95 @@
-import spec
+import slice_search
+import linear
+import sequences
+import addition
+import order
+import logic
+import iteration
+import unsigned
 
-// Characterize a Boolean test of sortedness by the library's Chain.
-def identity_key(x: Nat) -> Nat { x }
-theorem chain_from(xs: List<Nat>) ->
-    forall(t: Nat) -> Holds(ordered(xs,t)) -> Chain(Nat,identity_key,xs,t) {
-    induction xs {
-        Empty => fn(_,_) => refl
-        Link(x,ys,ih) => fn(t,h) => pair(both_left(le(t,x),ordered(ys,x),h),
-            ih(x,both_right(le(t,x),ordered(ys,x),h)))
-    }
+fn identity_key(x) = x;
+fn read32(xs,i) = left(linear.drop(i,xs));
+fn item(xs,i) = slice_search.cell(identity_key(read32(xs,i)));
+fn tail(xs,i) = slice_search.records(right(linear.drop(i,xs)));
+fn cut(slot,inner,xs,p) = linear.linear(slot,inner,p,slice_search.records(xs));
+fn test(slot,xs,p,i) = linear.test(slot,p,item(xs,i));
+pred Down(slot,inner,outer,xs,p) = linear.downward(slot,inner,outer,p,slice_search.records(xs)) == nil;
+pred Ordered(slot,inner,outer,xs,p) = linear.ordered(slot,inner,outer,p,slice_search.records(xs)) == nil;
+pred Partition(slot,inner,xs,p) = linear.Partition(slot,inner,p,slice_search.records(xs),cut(slot,inner,xs,p));
+
+lemma chain_from(slot,inner,xs,t) requires h: logic.Holds(slice_search.ordered(slot,xs,t));
+ensures sequences.Chain(slot,t,slice_search.records(xs)) == nil; {
+    finish by iteration.from_neg {b:sequences.Chain(slot,t,slice_search.records(xs))};
 }
 
-// Linear search partitions a sorted list for any downward-closed test.
-// At an arbitrary valid index, a passing test therefore witnesses an
-// element strictly before the cut and a failing one at or beyond it.
-def cut(xs: List<Nat>, p: Nat -> Bool) -> Nat { linear(Nat,p,xs) }
-theorem split_at(xs: List<Nat>, p: Nat -> Bool, down: Down(Nat,identity_key,p),
-                 sorted: Holds(ordered(xs,0))) -> Partition(Nat,p,xs,cut(xs,p)) {
-    linear_partition(Nat,identity_key,p,down,xs,chain_from(xs,0,sorted))
+lemma ordered(slot,inner,outer,work,xs,p) requires down: Down(slot,inner,outer,xs,p);
+requires sorted: logic.Holds(slice_search.ordered(slot,xs,nil));
+ensures Ordered(slot,inner,outer,xs,p); {
+    finish by linear.ordered_from_down {xs:slice_search.records(xs)} where {
+        sorted by sequences.sorted_from {xs:slice_search.records(xs),t:nil} where { h by chain_from {t:nil}; };
+    };
 }
-theorem passes(xs: List<Nat>, p: Nat -> Bool, i: Nat, h: Lt(i,length(Nat,xs)),
-               ok: Partition(Nat,p,xs,cut(xs,p)), pass: Holds(p(read32(xs,i)))) ->
-    Lt(i,cut(xs,p)) {
-    let n = cut(xs,p);
-    cases lt(i,n) {
-        True(t) => t
-        False(f) =>
-            let fail = at_after(Nat,fn(x) => Fails(p(x)),n,xs,i,read32(xs,i),
-                not_lt(i,n,f),read_at(i,xs,h),snd(snd(ok)));
-            void(Lt(i,n),clash(p(read32(xs,i)),pass,fail))
-    }
+lemma split_at(slot,inner,outer,work,xs,p) requires down: Down(slot,inner,outer,xs,p);
+requires sorted: logic.Holds(slice_search.ordered(slot,xs,nil));
+ensures Partition(slot,inner,xs,p); {
+    finish by linear.linear_partition {xs:slice_search.records(xs)} where {
+        downwards by ordered;
+    };
 }
-theorem fails_at(xs: List<Nat>, p: Nat -> Bool, i: Nat, h: Lt(i,length(Nat,xs)),
-                 ok: Partition(Nat,p,xs,cut(xs,p)), fail: Fails(p(read32(xs,i)))) ->
-    Le(cut(xs,p),i) {
-    let n = cut(xs,p);
-    cases lt(i,n) {
-        True(t) =>
-            let pass = at_before(Nat,fn(x) => Holds(p(x)),n,xs,i,read32(xs,i),
-                t,read_at(i,xs,h),fst(snd(ok)));
-            void(Le(n,i),clash(p(read32(xs,i)),pass,fail))
-        False(f) => not_lt(i,n,f)
-    }
+
+lemma at_index(slot,inner,xs,i) requires h: order.Lt(i,sequences.length(xs));
+ensures linear.drop(i,slice_search.records(xs)) == fork(item(xs,i),tail(xs,i)); {
+    have a: order.Lt(i,xs) by {
+        rewrite iteration.canonical_index {n:fork(nil,i),i:xs} backward at lhs;
+        finish by h;
+    };
+    have pos: order.Lt(nil,linear.drop(i,xs)) by unsigned.positive_difference {a:i,b:xs};
+    rewrite slice_search.suffix forward at lhs;
+    rewrite unsigned.unpack {n:linear.drop(i,xs)} forward at lhs;
+    finish by slice_search.link {x:read32(xs,i),xs:right(linear.drop(i,xs))};
+}
+
+fn before(slot,xs,i) = linear.take(slot,i,slice_search.records(xs));
+lemma decompose(slot,inner,xs,i) requires h: order.Lt(i,sequences.length(xs));
+ensures sequences.join(before(slot,xs,i),fork(item(xs,i),tail(xs,i))) == slice_search.records(xs); {
+    rewrite at_index backward at lhs;
+    finish by linear.take_drop {n:i,xs:slice_search.records(xs)};
+}
+lemma width(slot,inner,xs,i) requires h: order.Lt(i,sequences.length(xs));
+ensures sequences.length(before(slot,xs,i)) == sequences.length(i); {
+    finish by linear.take_length {n:i,xs:slice_search.records(xs)} where {
+        h by { rewrite slice_search.size forward at lhs; finish by order.weaken {a:i,b:sequences.length(xs)}; };
+    };
+}
+
+lemma passes(slot,inner,outer,work,xs,p,i) requires h: order.Lt(i,sequences.length(xs));
+requires ok: Ordered(slot,inner,outer,xs,p); requires pass: linear.neg(test(slot,xs,p,i)) == nil;
+ensures order.Lt(i,cut(slot,inner,xs,p)); {
+    have eq: cut(slot,inner,xs,p) ==
+        addition.add(fork(nil,sequences.length(i)),linear.linear(slot,inner,p,tail(xs,i))) by {
+        rewrite decompose backward at lhs;
+        rewrite linear.linear_right {l:before(slot,xs,i),x:item(xs,i),r:tail(xs,i)} forward at lhs
+            where { downwards by { rewrite decompose forward at lhs; finish by ok; }; };
+        rewrite width forward at lhs;
+        finish by refl;
+    };
+    rewrite eq forward at lhs;
+    finish by order.le_trans {a:fork(nil,i),b:fork(nil,sequences.length(i)),
+        c:addition.add(fork(nil,sequences.length(i)),linear.linear(slot,inner,p,tail(xs,i)))} where {
+        ab by {
+            rewrite order.drop_heads {a:i,b:sequences.length(i),x:nil,y:nil} forward at lhs;
+            finish by order.le_add {a:i,b:nil};
+        };
+        bc by order.le_add {a:fork(nil,sequences.length(i)),b:linear.linear(slot,inner,p,tail(xs,i))};
+    };
+}
+
+lemma fails_at(slot,inner,outer,xs,p,i) requires h: order.Lt(i,sequences.length(xs));
+requires fail: test(slot,xs,p,i) == nil;
+ensures order.Le(cut(slot,inner,xs,p),i); {
+    rewrite decompose backward at lhs;
+    rewrite linear.linear_left {l:before(slot,xs,i),x:item(xs,i),r:tail(xs,i)} forward at lhs;
+    rewrite iteration.canonical_index {n:linear.linear(slot,inner,p,before(slot,xs,i))} backward at lhs;
+    rewrite width backward at lhs;
+    finish by linear.linear_fits {xs:before(slot,xs,i)};
 }

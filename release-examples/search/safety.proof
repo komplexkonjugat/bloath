@@ -1,68 +1,193 @@
-import views
 import replace
+import order
+import sequences
+import run
+import unsigned
+import iteration
+import loops
 
-// The narrowed high bound need not equal the original length. It is
-// always a represented index bound, and never exceeds that length.
-theorem initial(n: Nat) -> And(Le(narrow32(n),n),machine.Fits(32,narrow32(n))) {
-    let m = capacity(32);
-    cases le(n,m) {
-        True(fit) => rw(narrow_exact(n,fit),pair(le_refl(n),fit))
-        False(big) =>
-            let r = remainder(n,Succ(m));
-            let small: Le(r,m) = remainder_lt(n,Succ(m),refl);
-            let bound = le_trans(r,m,n,small,weaken(m,n,not_le(n,m,big)));
-            let wrap: narrow32(n) == r = choose_no(Nat,le(n,m),n,r,big);
-            rw(wrap,pair(bound,small))
+fn inc(i) = fork(nil,i);
+fn Range(a,b) = fork(a,b);
+fn distance(s) = replace.gap(right(s),left(s));
+fn issue(slot,n,s) = iteration.all(order.le(right(s),n),order.le(right(s),replace.limit(slot)));
+pred Safe(slot,n,s) = issue(slot,n,s) == nil;
+
+// Narrowing a large length is allowed to change it. Even in that
+// case every probe is bounded by the original slice length.
+lemma rem_bound(slot,inner,n,d) ensures order.Le(unsigned.remainder(slot,n,d),n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite order.drop_heads {a:unsigned.remainder(slot,n,d),b:n,x:nil,y:nil} backward at lhs;
+            rewrite unsigned.divmod_step {n:r} forward at lhs;
+            rewrite unsigned.remainder_choice {r:order.lt(inc(unsigned.remainder(slot,r,d)),d),
+                x:unsigned.quotient(slot,r,d),y:inc(unsigned.quotient(slot,r,d)),z:inc(unsigned.remainder(slot,r,d)),d:inc(n)}
+                forward at lhs;
+            rewrite order.drop_heads {a:inc(unsigned.remainder(slot,r,d)),b:n,x:nil,y:nil} forward at lhs;
+            rewrite order.drop_heads {a:unsigned.remainder(slot,r,d),b:r,x:nil,y:x} forward at lhs;
+            rewrite order.drop_heads {a:nil,b:n,x:nil,y:nil} forward at lhs;
+            rewrite sequences.zero_le {b:n} forward at lhs;
+            rewrite r_ih forward at lhs;
+            finish by order.constant_select {x:order.lt(inc(unsigned.remainder(slot,r,d)),d),y:nil};
+        }
     }
 }
+lemma choose(slot,c,x,y,z)
+ensures order.le(select(c,x,y),z) == select(c,order.le(x,z),order.le(y,z)); {
+    induction c {
+        nil => {
+            have a: select(c,x,y) == x by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+        fork(u,v) => {
+            have b: select(c,x,y) == y by compute;
+            rewrite b forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma initial(slot,inner,n)
+ensures order.Le(replace.narrow32(slot,n),n) && replace.Fits(slot,replace.narrow32(slot,n)); {
+    have a: order.Le(replace.narrow32(slot,n),n) by {
+        rewrite choose {c:order.le(n,replace.limit(slot)),x:n,y:unsigned.remainder(slot,n,inc(replace.limit(slot))),z:n}
+            forward at lhs;
+        rewrite rem_bound {d:inc(replace.limit(slot))} forward at lhs;
+        rewrite order.le_refl {a:n} forward at lhs;
+        finish by order.constant_select {x:order.le(n,replace.limit(slot)),y:nil};
+    };
+    have b: order.Le(unsigned.remainder(slot,n,inc(replace.limit(slot))),replace.limit(slot)) by {
+        rewrite order.drop_heads {a:unsigned.remainder(slot,n,inc(replace.limit(slot))),b:replace.limit(slot),x:nil,y:nil}
+            backward at lhs;
+        finish by unsigned.remainder_lt {d:inc(replace.limit(slot))} where {
+            nz by {
+                rewrite order.drop_heads {a:nil,b:replace.limit(slot),x:nil,y:nil} forward at lhs;
+                finish by sequences.zero_le {b:replace.limit(slot)};
+            };
+        };
+    };
+    have fit: replace.Fits(slot,replace.narrow32(slot,n)) by {
+        rewrite choose {c:order.le(n,replace.limit(slot)),x:n,y:unsigned.remainder(slot,n,inc(replace.limit(slot))),
+            z:replace.limit(slot)} forward at lhs;
+        rewrite b forward at lhs;
+        finish by unsigned.zero_test {r:order.le(n,replace.limit(slot))};
+    };
+    finish by congr using [a,fit];
+}
 
-def Range -> Type { And(Nat,Nat) }
-def distance(s: Range) -> Nat { sub(snd(s),fst(s)) }
-def Safe(n: Nat, s: Range) -> Type {
-    And(Le(snd(s),n),machine.Fits(32,snd(s)))
+fn low(s,m) = Range(left(s),m);
+fn high(s,m) = Range(inc(m),right(s));
+fn test(xs,key,m) = order.lt(left(order.le(xs,m)),key);
+fn choose_next(slot,xs,key,s,more,m) = select(test(xs,key,m),
+    select(order.le(inc(m),replace.limit(slot)),loops.resume_at(more,high(s,m)),run.fault),
+    loops.resume_at(more,low(s,m)));
+fn safe_probe(slot,xs,key,s,more,m) = select(order.lt(m,sequences.length(xs)),
+    choose_next(slot,xs,key,s,more,m),run.fault);
+fn step(slot,f,xs,key,s,more) = select(order.lt(left(s),right(s)),
+    replace.guarded(slot,f,left(s),right(s),safe_probe(slot,xs,key,s,more,replace.index(slot,f,left(s),right(s)))),
+    run.returned(left(s)));
+
+// Resume is a pointwise obligation at each actual child. It imposes
+// no condition at other states, or at the current rank.
+pred Resume(slot,n,s,more,t) = select(issue(slot,n,t),
+    select(order.lt(distance(t),distance(s)),run.normal(loops.resume_at(more,t)),run.yes),run.yes) == run.yes;
+lemma use_resume(slot,inner,outer,frame,n,s,more,t) requires ok: Resume(slot,n,s,more,t);
+requires inv: Safe(slot,n,t); requires dec: order.Lt(distance(t),distance(s));
+ensures run.normal(loops.resume_at(more,t)) == run.yes; {
+    rewrite ok backward at rhs;
+    rewrite inv forward at rhs;
+    rewrite dec forward at rhs;
+    finish by compute;
 }
-def choose_next(xs: List<Nat>, key: Nat, s: Range, more: Range -> machine.Run, m: Nat) -> machine.Run {
-    branch(lt(read32(xs,m),key),guard(le(m+1,capacity(32)),more(pair(m+1,snd(s)))),more(pair(fst(s),m)))
+lemma normal_choice(c,x,y) ensures run.normal(select(c,x,y)) == select(c,run.normal(x),run.normal(y)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(u,v) => { finish by compute; }
+    }
 }
-def safe_probe(xs: List<Nat>, key: Nat, s: Range, more: Range -> machine.Run, m: Nat) -> machine.Run {
-    guard(lt(m,length(Nat,xs)),choose_next(xs,key,s,more,m))
+lemma advance(slot,inner,outer,frame,xs,key,s,more,m)
+requires inv: Safe(slot,sequences.length(xs),s);
+requires l: Resume(slot,sequences.length(xs),s,more,low(s,m));
+requires r: Resume(slot,sequences.length(xs),s,more,high(s,m));
+requires am: order.Le(left(s),m); requires mb: order.Lt(m,right(s));
+ensures run.normal(safe_probe(slot,xs,key,s,more,m)) == run.yes; {
+    have n: order.Le(right(s),sequences.length(xs)) by iteration.first_ok
+        {a:order.le(right(s),sequences.length(xs)),b:order.le(right(s),replace.limit(slot))};
+    have b: replace.Fits(slot,right(s)) by iteration.second_ok
+        {a:order.le(right(s),sequences.length(xs)),b:order.le(right(s),replace.limit(slot))};
+    have bound: order.Lt(m,sequences.length(xs)) by order.le_trans {a:inc(m),b:right(s),c:sequences.length(xs)};
+    have fit: replace.Fits(slot,inc(m)) by order.le_trans {a:inc(m),b:right(s),c:replace.limit(slot)};
+    have lo: right(low(s,m)) == m by compute;
+    have hi: right(high(s,m)) == right(s) by compute;
+    have al: left(low(s,m)) == left(s) by compute;
+    have ah: left(high(s,m)) == inc(m) by compute;
+    have left_ok: run.normal(loops.resume_at(more,low(s,m))) == run.yes
+        by use_resume {n:sequences.length(xs),t:low(s,m)} where {
+            inv by {
+                rewrite lo forward at lhs;
+                rewrite order.weaken {a:m,b:sequences.length(xs)} forward at lhs;
+                rewrite order.weaken {a:m,b:replace.limit(slot)} forward at lhs;
+                finish by compute;
+            };
+            dec by {
+                rewrite lo forward at lhs;
+                rewrite al forward at lhs;
+                finish by replace.shrink_left {a:left(s),j:m,b:right(s)};
+            };
+        };
+    have right_ok: run.normal(loops.resume_at(more,high(s,m))) == run.yes
+        by use_resume {n:sequences.length(xs),t:high(s,m)} where {
+            inv by { rewrite hi forward at lhs; finish by inv; };
+            dec by {
+                rewrite hi forward at lhs;
+                rewrite ah forward at lhs;
+                finish by replace.shrink_right {a:left(s),j:inc(m),b:right(s)}
+                    where { aj by replace.widen {a:left(s),b:m}; };
+            };
+        };
+    have probe: safe_probe(slot,xs,key,s,more,m) ==
+        select(test(xs,key,m),loops.resume_at(more,high(s,m)),loops.resume_at(more,low(s,m))) by {
+        have kept: select(nil,loops.resume_at(more,high(s,m)),run.fault) == loops.resume_at(more,high(s,m)) by compute;
+        rewrite bound forward at lhs;
+        rewrite fit forward at lhs;
+        rewrite kept forward at lhs;
+        finish by compute;
+    };
+    rewrite probe forward at lhs;
+    rewrite normal_choice {c:test(xs,key,m),x:loops.resume_at(more,high(s,m)),y:loops.resume_at(more,low(s,m))}
+        forward at lhs;
+    rewrite left_ok forward at lhs;
+    rewrite right_ok forward at lhs;
+    finish by order.constant_select {x:test(xs,key,m),y:run.yes};
 }
-def step(f: Nat -> Nat -> machine.Run, xs: List<Nat>, key: Nat, s: Range, more: Range -> machine.Run)
-    -> machine.Run {
-    branch(lt(fst(s),snd(s)),
-        guard(call_guard(f,fst(s),snd(s)),safe_probe(xs,key,s,more,value(f(fst(s),snd(s))))),
-        returned(fst(s)))
+
+lemma progress(slot,inner,outer,frame,f,xs,key,s,more)
+requires hf: replace.Midpoint(slot,f,left(s),right(s));
+requires inv: Safe(slot,sequences.length(xs),s); requires go: order.Lt(left(s),right(s));
+requires l: Resume(slot,sequences.length(xs),s,more,low(s,replace.mean(left(s),right(s))));
+requires r: Resume(slot,sequences.length(xs),s,more,high(s,replace.mean(left(s),right(s))));
+ensures run.normal(step(slot,f,xs,key,s,more)) == run.yes; {
+    have b: replace.Fits(slot,right(s)) by iteration.second_ok
+        {a:order.le(right(s),sequences.length(xs)),b:order.le(right(s),replace.limit(slot))};
+    have a: replace.Fits(slot,left(s)) by order.le_trans {a:left(s),b:right(s),c:replace.limit(slot)}
+        where { ab by order.weaken {a:left(s),b:right(s)}; };
+    have mid: order.Le(left(s),replace.mean(left(s),right(s))) && order.Lt(replace.mean(left(s),right(s)),right(s))
+        by replace.mean_bounds {a:left(s),b:right(s)};
+    have eq: step(slot,f,xs,key,s,more) == safe_probe(slot,xs,key,s,more,replace.mean(left(s),right(s))) by {
+        have val: right(fork(run.yes,replace.mean(left(s),right(s)))) == replace.mean(left(s),right(s)) by compute;
+        rewrite replace.selected {a:left(s),b:right(s)} forward at lhs;
+        rewrite go forward at lhs;
+        rewrite val forward at lhs;
+        finish by compute;
+    };
+    rewrite eq forward at lhs;
+    finish by advance {m:replace.mean(left(s),right(s))} where {
+        am by replace.lower {a:left(s),b:right(s),m:replace.mean(left(s),right(s))};
+        mb by replace.upper {a:left(s),b:right(s),m:replace.mean(left(s),right(s))};
+    };
 }
-theorem advance(xs: List<Nat>, key: Nat, s: Range, more: Range -> machine.Run,
-                inv: Safe(length(Nat,xs),s), resume: Resume(Range,Safe(length(Nat,xs)),distance,AnyValue,s,more),
-                m: Nat, am: Le(fst(s),m), mb: Lt(m,snd(s))) ->
-    Returns(AnyValue,safe_probe(xs,key,s,more,m)) {
-    let a = fst(s);
-    let b = snd(s);
-    let n = length(Nat,xs);
-    let bound = le_trans(Succ(m),b,n,mb,fst(inv));
-    let fit = le_trans(m,b,capacity(32),weaken(m,b,mb),snd(inv));
-    let safe = le(m+1,capacity(32));
-    let high: Range = pair(m+1,b);
-    let low: Range = pair(a,m);
-    visit_guard(AnyValue,lt(m,n),choose_next(xs,key,s,more,m),bound,
-        visit_branch(AnyValue,lt(read32(xs,m),key),guard(safe,more(high)),more(low),
-            fn(_) => visit_guard(AnyValue,safe,more(high),
-                le_trans(m+1,b,capacity(32),increment(m,b,mb),snd(inv)),
-                resume(high,inv,shrink_right(a,m+1,b,rw(add_one(m),am),increment(m,b,mb)))),
-            fn(_) => resume(low,pair(weaken(m,n,bound),fit),shrink_left(a,m,b,am,mb))))
-}
-theorem progress(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), xs: List<Nat>, key: Nat) ->
-    Progress(Range,Safe(length(Nat,xs)),distance,AnyValue,safety.step(f,xs,key)) {
-    fn(s,more,inv,resume) =>
-    let a = fst(s);
-    let b = snd(s);
-    let run = safe_probe(xs,key,s,more,value(f(a,b)));
-    visit_branch(AnyValue,lt(a,b),guard(call_guard(f,a,b),run),returned(a),
-        fn(go) =>
-            let ok = call_ok(f,hf,a,b,le_trans(a,b,capacity(32),weaken(a,b,go),snd(inv)),snd(inv),go);
-            let mid = fst(snd(ok));
-            visit_guard(AnyValue,call_guard(f,a,b),run,fst(ok),
-                safety.advance(xs,key,s,more,inv,resume,value(f(a,b)),fst(mid),snd(mid))),
-        fn(_) => pair(refl,refl))
+lemma stop(slot,inner,outer,frame,f,xs,key,s,more) requires done: order.Le(right(s),left(s));
+ensures step(slot,f,xs,key,s,more) == run.returned(left(s)); {
+    finish by order.fail_lt {a:left(s),b:right(s),x:replace.guarded(slot,f,left(s),right(s),
+        safe_probe(slot,xs,key,s,more,replace.index(slot,f,left(s),right(s)))),y:run.returned(left(s))};
 }

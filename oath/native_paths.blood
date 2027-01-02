@@ -362,7 +362,8 @@ fn native_typed(p: Program, q: Program, pinned: bool = false) -> oath.declarativ
     let lhs = b.d.add(.Fork(safe,a.exit))
     let rhs = b.d.add(.Fork(o,c.exit))
     let root = b.d.add(.Equal(lhs,rhs))
-    let goal = oath.declarative.Obligation { root, fragment: .Typed }
+    let thresholds = b.thresholds(p,a.trace,true)
+    let goal = oath.declarative.Obligation { root, fragment: .Typed, thresholds }
     let exits = b.exit_classes()
     let job = native_link(p,q,.Reference,"typed inputs satisfying their declared invariants",
         "equal exits and owner state, valid outputs; only an outer requires rejection may trap",move b.d,move goal)?
@@ -379,7 +380,8 @@ fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
     let o = b.bit(true)
     let safe = b.d.add(.Select(observations[entry].safe,z,o))
     let root = b.d.add(.Equal(safe,o))
-    let goal = oath.declarative.Obligation { root, fragment: .Typed }
+    let thresholds = b.thresholds(p,observations[entry].trace,false)
+    let goal = oath.declarative.Obligation { root, fragment: .Typed, thresholds }
     let exits = b.exit_classes()
     let job = native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",
         "admitted executions terminate without traps and satisfy contracts and invariants",move b.d,move goal)?

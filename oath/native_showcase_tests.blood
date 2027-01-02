@@ -1,0 +1,146 @@
+/// Use the actual pinned sources, including the independent script
+/// stored in each lock. The BIR evaluator checks the selected images
+/// separately from the universal derivations.
+namespace oath
+
+priv fn compare_showcase(name: str, original: str, changed: str, inputs: Vec<u64>, looped: bool)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { Problem, std.sys.IoError, blood.eval.Gap, std.Malformed }
+{
+    let dir = "release-examples/ecosystem/$name"
+    let target = "example.$name"
+    let text = std.sys.Fs.read_text("$dir/$name.blood")?
+    let reference = boundary_program(std.sys.Fs.read_text("$dir/reference.blood")?,target)?
+    let candidate = boundary_program(text,target)?
+    let other = boundary_program(text.replace(original,changed),target)?
+    let different = false
+    for k in inputs {
+        let expected = boundary_eval(reference,[.Bits(k)])?
+        if expected != boundary_eval(candidate,[.Bits(k)])? { fail std.Malformed { at: k } }
+        if name == "slots_of" && k > 3_458_764_513_820_540_928 {
+            if expected != .Err(.RequiresViolation) { fail std.Malformed { at: k } }
+        } else if !(expected is .Ok) { fail std.Malformed { at: k } }
+        if expected != boundary_eval(other,[.Bits(k)])? { different = true }
+    }
+    if !different { fail std.Malformed { at: 0 } }
+    let goal = NativeGoal.Typed { reference: reference.clone(), candidate }
+    let wrong = NativeGoal.Typed { reference, candidate: other }
+    let script = std.sys.Fs.read_text("$dir/$name.proof")?
+    linked_receipt(goal,wrong,name,script,"reference",looped)?
+}
+
+@timeout(secs: 240)
+test "native linked packet tables cover every byte and refuse a changed table entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    compare_showcase("frame_samples","0x00c4_1044_1041","0x00c4_1044_1040",[k for k in 0..256],false)?
+}
+
+@timeout(secs: 240)
+test "native linked format scan checks the carry and every low byte with high bits set" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    compare_showcase("value_size","0x10042108421","0x10042108420",[(std.u64.MAX-255)+k for k in 0..256],true)?
+}
+
+@timeout(secs: 240)
+test "native linked slot count checks early return and the last admitted doubling" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let high = 3u64 << 60
+    compare_showcase("slots_of","x >> 32","x >> 16",
+                     [0,1,47,48,49,95,96,97,high/2,high/2+1,high-1,high,high+1,std.u64.MAX],true)?
+}
+
+// Check the intermediate arithmetic as well as the final result. Include
+// the wrapped alternatives outside the precondition, where changing the
+// leading digit of the true unbounded sum would be incorrect.
+test "native linked slot thresholds agree with the raw quotient and ripple columns" {
+    let high = 3u64 << 60
+    let end = std.u64.MAX
+    for n in [0u64,1,48,49,96,97,high-1,high,high+1,end>>2,(end>>2)+1,high*4,high*4+1,end] {
+        let b = Boundary {}
+        let input = b.d.digits(n,64)
+        let word = b.d.pack(input)
+        let x = b.unpack_word(word,64)
+        let key = b.d.add(.Var(0))
+        b.expanded.insert(key,x.clone())
+        let upper = b.d.digits(high,64)
+        let excluded = b.less(upper,x)
+        let (product,overflow) = b.literal_product(x,4)
+        let past = b.scaled_product(x,4,product,overflow)
+        let threshold = b.d.digits(192,64)
+        let step = b.less(threshold,product)
+        let one = b.d.digits(1,64)
+        let (prev,_) = b.plus(x,one,true)
+        b.remember_delta(x,one,true,prev)
+        let q = b.literal_divide(prev,3,false)
+        b.note_quotient(prev,3,q)
+        let (sum,carry) = b.plus(x,q,false)
+        let raw = b.d.pack(sum)
+        let out = b.leading_sum(x,q,mut sum,carry)
+        assert b.scale is .Some(s) && s.compared && s.sum == sum
+        let actual: Vec<u32> = [excluded,past,step,out,b.d.pack(q),b.d.pack(sum)]
+        let quotient = (if n == 0 { end } else { n-1 })/3
+        let expected = b.d.digits(quotient,64)
+        let want: Vec<u32> = [b.bit(n > high),b.bit(n > end>>2),b.bit(192 < n<<2),carry,b.d.pack(expected),raw]
+        let lhs = b.d.pack(actual)
+        let rhs = b.d.pack(want)
+        let value = b.d.add(.Equal(lhs,rhs))
+        let defined = b.d.add(.Top)
+        let result = b.d.observe(oath.declarative.Value { sort: .Bool, value, defined })
+        assert result.holds == .Some(true)
+    }
+}
+
+@timeout(secs: 240)
+test "native linked locked contracts refuse exhaustion, invalid shifts and checked overflow" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for (name,original,changed) in [("ilog","v >> 1","v >> 0"),
+                                    ("slots_of","size *= 2","size *= 8"),
+                                    ("frame_samples","48000 << config","48000 << (config + 63)"),
+                                    ("value_size","bits * 2","bits * 0x8000000000000000"),
+                                    ("varint_len","x >> 7u64","x >> 0u64")] {
+        let dir = "release-examples/ecosystem/$name"
+        let lock = read_lock(dir)?
+        let entry = lock.entries[0]
+        let text = std.sys.Fs.read_text("$dir/reference.blood")?
+        assert entry.baseline[0].text == text && entry.proofs[0].path == entry.attachment
+        let proof = entry.proofs[0].text
+        let g = NativeGoal.Contract(boundary_program(text,entry.function)?)
+        let bad = NativeGoal.Contract(boundary_program(text.replace(original,changed),entry.function)?)
+        if name != "value_size" {
+            linked_receipt(g,bad,"${name}_reference",proof,"contract",name != "frame_samples")?
+            continue
+        }
+        // The fixed eight visits also reduce by ordinary computation.
+        // Check the locked proof independently against the overflowing run.
+        assert g.check("attach entry { finish by logic; }",.OKP1)?.verdict is .Proved
+        assert g.check("attach entry { finish by refl; }",.OKP1)?.verdict == .Unknown
+        for format in [oath.declarative.Format.OKP1,.OKC1] {
+            let report = g.check(proof,format)?
+            let .Proved(a) = report.verdict else { fail std.Malformed { at: 2 } }
+            let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 3 }
+            assert nontrivial(s,true) && s.expected.external_policy.len() == 0
+            let bill = report.bill ?? fail std.Malformed { at: 4 }
+            assert g.replay(a,format,bill.ticks) is .Proved && g.replay(a,format,bill.ticks-1) == .Unknown
+            assert bad.check(proof,format)?.verdict == .Unknown && bad.replay(a,format) == .Unknown
+        }
+    }
+}
+
+@timeout(secs: 240)
+test "native linked ilog attachment includes zero in both images" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let dir = "release-examples/ecosystem/ilog"
+    let goal = linked_pair("ilog","example.ilog",false)?
+    let .Equivalent { reference, candidate, .. } = goal else { fail std.Malformed { at: 1 } }
+    assert boundary_eval(reference,[.Bits(0)])? == .Ok(0)
+    assert boundary_eval(candidate,[.Bits(0)])? == .Ok(0)
+    let text = std.sys.Fs.read_text("$dir/ilog.blood")?
+    let changed = compile(text.replace("0x7f","0x3f"),"example.ilog")?
+    let wrong = NativeGoal.Equivalent { reference: reference.clone(), candidate: changed, positive: false }
+    linked_receipt(goal,wrong,"ilog_full",std.sys.Fs.read_text("$dir/ilog.proof")?,"reference",true)?
+}

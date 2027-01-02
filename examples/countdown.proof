@@ -1,43 +1,46 @@
-// Instantiate the two labels from --dump-obligations for this build.
-theorem entry_KEY(x: Nat, fits_x: Fits(8,x)) ->
-  Exact(lt(0,x),fn(r: Nat) => Holds(same(r,0)),fn(k: Nat) =>
-    branch(lt(0,x),
-      visits(Nat,fn(s: Nat, more: Nat -> Run) =>
-        branch(lt(0,s),
-          guard(le(1,s),more(sub(s,1))),
-          branch(same(s,0),returned(s),fault)),k,x),
-      denied)) {
-    let P = fn(r: Nat) => Holds(same(r,0));
-    let step: Step(Nat) = fn(s,more) =>
-        branch(lt(0,s),guard(le(1,s),more(sub(s,1))),branch(same(s,0),returned(s),fault));
-    let I = fn(_: Nat) => Unit;
-    let V = fn(s: Nat) => s;
-    let progress: Progress(Nat,I,V,P,step) =
-        fn(s,more,_,resume) =>
-        visit_branch(P,lt(0,s),guard(le(1,s),more(sub(s,1))),branch(same(s,0),returned(s),fault),
-            fn(go) =>
-                let dec = restore(1,s,go);
-                let less = rewrite(dec,Le(Succ(sub(s,1))),le_refl(Succ(sub(s,1))));
-                visit_guard(P,le(1,s),more(sub(s,1)),go,resume(sub(s,1),refl,less)),
-            fn(stop) =>
-                let zero = le_antisym(s,0,not_lt(0,s,stop),refl);
-                rw(zero,pair(refl,refl)));
-    pair(fn(h) => rw(h,loop_total(Nat,I,V,P,step,progress,x,refl)),
-        fn(h) =>
-            let bad: Fails(lt(0,x)) = cases lt(0,x) {
-                True(t) => void(Fails(lt(0,x)),clash(neg(lt(0,x)),h,neg_false(lt(0,x),t)))
-                False(f) => f
-            };
-            rw(bad,refl))
-}
+import run
+import loops
+import order
+import unsigned
 
-theorem live_KEY ->
-  Live(lt(0,1),fn(k: Nat) =>
-    branch(lt(0,1),
-      visits(Nat,fn(s: Nat, more: Nat -> Run) =>
-        branch(lt(0,s),
-          guard(le(1,s),more(sub(s,1))),
-          branch(same(s,0),returned(s),fault)),k,1),
-      denied)) {
-    pair(2,pair(refl,refl))
+// Each right edge consumes one unit of the argument. At zero the
+// postcondition is checked before returning, even on the first visit.
+let one = run.yes;
+fn positive(x) = run.bit(x);
+fn step(s,more) = run.branch(positive(s),run.guard(positive(s),more),
+    select(s,run.returned(s),run.fault));
+fn visits(slot,x) = fold(x,step(nil,run.fault),cell,step(left(cell),right(right(cell))));
+fn execute(slot,x) = run.branch(positive(x),visits(slot,x),run.denied);
+
+lemma guard(slot,x) ensures run.neg(order.le(one,x)) == positive(x); {
+    rewrite order.bit forward at lhs;
+    induction x {
+        nil => { finish by compute; }
+        fork(a,b) => { finish by compute; }
+    }
 }
+lemma decrease(slot,x,r) ensures unsigned.sub(fork(x,r),one) == r && order.Lt(r,fork(x,r)); {
+    rewrite order.drop_heads {a:r,b:r,x:nil,y:x} forward at goal;
+    rewrite order.le_refl {a:r} forward at goal;
+    finish by compute;
+}
+lemma result(slot,inner,x) ensures visits(slot,x) == run.returned(nil); {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,r) => {
+            have next: visits(slot,x) == step(x,visits(slot,r)) by compute;
+            rewrite next forward at lhs;
+            rewrite r_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma entry(slot,inner,x)
+ensures loops.Exact(positive(x),loops.equal_to(nil),loops.trace(fork(nil,x),execute(slot,x)),execute(slot,x)); {
+    rewrite result forward at goal;
+    induction x {
+        nil => { finish by compute; }
+        fork(a,r) => { finish by compute; }
+    }
+}
+lemma live(slot,inner) ensures run.Admitted(positive(one),execute(slot,one)); { finish by compute; }

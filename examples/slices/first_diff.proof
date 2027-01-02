@@ -1,38 +1,171 @@
-import spec
-import suffix
+import prefix
+import slice_suffix
+import run
+import order
+import iteration
+import sequences
+import merge
+import height
+import inputs
 
-theorem entry(a: List<Nat>, b: List<Nat>) ->
-    let m = length(Nat,a);
-    let n = length(Nat,b);
-    Terminates(both(both(both(words32(a),le(m,capacity(64))),
-        both(both(words32(b),le(n,capacity(64))),True)),FitsIndex(a,b)),
-        fn(r) => And(Le(r,Shorter(a,b)),Holds(Always(a,b)) -> r == FirstDiff(a,b)),
-        fn(k) => visits(Nat,fn(i: Nat, more: Nat -> machine.Run) =>
-            branch(lt(i,m),branch(lt(i,n),
-                guard(lt(i,m),guard(lt(i,n),
-                    branch(neg(same(read32(a,i),read32(b,i))),returned(i),
-                        guard(le(i+1,capacity(32)),more(i+1))))),
-                returned(i)),returned(i)),k,0)) {
-    fn(h) =>
-    let legal = both(both(words32(a),le(length(Nat,a),capacity(64))),
-        both(both(words32(b),le(length(Nat,b),capacity(64))),True));
-    loop_total(Nat,Matched(a,b),rest(a,b),PrefixLength(a,b),suffix.scan(a,b),
-        suffix.progress(a,b,both_right(legal,FitsIndex(a,b),h)),0,pair(refl,refl))
+fn inc(i) = fork(nil,i);
+fn size(x) = sequences.length(x);
+fn seen(slot,a,b,k) = right(prefix.scan(slot,a,b,k));
+fn bump(c,r) = prefix.bump(run.both(left(r),c),right(r));
+fn execute(slot,a,b) = run.guard(prefix.FitsIndex(slot,a,b),run.returned(seen(slot,a,b,a)));
+
+// The scan latches the first mismatch. A successful comparison requires
+// both words to exist. Thus even a much longer left list cannot cause
+// the index to grow beyond the length of the right list.
+lemma next(slot,inner,a,b,x,k)
+ensures seen(slot,a,b,fork(x,k)) == bump(prefix.match_at(a,b,k),prefix.scan(slot,a,b,k)); {
+    rewrite prefix.next forward at lhs;
+    finish by compute;
 }
-
-theorem live ->
-    let a = Link(Nat,1,Link(Nat,3,Empty(Nat)));
-    let b = Link(Nat,1,Link(Nat,2,Empty(Nat)));
-    let m = length(Nat,a);
-    let n = length(Nat,b);
-    Live(both(both(both(both(words32(a),le(m,capacity(64))),
-        both(both(words32(b),le(n,capacity(64))),True)),FitsIndex(a,b)),Always(a,b)),
-        fn(k) => visits(Nat,fn(i: Nat, more: Nat -> machine.Run) =>
-            branch(lt(i,m),branch(lt(i,n),
-                guard(lt(i,m),guard(lt(i,n),
-                    branch(neg(same(read32(a,i),read32(b,i))),returned(i),
-                        guard(le(i+1,capacity(32)),more(i+1))))),
-                returned(i)),returned(i)),k,0)) {
-    let ok = goal.entry(Link(Nat,1,Link(Nat,3,Empty(Nat))),Link(Nat,1,Link(Nat,2,Empty(Nat))),refl);
-    pair(fst(ok),pair(refl,fst(snd(ok))))
+lemma left_bound(slot,inner,a,b,k) ensures order.Le(seen(slot,a,b,k),k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite next {k:r} forward at lhs;
+            rewrite height.choose_size {r:run.both(left(prefix.scan(slot,a,b,r)),prefix.match_at(a,b,r)),
+                a:seen(slot,a,b,r),b:inc(seen(slot,a,b,r)),k:k} forward at lhs;
+            rewrite order.drop_heads {a:seen(slot,a,b,r),b:r,x:nil,y:x} forward at lhs;
+            have more: order.Le(seen(slot,a,b,r),k) by
+                order.le_trans {a:seen(slot,a,b,r),b:inc(seen(slot,a,b,r)),c:k} where {
+                    ab by order.le_next {a:seen(slot,a,b,r)};
+                    bc by { rewrite order.drop_heads {a:seen(slot,a,b,r),b:r,x:nil,y:x} forward at lhs; finish by r_ih; };
+                };
+            rewrite more forward at lhs;
+            rewrite r_ih forward at lhs;
+            finish by order.constant_select {x:run.both(left(prefix.scan(slot,a,b,r)),prefix.match_at(a,b,r)),y:nil};
+        }
+    }
+}
+lemma reading(slot,n,k,b) requires h: order.Le(n,k);
+ensures select(order.le(b,k),nil,order.lt(n,b)) == nil; {
+    have lower: order.Le(inc(n),inc(k)) by {
+        rewrite order.drop_heads {a:n,b:k,x:nil,y:nil} forward at lhs;
+        finish by h;
+    };
+    have step: select(order.lt(k,b),order.lt(n,b),nil) == nil by {
+        have t: select(order.le(inc(n),inc(k)),select(order.lt(k,b),order.lt(n,b),nil),nil) == nil
+            by sequences.guarded_trans {a:inc(n),b:inc(k),c:b};
+        calc trans {
+            from select(order.lt(k,b),order.lt(n,b),nil);
+            == select(nil,select(order.lt(k,b),order.lt(n,b),nil),nil) by compute;
+            == select(order.le(inc(n),inc(k)),select(order.lt(k,b),order.lt(n,b),nil),nil) by congr using [lower];
+            == nil by t;
+        }
+        finish by trans;
+    };
+    rewrite order.reverse_test {r:order.le(b,k),x:nil,y:order.lt(n,b)} forward at lhs;
+    finish by merge.guard_trans {d:order.le(run.yes,order.le(b,k)),e:order.lt(k,b),f:order.lt(n,b)}
+        where { a by {
+            rewrite order.reverse_test {r:order.le(b,k),x:nil,y:order.lt(k,b)} backward at lhs;
+            finish by merge.strict {a:b,b:k};
+        }; };
+}
+lemma keep(slot,c,d,u,v,z)
+ensures select(run.both(c,select(d,nil,select(u,nil,v))),nil,z) ==
+    select(c,nil,select(d,nil,select(v,nil,select(u,nil,z)))); {
+    induction c {
+        nil => { finish by compute; }
+        fork(i,j) => {
+            induction d {
+                nil => { finish by compute; }
+                fork(m,n) => {
+                    induction u {
+                        nil => {
+                            induction v {
+                                nil => { finish by compute; }
+                                fork(s,t) => { finish by compute; }
+                            }
+                        }
+                        fork(p,q) => {
+                            induction v {
+                                nil => { finish by compute; }
+                                fork(s,t) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+lemma right_bound(slot,inner,a,b,k) ensures order.Le(seen(slot,a,b,k),b); {
+    induction k {
+        nil => {
+            have z: seen(slot,a,b,k) == nil by compute;
+            rewrite z forward at lhs;
+            finish by sequences.zero_le;
+        }
+        fork(x,r) => {
+            rewrite next {k:r} forward at lhs;
+            rewrite height.choose_size {r:run.both(left(prefix.scan(slot,a,b,r)),prefix.match_at(a,b,r)),
+                a:seen(slot,a,b,r),b:inc(seen(slot,a,b,r)),k:b} forward at lhs;
+            rewrite r_ih forward at lhs;
+            rewrite keep {c:left(prefix.scan(slot,a,b,r)),d:order.le(a,r),u:order.le(b,r),
+                v:prefix.same(prefix.read32(a,r),prefix.read32(b,r)),z:order.lt(seen(slot,a,b,r),b)} forward at lhs;
+            rewrite reading {n:seen(slot,a,b,r),k:r} forward at lhs where { h by left_bound {k:r}; };
+            rewrite order.constant_select {x:prefix.same(prefix.read32(a,r),prefix.read32(b,r)),y:nil} forward at lhs;
+            rewrite order.constant_select {x:order.le(a,r),y:nil} forward at lhs;
+            finish by order.constant_select {x:left(prefix.scan(slot,a,b,r)),y:nil};
+        }
+    }
+}
+lemma clean(slot,c,r) ensures size(prefix.bump(c,r)) == prefix.bump(c,size(r)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(i,j) => { finish by compute; }
+    }
+}
+lemma normalized(slot,inner,a,b,k) ensures size(seen(slot,a,b,k)) == seen(slot,a,b,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite next {k:r} forward at goal;
+            rewrite clean {c:run.both(left(prefix.scan(slot,a,b,r)),prefix.match_at(a,b,r)),r:seen(slot,a,b,r)}
+                forward at lhs;
+            rewrite r_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+lemma bound(slot,inner,a,b) ensures order.Le(seen(slot,a,b,a),prefix.Shorter(a,b)); {
+    rewrite slice_suffix.choose {c:order.le(size(a),size(b)),x:size(a),y:size(b),i:seen(slot,a,b,a)} forward at lhs;
+    rewrite iteration.canonical_index {n:seen(slot,a,b,a),i:a} forward at lhs;
+    rewrite iteration.canonical_index {n:seen(slot,a,b,a),i:b} forward at lhs;
+    rewrite left_bound {k:a} forward at lhs;
+    rewrite right_bound {k:a} forward at lhs;
+    finish by order.constant_select {x:order.le(size(a),size(b)),y:nil};
+}
+lemma progress(slot,inner,outer,frame,a,b,i,more)
+requires fit: prefix.FitsIndex(slot,a,b) == run.yes; requires inv: slice_suffix.Matched(slot,a,b,i);
+requires ha: order.Lt(i,size(a)); requires hb: order.Lt(i,size(b));
+requires same: slice_suffix.equal(a,b,i) == run.yes; requires resume: slice_suffix.Resume(slot,a,b,i,more,inc(i));
+ensures slice_suffix.Returns(slot,a,b,slice_suffix.scan(slot,a,b,i,more)); {
+    rewrite slice_suffix.progress forward at goal;
+    finish by slice_suffix.compare_words;
+}
+lemma mismatch(slot,inner,outer,frame,a,b,i,more)
+requires inv: slice_suffix.Matched(slot,a,b,i); requires ha: order.Lt(i,size(a)); requires hb: order.Lt(i,size(b));
+requires no: slice_suffix.equal(a,b,i) == nil;
+ensures slice_suffix.Returns(slot,a,b,slice_suffix.scan(slot,a,b,i,more)); {
+    rewrite slice_suffix.progress forward at goal;
+    finish by slice_suffix.mismatch;
+}
+lemma entry(slot,inner,a,b) requires fit: prefix.FitsIndex(slot,a,b) == run.yes;
+ensures slice_suffix.Returns(slot,a,b,execute(slot,a,b)); {
+    have v: run.value(execute(slot,a,b)) == seen(slot,a,b,a) by { rewrite fit forward at lhs; finish by compute; };
+    have n: run.normal(execute(slot,a,b)) == run.yes by { rewrite fit forward at lhs; finish by compute; };
+    rewrite v forward at goal;
+    rewrite n forward at goal;
+    rewrite bound forward at goal;
+    rewrite normalized {k:a} forward at goal;
+    finish by compute;
+}
+lemma live(slot,inner) ensures run.Admitted(prefix.FitsIndex(slot,inputs.a,inputs.b),execute(slot,inputs.a,inputs.b)); {
+    rewrite inputs.small {x:prefix.Shorter(inputs.a,inputs.b)} forward at goal;
+    finish by compute;
 }

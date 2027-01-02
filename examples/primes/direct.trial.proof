@@ -1,8 +1,13 @@
-import loops
+import bounds
+import counting
 import candidates
 
-// The reference must itself finish normally throughout its domain.
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,10000000),h);
-    let ok = trial_total(n,hi);
-    rw(hi,substitute(prime_count(n),trial_run(n),trial_run(n),ok,ok))
+// EqualRuns requires both normal returns, even for the reference itself.
+attach entry {
+    have ok: counting.Finite(slot,inner,outer,frame,n,
+        candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n))) by candidates.trial_total;
+    finish by counting.compare {
+        a:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),
+        b:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n))
+    };
+}

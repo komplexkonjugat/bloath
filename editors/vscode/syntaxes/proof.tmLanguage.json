@@ -22,7 +22,7 @@
         "1": { "name": "keyword.declaration.oath-proof" },
         "2": { "name": "support.variable.role.oath-proof" }
       } },
-    { "name": "keyword.control.oath-proof", "match": "\\b(?:requires|ensures|have|calc|from|at|rewrite|forward|backward|split|case|cases|induction|witness|summarize|as|finish|enumerate|in|by|using|where|within)\\b" },
+    { "name": "keyword.control.oath-proof", "match": "\\b(?:requires|ensures|have|calc|from|at|rewrite|forward|backward|split|cases|induction|witness|summarize|as|finish|enumerate|in|by|using|where|within)\\b" },
     { "name": "constant.language.oath-proof", "match": "\\b(?:nil|fork|true|false)\\b" },
     { "name": "support.function.builtin.oath-proof", "match": "\\b(?:fold|exists|select|left|right|fst|snd|nat|int|Def|Holds)\\b" },
     { "name": "support.type.oath-proof", "match": "\\b(?:Tree|tree|Nat|Int|bool|[ui](?:8|16|32|64))\\b" },

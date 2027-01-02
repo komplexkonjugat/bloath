@@ -1,4 +1,6 @@
-import spec
+import tally
+import inputs
+import run
 
-attach domain := refl
-attach expected := refl
+attach domain { finish by tally.domain; }
+attach expected { finish by tally.expected; }
