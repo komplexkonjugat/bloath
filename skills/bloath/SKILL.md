@@ -3,7 +3,7 @@ name: bloath
 description: Use Bloath to check Blood functions marked with @oath or pinned in oath.lock, prove rewrites, edit declarative .proof files, diagnose open goals, and replay certificates or counterexamples.
 ---
 
-# Bloath 0.10.0
+# Bloath
 
 ## Start with the claim
 
@@ -123,7 +123,7 @@ Copy the roles and their order from `scaffold`. The consumer owns the claims.
 | `attach entry { finish by ?result; }` | A version header, assignment or `fn(v, h) =>` |
 | `finish by ?;` or `finish by ?name;` | `sorry`, `admit`, or guessed assumptions |
 | `have fits: 64 <= math.pow2(6) by word;` | Unscoped arithmetic tactics |
-| `finish by order.le_refl { a: x };` after `import order` | Positional lemma arguments |
+| `finish by order.le_refl { slot: nil, a: x };` after `import order` | Positional lemma arguments |
 | `calc` with a reason for each equality | Chains of `refl` for unequal expressions |
 
 The complete [decoder proof](../../release-examples/ecosystem/frame_samples/frame_samples.proof)
@@ -208,17 +208,21 @@ and any `code`, `detail`, `diff` and `hints`.
 
 Read `triage`, `comparison`, `witness` and `context` together:
 
-- `FALSE_OPTIMIZATION`: reproduce the differing reference and implementation
+- `false_optimization`: reproduce the differing reference and implementation
   behavior on the reported input. Fix the rewrite and preserve the pin.
-- `FALSE_STEP`: repair the local fact, summary or invariant. A `falsified`
+- `false_step`: repair the local fact, summary or invariant. A `falsified`
   step alone leaves the target `UNKNOWN`.
 - For an ICE transition witness, compare `before`, `transition` and `after`.
   An inductive invariant must include the successor of any state it admits
   under that transition. Check `reachable`: an unknown value gives no trace
   from entry.
 
-On a suspect rewrite, run `bloath refute PATH FUNCTION --out FILE.ocv --json`.
-If produced, replay with `bloath refute PATH FUNCTION --replay FILE.ocv --json`.
+For a pinned rewrite, run `bloath check --json` or `bloath prove --json`
+and inspect falsified goals for `false_optimization` witnesses.
+
+Use `bloath refute PATH FUNCTION --out FILE.ocv --json` only for an unpinned
+`@oath` contract. If it produces a counterexample, replay it with
+`bloath refute PATH FUNCTION --replay FILE.ocv --json`.
 Failure to find a counterexample leaves the proof obligation open.
 
 ## Scope and limits
@@ -245,8 +249,10 @@ select the mode matching the artifact:
 | --- | --- |
 | Certificate | `--okp1` or `--okc1` |
 | Counterexample | `--ocv` |
-| WebAssembly or x86-64 | `--wasm` or `--x64` |
-| Ground execution | `--wasm-ground` or `--native-ground` |
+| Native Wasm32 or x86-64 ground bundle | `--wasm` or `--x64` |
+| Static source-to-binary ground replay | `--wasm-ground` or `--native-ground` |
+
+Neither `oath-replay` nor `bloath-e2ev` executes the binary.
 
 Bloath has five independent checkers across six configurations. Report which
 checks actually ran, their inputs and verdicts, and any remaining assumptions.
