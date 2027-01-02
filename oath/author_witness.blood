@@ -1,0 +1,133 @@
+/// Local observations are produced only after Check. They never enter
+/// the proof context and cannot set the consumer verdict.
+namespace oath
+
+priv fn observed_value(heap: blood.eval.Heap, value: blood.eval.Val, depth: u64,
+                       mut left: u64) -> Option<str> {
+    if depth > 16 || left == 0 { return .None }
+    left -= 1
+    match value {
+        .Unit => .Some("()")
+        .Bool { b } => .Some(if b { "true" } else { "false" })
+        .Bits { bits } => .Some("$bits")
+        .Cell { id } => {
+            let (tag,children) = match blood.eval.heap_try_get(heap,id) ?? return .None {
+                .Record { fields } => ("record",fields)
+                .Enum { variant, fields } => ("case $variant",fields)
+                _ => return .None
+            }
+            let fields: Vec<str> = []
+            for child in children { fields.push(observed_value(heap,child,depth+1,mut left) ?? return .None) }
+            .Some("$tag(${std.text.join(fields,",")})")
+        }
+        _ => .None
+    }
+}
+
+priv fn run_point(p: Program, xs: Vec<u64>) -> Option<str> {
+    let f = p.module.functions[0].function
+    if xs.len() != f.params.len() { return .None }
+    let heap = blood.eval.heap_new()
+    let args: Vec<blood.eval.Val> = []
+    for j in 0..xs.len() {
+        let param = f.params[j]
+        if param.convention is .Inout { return .None }
+        let ty = p.module.types[param.ty.to_u64()]
+        if ty is .Slice | .Str | .View {
+            // Both sampled trees, nil and fork(nil,nil), have extent zero.
+            if xs[j] > 1 { return .None }
+            let base = if ty is .View { elem } { p.module.types[elem.to_u64()] } else { ty }
+            if base is .Str { args.push(.Str { s: "" }); continue }
+            let .Slice { elem } = base else { return .None }
+            let cell: blood.eval.Cell = if p.module.types[elem.to_u64()] is .Scalar { scalar: .U8 } {
+                .Bytes { bytes: [] }
+            } else { .Buf { items: [] } }
+            let buf = blood.eval.heap_put(mut heap,cell)
+            args.push(blood.eval.heap_view(mut heap,buf,0,0) ?? return .None)
+            continue
+        }
+        let w = width(p.module,param.ty) ?? return .None
+        if xs[j] > maximum(w) { return .None }
+        args.push(argument(w,xs[j]))
+    }
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: REPLAY_STEPS } }
+    let answer = try { blood.eval.eval_run(p.module,0,args,mut heap,move how)? } catch {
+        blood.eval.Trap { kind: .StepBudgetExceeded | .HeapBudgetExceeded, .. } => return .None
+        blood.eval.Trap { kind, .. } => return .Some("Trap(${compiler.trap_name(kind)})")
+        blood.eval.Gap { .. } => return .None
+    }
+    let left = 256u64
+    let text = observed_value(heap,answer.value,0,mut left) ?? return .None
+    if f.fails is .Some && !text.starts_with("case 0(") { return .Some("Fail($text)") }
+    .Some("Normal($text)")
+}
+
+// Recover one actual entry edge and a consecutive back edge. The old
+// slots feed all assignments simultaneously. Never treat a visit cutoff
+// or a failed requires clause as a reachable transition.
+priv fn transition_witness(p: Program, xs: Vec<u64>, side: str) -> Option<oath.declarative.Witness> {
+    let image = report_image(p) ?? return .None
+    let t = trace_link(p,image.wire.module,true) ?? return .None
+    t.check_report(p) ?? return .None
+    let c = t.certificate
+    if c.cuts.len() != 1 || c.steps.len() != 1 || c.recursion is .Some || c.owned { return .None }
+    let _ = normal_value(p,t,xs,"loop input") ?? return .None
+    let current = Activation {}
+    let state: Vec<u64> = []
+    let arrays = ByteHistory {}
+    let work = OBSERVATION_WORK
+    let .Repeat(start) = t.visit(xs,false,current,mut state,mut arrays,mut work) ?? return .None else { return .None }
+    if start != c.steps[0].start || state.len() != c.cuts[0].slots.len() { return .None }
+    let before: Vec<(str,str)> = []
+    let after: Vec<(str,str)> = []
+    for i in 0..state.len() { before.push(("slot${c.cuts[0].slots[i]}","${state[i]}")) }
+    current.resume = start
+    let .Repeat(next) = t.visit(xs,false,current,mut state,mut arrays,mut work) ?? return .None else { return .None }
+    if next != start || state.len() != before.len() { return .None }
+    for i in 0..state.len() { after.push((before[i].0.clone(),"${state[i]}")) }
+    let cut = c.cuts[0]
+    let transition: Vec<str> = ["$side ${p.target}${std.json.encode(xs)}","bb${cut.header} -> bb${cut.latch} -> bb${cut.header}"]
+    .Some(.Transition { before, transition, after, reachable: .Some(true) })
+}
+
+fn NativeGoal.triage(g: NativeGoal, mut snapshot: oath.declarative.Snapshot, file: str) {
+    if !snapshot.goals.any(|row| row.status == .Falsified && row.file == file) { return }
+    match g {
+        .Equivalent { reference, candidate, .. } | .Typed { reference, candidate } =>
+            compare_steps(reference,candidate,mut snapshot,file)
+        .Contract(p) | .First(p) | .Midpoint(p) => compare_steps(p,p,mut snapshot,file)
+    }
+}
+
+priv fn compare_steps(a: Program, b: Program, mut snapshot: oath.declarative.Snapshot, file: str) {
+    let left = 64u64
+    for row in mut snapshot.goals {
+        if row.status != .Falsified || row.file != file || left == 0 { continue }
+        left -= 1
+        let xs = if row.words.len() == 0 { Vec.filled(a.sources[0].params.len(),0u64) } else { row.words.clone() }
+        let expected = run_point(a,xs) ?? continue
+        let actual = run_point(b,xs) ?? continue
+        row.triage = .Some(if expected == actual { "false_step" } else { "false_optimization" })
+        row.comparison = .Some((expected,actual))
+        if row.words.len() != 0 {
+            if transition_witness(a,xs,"ref") is .Some(w) { row.context.push(move w) }
+            else if transition_witness(b,xs,"impl") is .Some(w) { row.context.push(move w) }
+        }
+    }
+    // A failed numerical side condition belongs to its exact linked
+    // summary. Keep its scalar witness and the failing premise separate.
+    for i in 0..snapshot.goals.len() {
+        let owner = snapshot.goals[i].clone()
+        if owner.via != "shift_count" || owner.blocked.len() == 0 || owner.file != file { continue }
+        let trace: Vec<str> = []
+        for id in owner.deps {
+            let j = snapshot.unique_goal(id) ?? continue
+            let sub = snapshot.goals[j]
+            trace.push("${sub.id}: ${sub.need}")
+            if sub.status == .Falsified {
+                snapshot.goals[i].witness = .Some(.SummaryTrace { site: owner.need.clone(), trace: move trace })
+                break
+            }
+        }
+    }
+}

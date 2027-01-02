@@ -118,7 +118,9 @@ fn AuthorInput.check(a: AuthorInput, sources: oath.declarative.Sources, focus: O
     let file = Option.Some(src.name.clone())
     if a.goal is .Some(g) {
         let job = g.lower()?
-        return oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources)?
+        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources)?
+        g.triage(mut snapshot,src.name)
+        return snapshot
     }
     let subject = oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str(a.name),
         original: std.bytes.of_str(a.name), linked: [], edits: [], candidate: [], released: [],

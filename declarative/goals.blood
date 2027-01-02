@@ -78,6 +78,8 @@ pub struct Goal {
     pub hole: Option<str> = .None
     pub witness: Option<Witness> = .None
     pub triage: Option<str> = .None
+    pub comparison: Option<(str,str)> = .None
+    pub context: Vec<Witness> = []
     pub search: u64 = 0
     pub probes: u64 = 0
     pub attempts: u64 = 0

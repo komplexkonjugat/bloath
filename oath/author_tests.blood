@@ -1,5 +1,43 @@
 namespace oath
 
+test "native ICE witness follows an actual varint back edge and keeps local failures distinct" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let text = VARINT_ATTACHMENT.replace("summarize","have small: v < 128u64 by word; summarize")
+    let a = g.attachment(g.describe("check",.None)?,"length.proof",.Some(text))?
+    let src = oath.declarative.Sources {}
+    let s = a.check(src,.None,.OKC1)?
+    let row = s.goals[0]
+    assert row.status == .Falsified && row.triage == .Some("false_step") && s.verdict == .Unknown
+    assert row.context.len() == 1
+    let .Transition { before, transition, after, reachable } = row.context[0] else { fail std.Malformed { at: 1 } }
+    assert reachable == .Some(true) && transition.len() == 2 && before.len() == 2
+    assert after.any(|x| x.1 == "2") && after.any(|x| x.1 == "144115188075855871")
+    assert !s.json_v2().contains("REFUTED")
+    a.source.text = VARINT_ATTACHMENT.replace("samples: 9","samples: 8")
+    let short = a.check(src,.None,.OKC1)?
+    assert short.goals[4].witness is .Some(.SummaryTrace) && short.goals[4].status == .Unproved
+    a.source.text = VARINT_ATTACHMENT.replace("samples: 9","samples: 10")
+    let shape = a.check(src,.None,.OKC1)?
+    assert shape.goals[4].witness is .None && shape.goals[4].phase == "reconstruct"
+}
+
+test "native false optimization triage evaluates the failing calc input on both linked images" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "macos.carbon_mods"
+    let p = boundary_program("$MODS { mods & settings.CTRL }",name)?
+    let q = boundary_program("$MODS { mods & settings.ALT }",name)?
+    let g = NativeGoal.Typed { reference: move p, candidate: move q }
+    let text = "attach entry { calc mask { from mods; == 0u32 by word; } finish by ?; }"
+    let a = g.attachment(g.describe("check",.None)?,"mask.proof",.Some(text))?
+    let s = a.check(oath.declarative.Sources {},.None,.OKC1)?
+    assert s.goals[0].words == [1u64] && s.goals[0].triage == .Some("false_optimization")
+    assert s.goals[0].comparison == .Some(("Normal(0)","Normal(1)"))
+    assert s.verdict == .Unknown && !s.json_v2().contains("REFUTED")
+}
+
 test "native scaffold derives typed entry requirements and anchors from the selected bit reversal" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {

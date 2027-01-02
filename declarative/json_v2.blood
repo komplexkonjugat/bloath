@@ -36,6 +36,8 @@ priv struct GoalV2 {
     search: SearchV2
     witness: Option<Witness>
     triage: Option<str>
+    comparison: Option<(str,str)>
+    context: Vec<Witness>
     blame_layer: Option<str>
     fix: Option<str>
     result: ResultV2
@@ -173,7 +175,8 @@ priv fn Goal.wire(g: Goal) -> GoalV2 {
         at: g.span(), vars: g.vars.clone(), given, need: g.need.clone(), deps: g.deps.clone(),
         blocked: g.blocked.clone(), probe: (g.attempts,g.admitted,g.probe_stop.clone()),
         search: SearchV2 { ticks: g.search, probe_ops: g.probes },
-        witness: g.witness.clone(), triage: g.triage.clone(), result: g.result_v2(),
+        witness: g.witness.clone(), triage: g.triage.clone(), comparison: g.comparison.clone(),
+        context: g.context.clone(), result: g.result_v2(),
         blame_layer: if code == "" { .None } else { .Some(blame(code)) },
         fix: if code == "" { .None } else { .Some(repair(code)) } }
 }
