@@ -97,7 +97,8 @@ fn compiler_command(root: str, move args: Vec<str>) -> std.sys.Command needs { s
 }
 
 // CI restores the pinned packages and installed binaries into a new checkout.
-// Lint and test the current sources, even when the binary came from that job.
+// Check the current sources against that installation. Replay reports
+// go back into the installation's build directory.
 fn verify_compiler(move args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
 {
@@ -651,9 +652,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
     let args = std.os.args()
     let dist = args.len() == 1 && args[0] == "--dist"
     let dist_lean = args.len() == 1 && args[0] == "--dist-lean"
-    let workspace = args.len() > 1 && args[0] == "--workspace" && args[1] is "lint" | "test"
+    let workspace = args.len() > 1 && args[0] == "--workspace" && (args[1] is "lint" | "test" ||
+        args.len() == 3 && args[1] == "run" && args[2] == "integration/replay.blood")
     if !workspace && (args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist && !dist_lean)) {
-        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist|--dist-lean]\n") ?? ()
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist|--dist-lean]
+       blood run integration/build.blood -- --workspace lint|test ARGS...
+       blood run integration/build.blood -- --workspace run integration/replay.blood\n") ?? ()
         return 2
     }
     let message = try {
