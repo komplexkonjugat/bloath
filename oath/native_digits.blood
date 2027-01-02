@@ -34,7 +34,7 @@ fn Boundary.same(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
     equal
 }
 
-priv fn Boundary.plus(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
+fn Boundary.plus(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
     let zero = b.bit(false)
     let carry = zero
     let out: Vec<u32> = []
@@ -49,6 +49,30 @@ priv fn Boundary.plus(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (
     (move out,carry)
 }
 
+// Wire one three-way comparator for a pair of words. Keep the borrow
+// and equality tests as selectors in the statement. A reverse comparison
+// shares the same borrow, even across a join.
+fn Boundary.less(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
+    let z = b.bit(false)
+    let o = b.bit(true)
+    if x.all(|v| v == z || v == o) || y.all(|v| v == z || v == o) {
+        let (_,lt) = b.plus(x,y,true)
+        return lt
+    }
+    let a = b.d.pack(x)
+    let c = b.d.pack(y)
+    if b.comparisons.get_cloned((a,c)) is .Some(bit) { return bit }
+    let (_,borrow) = b.plus(x,y,true)
+    let lt = b.d.guard(borrow)
+    let same = b.same(x,y)
+    let equal = b.d.guard(same)
+    let different = b.flip(equal)
+    let gt = b.pick(lt,different,z)
+    b.comparisons.insert((c,a),gt)
+    b.comparisons.insert((a,c),lt)
+    lt
+}
+
 priv fn Boundary.arithmetic(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool, signed: bool,
                            wrap: bool, mut checks: Vec<NativeGuard>) -> Vec<u32> {
     let (result,overflow) = b.plus(x,y,sub)
@@ -59,19 +83,41 @@ priv fn Boundary.arithmetic(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool
             let changed = b.diff(x[i],result[i])
             let z = b.bit(false)
             overflow = if sub { b.pick(signs,z,changed) } else { b.pick(signs,changed,z) }
-        }
+        } else if sub { overflow = b.less(x,y) }
         checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow })
     }
     result
 }
 
-priv fn Boundary.distance(mut b: Boundary, bits: Vec<u32>) -> u64 fails { Problem } {
-    let n = 0u64
-    for i in 0..bits.len() {
-        if bits[i] == b.bit(true) { n |= 1u64 << i }
-        else if bits[i] != b.bit(false) { fail Problem { why: "expected a literal shift distance" } }
+// A power-of-two width consumes exactly its low log2(width) count
+// bits. Checked shifts must also prove the full unsigned count in range.
+priv fn Boundary.shift_word(mut b: Boundary, x: Vec<u32>, counts: Vec<u32>, op: compiler.BirBinOp,
+                            signed: bool, mut checks: Vec<NativeGuard>) -> Vec<u32> {
+    let n = x.len()
+    let right = op is .ShrChecked | .ShrInRange | .ShrWrap | .RotateRight
+    let rotate = op is .RotateRight | .RotateLeft
+    if !rotate && !(op is .ShlWrap | .ShrWrap) {
+        let width = b.d.digits(n,n)
+        let pass = b.less(counts,width)
+        if pass != b.bit(true) { checks.push(NativeGuard { pass, kind: .ShiftOutOfBounds }) }
     }
-    n
+    let fill = if right && signed { x[n-1] } else { b.bit(false) }
+    let bits = x.clone()
+    let stride = 1u64
+    for bit in counts {
+        if stride == n { break }
+        if bit != b.bit(false) {
+            let next: Vec<u32> = []
+            for i in 0..n {
+                let j = if right { i+stride } else { i+n-stride }
+                let shifted = if rotate || (if right { j < n } else { i >= stride }) { bits[j % n] } else { fill }
+                next.push(b.pick(bit,bits[i],shifted))
+            }
+            bits = move next
+        }
+        stride *= 2
+    }
+    move bits
 }
 
 fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler.BirBinOp,
@@ -103,7 +149,7 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
             // Toggling the high bit moves the negative half below zero.
             if signed { x[n-1] = b.flip(x[n-1]); y[n-1] = b.flip(y[n-1]) }
             let rev = op is .Le | .Gt
-            let (_,less) = if rev { b.plus(y,x,true) } else { b.plus(x,y,true) }
+            let less = if rev { b.less(y,x) } else { b.less(x,y) }
             out.push(if op is .Le | .Ge { b.flip(less) } else { less })
         }
         .IntAddChecked | .IntAddNoWrap | .IntAddWrap | .IntSubChecked | .IntSubNoWrap | .IntSubWrap => {
@@ -131,20 +177,8 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
             }
             out = b.d.divide(x,y,.Word(n,signed),op is .IntRemChecked | .IntRemNonZero)
         }
-        .ShlChecked | .ShlInRange | .ShlWrap | .ShrChecked | .ShrInRange | .ShrWrap => {
-            let k = b.distance(y)?
-            let right = op is .ShrChecked | .ShrInRange | .ShrWrap
-            if op is .ShlWrap | .ShrWrap { k &= n-1 }
-            if k >= n {
-                checks.push(NativeGuard { pass: z, kind: .ShiftOutOfBounds })
-                k = 0
-            }
-            for i in 0..n {
-                out.push(if right {
-                    if i+k < n { x[i+k] } else if signed { x[n-1] } else { z }
-                } else if i >= k { x[i-k] } else { z })
-            }
-        }
+        .ShlChecked | .ShlInRange | .ShlWrap | .ShrChecked | .ShrInRange | .ShrWrap |
+        .RotateLeft | .RotateRight => out = b.shift_word(x,y,op,signed,mut checks)
         _ => fail bad
     }
     out

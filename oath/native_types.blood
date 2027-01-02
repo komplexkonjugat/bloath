@@ -217,6 +217,7 @@ struct Boundary {
     d: oath.declarative.Dag = oath.declarative.Dag.new()
     values: Vec<NativeValue> = []
     expanded: Map<u32,Vec<u32>> = Map.new()
+    comparisons: Map<(u32,u32),u32> = Map.new()
     paths: Vec<NativePath> = []
     callers: Vec<NativeCaller> = []
     work: u64 = 0

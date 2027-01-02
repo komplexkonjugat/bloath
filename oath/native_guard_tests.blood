@@ -45,3 +45,58 @@ test "native guards retain stacked and short circuit requirements at the entry" 
         refuse_goal(.Contract(move broken),a)?
     }
 }
+
+// Nsttt/vein core/switch/l2.blood:83. A full-width comparison must
+// discharge the reverse subtraction on just the forward clock path.
+@timeout(secs: 120)
+test "native guards share the clock comparison across a checked delta and an early return" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "switching.since"
+    let header = "namespace switching
+        @oath priv fn since(now: u64, then: u64) -> u64"
+    let p = boundary_program("$header { if now > then { now - then } else { 0 } }",name)?
+    let q = boundary_program("$header { if now <= then { return 0 }; now.wrapping_sub(then) }",name)?
+    let a = boundary_receipt(p,q,"delta")?
+    let broken = boundary_program("$header { if now < then { now - then } else { 0 } }",name)?
+    refuse_goal(.Contract(broken.clone()),a)?
+    refuse_boundary(p,broken,a)?
+}
+
+// ks250206/blood-poc projects/lang-bench/langs/blood/native/main.blood:2,
+// the variable shift used by the benchmark. Retain the count as a word.
+@timeout(secs: 120)
+test "native guards compare wrapping shifts to explicit mask and complement wiring" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "bench.rotl32"
+    let header = "namespace bench
+        @oath @overflow(wrap) priv fn rotl32(x: u32, r: u32) -> u32"
+    let body = "{ (x << r) | (x >> (32u32 - r)) }"
+    let p = boundary_program("$header $body",name)?
+    let mask = "{ (x << (r & 31)) | (x >> ((32u32 - r) & 31)) }"
+    let q = boundary_program("$header $mask",name)?
+    let a = boundary_receipt(p,q,"rotate")?
+    let checked = header.replace("@overflow(wrap)","")
+    refuse_goal(.Contract(boundary_program("$checked $body",name)?),a)?
+    refuse_boundary(p,boundary_program("$header ${mask.replace("31","15")}",name)?,a)?
+}
+
+// Coobyk/bzapfast blood/src/video.blood:437. The two-bit orientation
+// partitions the complete input, including every high-bit combination.
+@timeout(secs: 120)
+test "native guards align a finite switch with complementary arithmetic" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "video.orientation_turns"
+    let header = "namespace video
+        @oath pub fn orientation_turns(orientation: u8) -> u8"
+    let p = boundary_program("$header {
+        match orientation & 0x03 { 1 => 3, 2 => 2, 3 => 1, _ => 0 }
+    }",name)?
+    let q = boundary_program("$header { ((~orientation & 3) + 1) & 3 }",name)?
+    let a = boundary_receipt(p,q,"orientation")?
+    let change = "$header { (((orientation ^ 3) & 3) + 1) & 3 }"
+    let _ = boundary_receipt(q,boundary_program(change,name)?,"xor")?
+    refuse_boundary(p,boundary_program(change.replace("^ 3","^ 2"),name)?,a)?
+}

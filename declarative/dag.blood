@@ -69,6 +69,9 @@ pub struct Dag {
     nodes: Vec<Node> = []
     vars: Vec<u64> = []
     rels: Vec<u64> = []
+    // Search hints only. Splitting on one still requires a coverage
+    // derivation for the literal selector in the consumer's statement.
+    guards: Set<u32> = Set.new()
     priv ids: Map<Node,u32> = Map.new()
 }
 
@@ -80,6 +83,15 @@ pub const INVALID: u32 = 0xffffffff
 
 pub fn Dag.add(mut d: Dag, expr: Expr) -> u32 {
     d.intern(expr.node())
+}
+
+pub fn Dag.guard(mut d: Dag, value: u32) -> u32 {
+    let z = d.bit(false)
+    let o = d.bit(true)
+    if value == z || value == o { return value }
+    let bit = d.add(.Select(value,z,o))
+    let _ = d.guards.insert(bit)
+    bit
 }
 
 fn Dag.intern(mut d: Dag, n: Node) -> u32 {
