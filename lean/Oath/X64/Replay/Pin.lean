@@ -1,5 +1,5 @@
 import Oath.X64.Replay.Domain
-import Oath.BIR.Generic.Binding
+import Oath.BIR.NativeReference
 
 /- The consumer chooses the entire public input before replay, including
    the original statements, the compiler profile and both ordered batches.
@@ -29,25 +29,9 @@ def Lock.referenceName (l : Lock) : List Nat :=
 def Lock.request (l : Lock) (name : List Nat) : BIR.Reference.Request :=
   ⟨l.referenceName,name,l.input,l.result,l.interval,l.witness⟩
 
-def Lock.claim (l : Lock) (name : List Nat) : Specification :=
-  .reference (l.request name) l.reference
-
--- This is the constructive interface of the surface `.proof` semantics.
--- `OathKernel.GroundBridge` replaces this path with `OathKernel` proof-graph
--- checking (`G 03` / `OKC1`). The graph supplies no extra hypotheses to SourceStage.
-structure CheckedGraph where
-  graph : Graph
-  statements : Oath.Module
-  checked : ∃ D, BIR.Generic.Checked statements D
-
 -- The hash adapter sees only the consumer's selection and reference.
 -- In particular, changing the proof cannot change the reconstructed hash.
-structure Reader where
-  decode : List Nat → List Nat → Option CheckedGraph
-  referenceHash : BIR.Reference.Request → List Nat → String
-
-def application (l : Lock) (wire : List Nat) (g : Graph) : Application :=
-  ⟨wire,l.reference,if Recursion.Direct.libraries g then 128 else 512,0⟩
+abbrev Reader := BIR.NativeReference.Reader
 
 inductive Witness where
   | safety (plans : Safety.Plans)
@@ -98,10 +82,8 @@ def authority (read : Reader) (p : Pin) (w : Witness) :=
   | none,.safety _ => true
   | some l,.graph proof =>
     !l.snapshot.isEmpty && !l.statements.isEmpty && !l.hash.isEmpty &&
-    (read.decode l.statements proof).any fun (g : CheckedGraph) =>
-      let request := l.request p.name
-      (l.claim p.name).bind (.direct request) l.hash (read.referenceHash request l.reference)
-        (application l p.links.verified.original g.graph) g.graph g.statements
+    decide (l.hash = read (l.request p.name) l.reference) &&
+    BIR.NativeReference.check (l.request p.name) l.reference p.links.verified.original l.statements proof
   | _,_ => false
 
 def Authorized (read : Reader) (p : Pin) (w : Witness) : Prop :=
@@ -109,9 +91,8 @@ def Authorized (read : Reader) (p : Pin) (w : Witness) : Prop :=
   match p.lock,w with
   | none,.safety _ => ∃ m f, Safety.Bound p.name v.original v.candidate v.requests m f ∧
       ∀ x, Keeps (Wide m.image.code) (Safety.AllGuards f) (start m.entry p.widths x)
-  | some l,.graph proof => ∃ g, read.decode l.statements proof = some g ∧
-      l.hash = read.referenceHash (l.request p.name) l.reference ∧
-      (l.claim p.name).Adequate (application l v.original g.graph)
+  | some l,.graph proof => l.hash = read (l.request p.name) l.reference ∧
+      BIR.NativeReference.Verified (l.request p.name) l.reference v.original l.statements proof
   | _,_ => False
 
 variable {read : Reader}
@@ -126,10 +107,8 @@ theorem authorized {p : Pin} (ok : authority read p w = true)
     refine ⟨m,f,b,fun x => ?_⟩
     rw [← b.subject.2.1,← b.subject.2.2]
     exact b.complete.root (w := world) (arguments ty x)
-  · obtain ⟨_,bound⟩ := Bool.and_eq_true_iff.mp ok
-    obtain ⟨g,found,pass⟩ := (Option.any_eq_true ..).mp bound
-    obtain ⟨_,h⟩ := g.checked
-    exact ⟨g,found,(Specification.sound h pass).2⟩
+  · obtain ⟨head,pass⟩ := Bool.and_eq_true_iff.mp ok
+    exact ⟨of_decide_eq_true (Bool.and_eq_true_iff.mp head).2,BIR.NativeReference.verified _ pass⟩
 
 def sourceGate (s : SourceStage) (read : Reader) (p : Pin) (w : Witness) :=
   decide (p.source.target = .linux64 ∧ p.toolchain = compiler) &&
