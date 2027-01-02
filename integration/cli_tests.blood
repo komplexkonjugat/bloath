@@ -77,6 +77,8 @@ test "installed version identifies the compiler pin and canonical release" provi
     assert info.get("bir_version")?.as_u64() == .Some(33u64)
     assert info.get("compiler_image")?.len() == 64
     assert invoke(exe,".",["-V"],0)?.stdout.starts_with("bloath $version ")
+    let help = invoke(exe,".",["proof","--help"],0)?.stdout
+    for action in ["check","goals","replay"] { assert help.contains("bloath proof $action ") }
 }
 
 test "published midpoint scan and open singleton projections agree with live checks" provide {
