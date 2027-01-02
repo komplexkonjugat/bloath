@@ -1,5 +1,29 @@
 namespace oath
 
+test "native consumer Replay requires an actual varint contract violation at the supplied point" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-varint")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let path = "${temp.path()}/length.ocv"
+    let src = std.sys.Fs.read_text("release-examples/ecosystem/varint_len/varint_len.blood")?
+    let p = compile(src.replace("% 127","% v"),"example.pb_varint_len")?
+    let g = NativeGoal.Contract(p.clone())
+    let a = AuthorInput { source: oath.declarative.Source { name: "length.blood", text: src },
+        name: p.target.clone(), goal: .Some(g.clone()), display: g.describe("replay",.None)? }
+    let r = author_request(["replay","length.blood",p.target.clone(),path.clone(),"--json-version","2","--budget","0"])
+        ?? fail std.Malformed { at: 1 }
+    std.sys.Fs.write_atomic(path,encode(p.key,.Violation([0])).view_of())?
+    let confirmed = r.consumer_replay(a)?
+    let doc = std.json.Value.parse(confirmed.text)?
+    let target = doc.get("targets")?.at(0)?
+    assert confirmed.code == 1 && doc.get("exit")?.as_u64() == .Some(1) && target.get("verdict")?.as_str() == .Some("REFUTED")
+    assert target.get("goals")?.at(0)?.get("witness")?.get("kind")?.as_str() == .Some("consumer_replay")
+    std.sys.Fs.write_atomic(path,encode(p.key,.Violation([1])).view_of())?
+    let rejected: Option<AuthorReport> = try r.consumer_replay(a)
+    assert rejected is .None
+}
+
 test "native budget zero consumes current bit reversal evidence and rejects stale jobs, grants and unused holes" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {

@@ -59,6 +59,8 @@ pub struct Display {
     pub skeleton: Option<str> = .None
     pub sites: Vec<str> = []
     pub matches: Vec<Suggestion> = []
+    pub counterexample: Option<str> = .None
+    pub replay: Vec<Vec<str>> = []
 }
 
 @derive(std.Json)
@@ -157,7 +159,8 @@ priv fn Goal.result_v2(g: Goal) -> ResultV2 {
                     .Model { assignments } => (assignments.clone(),g.need.clone(),"false",[],"unknown")
                 }
                 let (input,lhs,rhs,path,reach) = move parts
-                return .Falsified { scope: "local", reach, input, lhs, rhs, event: .None, path, at: g.span() }
+                let scope = if w is .ConsumerReplay { "consumer" } else { "local" }
+                return .Falsified { scope, reach, input, lhs, rhs, event: .None, path, at: g.span() }
             }
         }
         .Unproved => return .Unproved { phase: g.phase.clone(), code: g.code.clone(),
@@ -220,7 +223,7 @@ pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
     let target = TargetV2 { name: s.name.clone(), mode: if s.attachment { s.mode.clone() } else { "law" },
         stages: [("select",if s.goals.any(|g| g.phase == "select" && g.code != "") { "open" } else { "ok" },"declarative")],
         pinned: view.pin is .Some, oath_hash: view.pin.clone(), capture_profile: view.profile.clone(),
-        skeleton: view.skeleton.clone(), sites: view.sites.clone(),
+        skeleton: view.skeleton.clone(), sites: view.sites.clone(), replay: view.replay.clone(),
         roots: if s.focus is .Some(id) { [id.clone()] } else { s.roots.clone() },
         search: SearchV2 { ticks: s.search, probe_ops: 0 } }
     let changed: Vec<str> = []
@@ -256,11 +259,19 @@ pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
         }
         target.verdict = .Some(if ok { "PROVED" } else { "UNKNOWN" })
     }
-    target.stages.push(("replay",if ok { "ok" } else { "open" },if focus { "local" } else { "strict" }))
+    let refuted = false
+    if !focus && !ok && view.counterexample is .Some(hash) && s.goals.len() == 1 &&
+       s.goals[0].status == .Falsified && s.goals[0].witness is .Some(.ConsumerReplay { digest: key, .. }) && key == hash {
+        target.counterexample = .Some(hash.clone())
+        target.verdict = .Some("REFUTED")
+        refuted = true
+    }
+    target.stages.push(("replay",if ok || refuted { "ok" } else { "open" },if focus { "local" } else { "strict" }))
     let inspect = view.op is "diagnose" | "goals" | "scaffold" | "search" | "explain"
     if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
     std.json.encode(SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
-        focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(), exit: if ok { 0 } else { 2 } })
+        focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(),
+        exit: if refuted { 1 } else if ok { 0 } else { 2 } })
 }
 
 pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {

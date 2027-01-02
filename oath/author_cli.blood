@@ -8,6 +8,7 @@ const AUTHOR_USAGE: str = "Native proof authoring:
   bloath try PATH [FUNCTION] --goal ID --by METHOD [--json-version 2]
   bloath prove PATH [FUNCTION] [--proof FILE] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] --json-version 2
   bloath replay PATH [FUNCTION] FILE.okc [--proof FILE] [--budget 0] [--json-version 2]
+  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] --json-version 2
 PATH is a Blood source or package, or a headerless proof. Use --source PATH for a detached attachment.
 Select an @oath function or a pinned entry. --mode typed|contract|first|midpoint|u64 selects a linked profile.
 "
@@ -27,6 +28,7 @@ struct AuthorRequest {
     output: Option<str> = .None
     evidence: Option<str> = .None
     deterministic: bool = false
+    counter: bool = false
     limit: u64 = 20
     json: bool = false
 }
@@ -34,7 +36,7 @@ struct AuthorRequest {
 fn author_route(args: Vec<str>) -> bool {
     if args.len() == 0 { return false }
     if args[0] is "try" | "search" | "explain" | "scaffold" { return true }
-    if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay") { return false }
+    if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay" | "refute") { return false }
     args.contains("--json-version") || args.contains("--goal") || args.contains("--mode") ||
         args.len() > 1 && args[1].ends_with(".proof") || args[0] == "check" && args.contains("--proof") ||
         args.any(|a| a.ends_with(".okc")) || args[0] == "check" && args.contains("--budget")
@@ -66,10 +68,11 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
             "--reference-fn" => r.reference_fn = .Some(move value)
             "--expect-oath" if value.len == 64 => r.expected = .Some(move value)
             "--cache" if r.op is "prove" | "check" => r.cache = .Some(move value)
-            "--budget" if value == "0" && r.op is "prove" | "check" | "replay" => r.deterministic = true
+            "--budget" if value == "0" && r.op is "prove" | "check" | "replay" | "refute" => r.deterministic = true
+            "--out" if r.op == "refute" && value.ends_with(".ocv") => r.output = .Some(move value)
             "--out" if r.op is "prove" | "check" && (value.ends_with(".okc") || value.ends_with(".oks") ||
                                                      value.ends_with(".okp")) => r.output = .Some(move value)
-            "--replay" if r.op is "prove" | "check" => r.evidence = .Some(move value)
+            "--replay" if r.op is "prove" | "check" | "refute" => r.evidence = .Some(move value)
             "--mode" if value is "first" | "midpoint" | "u64" | "contract" | "typed" => r.mode = move value
             "--limit" if r.op == "search" => {
                 r.limit = value.parse_u64() ?? return .None
@@ -82,8 +85,10 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if paths.len() < 2 { return .None }
         r.evidence = .Some(paths.pop() ?? return .None)
     }
+    r.counter = r.op == "refute" || r.evidence is .Some(e) && e.ends_with(".ocv")
     if r.evidence is .Some(path) {
-        if !path.ends_with(".okc") && !path.ends_with(".okp") || r.cache is .Some || r.output is .Some { return .None }
+        if !path.ends_with(".okc") && !path.ends_with(".okp") && !path.ends_with(".ocv") ||
+           r.counter && !path.ends_with(".ocv") || r.cache is .Some || r.output is .Some { return .None }
         r.deterministic = true
     }
     if paths.len() > 2 || r.reference_fn is .Some && r.reference is .None ||
@@ -92,6 +97,8 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
        r.op == "scaffold" && (r.focus is .Some || r.proof is .Some) { return .None }
     if paths.len() > 0 { r.path = paths[0].clone() }
     if paths.len() > 1 { r.function = paths[1].clone() }
+    if r.counter && (r.path.ends_with(".proof") || source is .Some || r.proof is .Some || r.mode != "" ||
+        r.expected is .Some || r.reference is .Some || r.deterministic && r.evidence is .None) { return .None }
     if r.path.ends_with(".proof") && r.proof is .Some { return .None }
     if source is .Some(path) {
         if !r.path.ends_with(".proof") || r.op == "scaffold" { return .None }
@@ -142,6 +149,7 @@ fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
     let a = r.input()?
+    if r.counter { return r.consumer_replay(a)? }
     let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
     let s = r.verify(a,inputs.sources)?
     if r.focus is .Some(id) {

@@ -178,7 +178,7 @@ priv fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path:
     let (root,prefix) = project_paths(path)?
     let file = if prefix == "" { path.clone() } else { root.clone() }
     let lock = read_lock(root)?
-    let mode: CheckoutMode = if r.mode is "first" | "midpoint" | "u64" { .Report } else { .Typed }
+    let mode: CheckoutMode = if r.counter || r.mode is "first" | "midpoint" | "u64" { .Report } else { .Typed }
     let bad = author_error("select.outside_cone","select exactly one @oath or pinned function")
     let selected = try capture_path(file,"$dir/current",prefix)
     let target: Target = match selected {
@@ -202,6 +202,13 @@ priv fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path:
         tool.checkout(input,"$dir/impl/db",name,mode,target.file)?
     }
     if !target.matches(candidate.sources[0]) { fail bad }
+    if r.counter {
+        if target.pin is .Some { fail author_error("role","a contract counterexample cannot refute a pinned comparison") }
+        let g = NativeGoal.Contract(move candidate)
+        let display = g.describe(r.op,.None)?
+        return AuthorInput { source: oath.declarative.Source { name: file, text: "" }, name: name.clone(),
+            display, goal: .Some(move g), authored: false }
+    }
     let proof: Option<str> = if r.proof is .Some(p) { .Some(p.clone()) } else if r.path.ends_with(".proof") {
         .Some(r.path.clone())
     } else { sibling(file,candidate)? }
