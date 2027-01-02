@@ -1,14 +1,82 @@
 import spec
+import words
+import machine
+import capacity
+import product
+import order
+import logic
+import run
+import iteration
 
-// Keep conversion symbolic even if the admission point is a million.
-theorem within(x: Nat, hx: Le(x,1000000)) -> Holds(D(x)) { hx }
-theorem input_ok(x: Nat, h: Holds(D(x))) -> Holds(I64NatBool(x)) {
-    i64_below(x,1000000,h,i64_bound(1000000,num_bound(1000000,63)))
+// Carry the exponents instead of constructing a million successors.
+let four = iteration.four;
+let eight = words.plus(four,four);
+let twelve = words.plus(eight,four);
+let twenty_four = words.plus(twelve,twelve);
+let twenty_five = words.inc(twenty_four);
+
+lemma scale(slot,inner,a,b,i,j)
+requires lo: order.Le(a,capacity.pow2(slot,i));
+requires hi: order.Le(b,capacity.pow2(slot,j));
+ensures order.Le(product.mul(slot,a,b),capacity.pow2(slot,words.plus(i,j))); {
+    rewrite words.power_sum forward at lhs;
+    finish by product.mul_mono {c:capacity.pow2(slot,i),d:capacity.pow2(slot,j)};
 }
-theorem sum_ok(x: Nat, h: Holds(D(x))) -> Holds(I64NatBool(x+x)) {
-    let bound = plus_mono(x,x,1000000,1000000,h,h);
-    let fits: I64Nat(1000000+1000000) =
-        rw(num_add(1000000,1000000),i64_bound(2000000,num_bound(2000000,63)));
-    i64_below(x+x,1000000+1000000,bound,fits)
+
+lemma cap(slot,inner) ensures order.Le(spec.million(slot),capacity.pow2(slot,twenty_four)); {
+    have a: order.Le(spec.ten,capacity.pow2(slot,four)) by compute;
+    have b: order.Le(spec.hundred(slot),capacity.pow2(slot,eight)) by scale {
+        a:spec.ten,b:spec.ten,i:four,j:four};
+    have c: order.Le(spec.thousand(slot),capacity.pow2(slot,twelve)) by scale {
+        a:spec.hundred(slot),b:spec.ten,i:eight,j:four};
+    finish by scale {a:spec.thousand(slot),b:spec.thousand(slot),i:twelve,j:twelve};
 }
-theorem twice_value(x: Nat) -> x+x == 2*x { by_poly }
+
+lemma within_domain(slot,inner,x) requires hx: order.Le(x,spec.million(slot));
+ensures logic.Holds(spec.D(slot,x)); {
+    finish by run.neg_true {b:order.le(x,spec.million(slot))};
+}
+
+lemma admitted(slot,inner,x) requires h: logic.Holds(spec.D(slot,x));
+ensures order.Le(x,spec.million(slot)); {
+    finish by iteration.from_neg {b:order.le(x,spec.million(slot))};
+}
+
+lemma small(slot,inner,x) requires h: logic.Holds(spec.D(slot,x));
+ensures order.Le(x,capacity.pow2(slot,twenty_four)); {
+    finish by order.le_trans {a:x,b:spec.million(slot),c:capacity.pow2(slot,twenty_four)}
+        where { ab by admitted; bc by cap; };
+}
+
+lemma machine_fit(slot,inner,x,k) requires hx: order.Le(x,capacity.pow2(slot,k));
+requires bits: order.Lt(k,machine.width(slot));
+ensures logic.Holds(machine.I64NatBool(slot,x)); {
+    have strict: order.Lt(capacity.pow2(slot,k),capacity.pow2(slot,machine.width(slot))) by
+        words.power_fits {w:machine.width(slot)};
+    have fits: machine.I64Nat(slot,x) by machine.i64_bound {n:x} where {
+        h by words.smaller {y:capacity.pow2(slot,k),z:capacity.pow2(slot,machine.width(slot))};
+    };
+    rewrite fits forward at lhs;
+    finish by compute;
+}
+
+lemma input_ok(slot,inner,x) requires h: logic.Holds(spec.D(slot,x));
+ensures logic.Holds(machine.I64NatBool(slot,x)); {
+    finish by machine_fit {k:twenty_four} where { hx by small; };
+}
+
+lemma sum_ok(slot,inner,x) requires h: logic.Holds(spec.D(slot,x));
+ensures logic.Holds(machine.I64NatBool(slot,words.plus(x,x))); {
+    have v: order.Le(x,capacity.pow2(slot,twenty_four)) by small;
+    finish by machine_fit {x:words.plus(x,x),k:twenty_five} where {
+        hx by {
+            rewrite words.power_step {x:nil,j:twenty_four} forward at lhs;
+            finish by words.plus_mono {a:x,b:x,c:capacity.pow2(slot,twenty_four),d:capacity.pow2(slot,twenty_four)};
+        };
+    };
+}
+
+lemma twice_value(slot,inner,x) ensures words.plus(x,x) == spec.S(slot,x); {
+    rewrite words.twice forward at rhs;
+    finish by refl;
+}

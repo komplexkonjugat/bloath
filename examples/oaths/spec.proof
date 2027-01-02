@@ -1,4 +1,16 @@
-import machine
+import words
+import product
+import order
+import run
 
-def D(x: Nat) -> Bool { le(x,1000000) }
-def S(x: Nat) -> Nat { 2*x }
+// Keep the decimal bound factored. All arguments denote the lengths of
+// their right spines, including arguments with nonempty head fields.
+let ten = words.plus(words.inc(words.inc(words.two)),words.inc(words.inc(words.inc(words.inc(words.two)))));
+fn hundred(slot) = product.mul(slot,ten,ten);
+fn thousand(slot) = product.mul(slot,hundred(slot),ten);
+fn million(slot) = product.mul(slot,thousand(slot),thousand(slot));
+fn D(slot,x) = run.neg(order.le(x,million(slot)));
+fn S(slot,x) = product.mul(slot,words.two,x);
+
+lemma decimal(slot,inner) ensures ten == words.inc(words.inc(words.inc(words.inc(
+    words.inc(words.inc(words.inc(words.inc(words.two)))))))); { finish by compute; }

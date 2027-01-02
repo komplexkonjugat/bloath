@@ -1,55 +1,163 @@
 import spec
-import loops
-import recursion
+import bounds
 import divide
+import order
+import words
+import machine
+import recursion
+import loops
+import iteration
 
-def R -> Type { And(Nat,Nat) }
-def z -> R { pair(0,0) }
-def parts(n: Nat) -> R { pair(n,n+n) }
-def result(n: Nat, v: R) -> Type { v == parts(n) }
-def checked(x: Nat) -> Outcome(R) {
-    require(R,z,I64NatBool(x),require(R,z,I64NatBool(x+x),yield_value(R,parts(x))))
+fn R(a,b) = fork(a,b);
+let z = R(nil,nil);
+fn parts(n) = R(words.nat(n),words.plus(n,n));
+pred result(n,v) = v == parts(n);
+fn checked(slot,x) = recursion.require(z,machine.I64NatBool(slot,x),
+    recursion.require(z,machine.I64NatBool(slot,words.plus(x,x)),recursion.yield_value(parts(x))));
+fn resume(slot,n,v) = checked(slot,words.plus(right(v),divide.rem(slot,n)));
+fn step(slot,n,u) = select(n,recursion.yield_value(z),recursion.require(z,left(u),resume(slot,n,right(u))));
+
+lemma normalized(slot,inner,n) ensures parts(words.nat(n)) == parts(n); {
+    rewrite words.clean_left {x:n,y:words.nat(n)} forward at lhs;
+    rewrite words.sum_clean {x:n,y:n} forward at lhs;
+    rewrite words.clean forward at lhs;
+    finish by refl;
 }
-def resume(n: Nat, v: R) -> Outcome(R) {
-    require(R,z,lt(0,2),checked(snd(v)+remainder(n,2)))
+
+lemma rebuild(slot,inner,n) requires h: divide.small(slot,n);
+ensures resume(slot,n,parts(divide.q(slot,n))) == recursion.yield_value(parts(n)); {
+    have v: right(parts(divide.q(slot,n))) == words.plus(divide.q(slot,n),divide.q(slot,n)) by compute;
+    have ok: divide.small(slot,words.nat(n)) by divide.inside {m:words.nat(n)}
+        where { l by order.drop_add {a:n,b:nil}; };
+    rewrite v forward at lhs;
+    rewrite divide.join forward at lhs;
+    rewrite bounds.input_ok {x:words.nat(n)} forward at lhs;
+    rewrite bounds.sum_ok {x:words.nat(n)} forward at lhs;
+    rewrite normalized forward at lhs;
+    finish by compute;
 }
-def step(n: Nat, more: Nat -> Outcome(And(Nat,Nat))) -> Outcome(R) {
-    select(And(Nat,Nat),same(n,0),yield_value(And(Nat,Nat),pair(0,0)),
-        require(And(Nat,Nat),pair(0,0),lt(0,2),
-            bind(And(Nat,Nat),pair(0,0),more(quotient(n,2)),fn(v) =>
-              let x = snd(v)+remainder(n,2);
-              require(And(Nat,Nat),pair(0,0),lt(0,2),
-              require(And(Nat,Nat),pair(0,0),I64NatBool(x),
-              require(And(Nat,Nat),pair(0,0),I64NatBool(x+x),
-                yield_value(And(Nat,Nat),pair(x,x+x))))))))
+
+lemma descent(slot,inner,n) requires h: divide.small(slot,n); requires pos: order.Lt(nil,n);
+ensures divide.small(slot,divide.q(slot,n)) && order.Lt(divide.size(divide.q(slot,n)),divide.size(n)); {
+    have a: divide.small(slot,divide.q(slot,n)) by divide.inside {m:divide.q(slot,n)}
+        where { l by divide.part; };
+    have b: order.Lt(divide.q(slot,n),n) by divide.smaller;
+    finish by congr using [a,b];
 }
-theorem rebuild(n: Nat, h: small(n)) -> Delivers(R,result(n),resume(n,parts(q(n)))) {
-    let ok = require_ok(R,z,result(n),I64NatBool(n),
-        require(R,z,I64NatBool(n+n),yield_value(R,parts(n))),input_ok(n,h),
-        require_ok(R,z,result(n),I64NatBool(n+n),yield_value(R,parts(n)),sum_ok(n,h),pair(refl,refl)));
-    rewrite(symm(join(n)),fn(x) => Delivers(R,result(n),checked(x)),ok)
+
+lemma base(slot,n)
+ensures select(n,recursion.yield_value(z),recursion.yield_value(parts(n))) == recursion.yield_value(parts(n)); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,r) => { finish by compute; }
+    }
 }
-theorem descent -> Descends(R,small,size,result,step) {
-    fn(n,more,h,ih) =>
-    select_ok(R,result(n),same(n,0),yield_value(R,z),
-        require(R,z,lt(0,2),bind(R,z,more(q(n)),resume(n))),
-        fn(zero) => rw(same_eq(n,0,zero),pair(refl,refl)),
-        fn(no) =>
-            let pos: Lt(0,n) = cases le(n,0) {
-                True(e) => void(Lt(0,n),clash(same(n,0),both_intro(le(n,0),le(0,n),e,refl),no))
-                False(p) => not_le(n,0,p)
+
+fn evaluate(slot,n) = step(slot,n,recursion.yield_value(parts(divide.q(slot,n))));
+lemma combine(slot,inner,n) requires h: divide.small(slot,n);
+ensures evaluate(slot,n) == recursion.yield_value(parts(n)); {
+    have arg: right(recursion.yield_value(parts(divide.q(slot,n)))) == parts(divide.q(slot,n)) by compute;
+    have yes: recursion.require(z,left(recursion.yield_value(parts(divide.q(slot,n)))),
+        recursion.yield_value(parts(n))) == recursion.yield_value(parts(n)) by compute;
+    rewrite arg forward at lhs;
+    rewrite rebuild forward at lhs;
+    rewrite yes forward at lhs;
+    finish by base;
+}
+
+lemma return_pair(slot,inner,n,v) requires h: divide.small(slot,n); requires p: result(divide.q(slot,n),v);
+ensures step(slot,n,recursion.yield_value(v)) == recursion.yield_value(parts(n)); {
+    rewrite p forward at lhs;
+    finish by combine;
+}
+
+// Each verified prefix represents pairs (j,j+j) at all earlier
+// ranks j. Check both projections before allowing the next lookup.
+fn lookup(n,prior,j) = select(prior,select(order.lt(j,n),recursion.yield_value(parts(j)),recursion.abort(z)),
+    recursion.abort(z));
+fn unfold(slot,n,prior) = step(slot,n,lookup(n,prior,divide.q(slot,n)));
+lemma earlier(slot,n,j) requires h: order.Lt(j,n);
+ensures lookup(n,nil,j) == recursion.yield_value(parts(j)); { rewrite h forward at lhs; finish by compute; }
+lemma calls(slot,inner,n) ensures unfold(slot,n,nil) == evaluate(slot,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite earlier {j:divide.q(slot,n)} forward at lhs where {
+                h by divide.smaller where {
+                    h by {
+                        rewrite order.drop_heads {a:nil,b:r,x:nil,y:x} forward at lhs;
+                        finish by words.zero_le {x:r};
+                    };
+                };
             };
-            let call = ih(q(n),inside(n,h,q(n),quotient_le(n,2)),smaller(n,pos));
-            bind_value(R,z,result(n),more(q(n)),resume(n),parts(q(n)),call,rebuild(n,h)))
+            finish by refl;
+        }
+    }
 }
-def finish(v: R) -> Run { returned(snd(v)) }
-def run(n: Nat, k: Nat) -> Run {
-    guard(I64NatBool(n),with_depth(And(Nat,Nat),pair(0,0),step,k,
-        fn(f) => invoke(And(Nat,Nat),f(n),fn(v) => returned(snd(v)))))
+fn pair_check(n,t) = iteration.all(divide.check(fork(left(t),left(right(t))),words.nat(n)),
+    divide.check(fork(left(t),right(right(t))),words.plus(n,n)));
+fn extend(slot,n,prior) = iteration.all(prior,pair_check(divide.active(slot,n),unfold(slot,divide.active(slot,n),prior)));
+fn levels(slot,inner,k) = fold(k,nil,t,extend(slot,right(left(t)),right(right(t))));
+
+lemma pair_ok(slot,n) ensures pair_check(n,recursion.yield_value(parts(n))) == nil; {
+    have a: left(recursion.yield_value(parts(n))) == words.one by compute;
+    have b: left(right(recursion.yield_value(parts(n)))) == words.nat(n) by compute;
+    have c: right(right(recursion.yield_value(parts(n)))) == words.plus(n,n) by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    rewrite divide.success {x:words.nat(n)} forward at lhs;
+    rewrite divide.success {x:words.plus(n,n)} forward at lhs;
+    finish by compute;
 }
-theorem total(n: Nat) -> Terminates(D(n),answer(n),run(n)) {
-    fn(h) =>
-    let ok = rec_total(R,z,small,size,result,step,descent,n,h);
-    pair(fst(ok),visit_guard(answer(n),I64NatBool(n),invoke(R,recur(R,z,step,fst(ok),n),finish),input_ok(n,h),
-        invoke_value(R,answer(n),recur(R,z,step,fst(ok),n),finish,parts(n),snd(ok),pair(refl,twice_value(n)))))
+
+lemma clear(slot,inner,n) ensures extend(slot,n,nil) == nil; {
+    rewrite calls {n:divide.active(slot,n)} forward at lhs;
+    rewrite combine {n:divide.active(slot,n)} forward at lhs where { h by divide.domain; };
+    rewrite pair_ok {n:divide.active(slot,n)} forward at lhs;
+    finish by compute;
+}
+
+lemma all_levels(slot,inner,outer,k) ensures levels(slot,inner,k) == nil; {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            have tail: right(left(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))) == r by compute;
+            have prev: right(right(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))) ==
+                levels(slot,inner,r) by compute;
+            calc visit {
+                from levels(slot,inner,k);
+                == extend(slot,right(left(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r))))),
+                    right(right(fork(k,fork(levels(slot,inner,x),levels(slot,inner,r)))))) by compute;
+                == extend(slot,r,levels(slot,inner,r)) by congr using [tail,prev];
+                == nil by {
+                    rewrite r_ih forward at lhs;
+                    finish by clear {n:r};
+                };
+            }
+            finish by visit;
+        }
+    }
+}
+
+fn finish_pair(v) = fork(words.one,fork(nil,right(v)));
+fn invoke(t) = select(left(t),divide.fault,finish_pair(right(t)));
+fn run(slot,inner,n,k) = select(order.lt(n,k),select(levels(slot,inner,n),
+    select(machine.I64NatBool(slot,n),divide.fault,invoke(unfold(slot,n,levels(slot,inner,n)))),divide.fault),divide.fault);
+
+lemma total(slot,inner,outer,frame,n) requires h: divide.small(slot,n);
+ensures loops.Terminates(spec.D(slot,n),loops.equal_to(spec.S(slot,n)),
+    loops.trace(words.inc(n),run(slot,inner,n,words.inc(n)))); {
+    finish by divide.terminate {k:words.inc(n),t:run(slot,inner,n,words.inc(n))} where {
+        eq by {
+            rewrite words.drop {x:n,y:n} forward at lhs;
+            rewrite order.le_refl {a:n} forward at lhs;
+            rewrite all_levels {k:n} forward at lhs;
+            rewrite bounds.input_ok {x:n} forward at lhs;
+            rewrite calls forward at lhs;
+            rewrite combine forward at lhs;
+            rewrite bounds.twice_value {x:n} backward at rhs;
+            finish by compute;
+        };
+    };
 }

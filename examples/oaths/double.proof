@@ -1,13 +1,25 @@
 import spec
 import bounds
+import words
+import machine
+import logic
+import run
+import five
 
-theorem entry(x: Nat) ->
-    OnDomain(D(x),fn(r: Nat) => r == S(x),
-        guard(I64NatBool(x),guard(I64NatBool(x+x),returned(x+x)))) {
-    fn(h) => rw(input_ok(x,h),sum_ok(x,h),pair(refl,twice_value(x)))
+fn execute(slot,x) = run.guard(machine.I64NatBool(slot,x),
+    run.guard(machine.I64NatBool(slot,words.plus(x,x)),run.returned(words.plus(x,x))));
+
+lemma entry(slot,inner,x) requires h: logic.Holds(spec.D(slot,x));
+ensures execute(slot,x) == run.returned(spec.S(slot,x)); {
+    rewrite bounds.input_ok forward at lhs;
+    rewrite bounds.sum_ok forward at lhs;
+    rewrite bounds.twice_value forward at lhs;
+    finish by compute;
 }
-theorem live ->
-    Admitted(D(5),guard(I64NatBool(5),guard(I64NatBool(5+5),returned(5+5)))) {
-    let h = within(5,num_le(5,1000000));
-    pair(h,fst(goal.entry(5,h)))
+
+lemma live(slot,inner) ensures run.Admitted(spec.D(slot,five.five),execute(slot,five.five)); {
+    have h: logic.Holds(spec.D(slot,five.five)) by five.domain;
+    rewrite entry {x:five.five} forward at goal;
+    rewrite h forward at goal;
+    finish by compute;
 }
