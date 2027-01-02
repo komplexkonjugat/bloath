@@ -138,6 +138,10 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     let read = tool.function_queries(inv,input,targets)?
     errdefer read.cs.close()
     if input.local_std { check_local_std(mut tool.lib,read)? }
+    read.checkout()
+}
+
+fn QueryRead.checkout(move read: QueryRead) -> Checkout {
     let products = Map.new<str,blood_core.Product>()
     for r in read.roots { products.insert(r.name.clone(),r.product) }
     Checkout { read: move read, products }
