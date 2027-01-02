@@ -1,0 +1,135 @@
+/// Share ordered comparisons between a scaled word, its checked product
+/// and a quotient of its predecessor. The scale is recovered from a
+/// literal comparison on an input column, independently of any attachment.
+namespace oath
+
+struct NativeScale {
+    input: Vec<u32>
+    shift: u64
+    divisor: u64
+    limits: Vec<u64> = []
+    levels: Vec<u32> = []
+    product: Vec<u32> = []
+    quotient: Vec<u32> = []
+    sum: Vec<u32> = []
+    compared: bool = false
+}
+
+// For d = 2^k - 1, the thresholds are floor(d * 2^i / 2^k),
+// including i = 64. Insert the last input whose product fits as an
+// additional threshold. All limits are strictly increasing.
+priv fn NativeScale.index(s: NativeScale, i: u64) -> u64 {
+    if i > 64-s.shift { i+1 } else { i }
+}
+
+priv fn NativeScale.past(s: NativeScale) -> u32 { s.levels[65-s.shift] }
+
+priv fn Boundary.start_scale(mut b: Boundary, c: u64, x: Vec<u32>) -> Option<NativeScale> {
+    let var = b.d.add(.Var(0))
+    if c == 0 || x.len() != 64 || !(b.expanded.get_view(var) is .Some(bits) && bits == x) { return .None }
+    let d = c
+    while (d & 1) == 0 { d >>= 1 }
+    let shift = for k in 2..7 { if d == (1u64 << k)-1 { break k } } else { return .None }
+    // Restrict the optimization to the largest such power-of-two
+    // scale whose checked product fits, leaving small guards alone.
+    if c != d << (64-2*shift) { return .None }
+    let s = NativeScale { input: x.clone(), shift, divisor: d }
+    for i in 0..65 {
+        s.limits.push(if i < shift { (1u64 << i)-1 } else { d << (i-shift) })
+        if i == 64-shift { s.limits.push(std.u64.MAX >> shift) }
+    }
+    let z = b.bit(false)
+    let o = b.bit(true)
+    s.levels = Vec.filled(s.limits.len()+1,z)
+    // At every position retain the actual borrow test. A greater input
+    // than the next limit also exceeds this one. This ordering is visible
+    // to the kernel as a selector, including on the topmost interval.
+    for j in 0..s.limits.len() {
+        let i = s.limits.len()-1-j
+        let lit = b.d.digits(s.limits[i],64)
+        let (_,borrow) = b.plus(lit,x,true)
+        let digit = b.d.guard(borrow)
+        s.levels[i] = b.d.add(.Select(s.levels[i+1],digit,o))
+    }
+    .Some(move s)
+}
+
+fn Boundary.scaled_less(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, raw: u32) -> u32 {
+    if x.len() != 64 { return raw }
+    let n = b.literal_bits(x) ?? {
+        if b.scale is .Some(s) && x == s.input && b.literal_bits(y) == .Some(1) {
+            return b.flip(s.levels[0])
+        }
+        return raw
+    }
+    if b.scale is .None { b.scale = b.start_scale(n,y) }
+    let s = b.scale.clone() ?? return raw
+    let shifted = y == s.product
+    if !shifted && y != s.input { return raw }
+    let limit = if shifted { n >> s.shift } else { n }
+    for i in 0..s.limits.len() {
+        if s.limits[i] != limit { continue }
+        if !shifted { return s.levels[i] }
+        // c < x * 2^k iff (c >> k) < x when the product fits.
+        // A wrapping multiply still has its original comparison.
+        let value = b.pick(s.past(),s.levels[i],raw)
+        s.compared = true
+        b.scale = .Some(move s)
+        return value
+    }
+    raw
+}
+
+fn Boundary.scaled_product(mut b: Boundary, x: Vec<u32>, k: u64, product: Vec<u32>, overflow: u32) -> u32 {
+    let s = b.scale.clone() ?? return overflow
+    if k == 1u64 << s.shift && x == s.input {
+        s.product = product.clone()
+        let past = s.past()
+        b.scale = .Some(move s)
+        return past
+    }
+    overflow
+}
+
+fn Boundary.note_quotient(mut b: Boundary, x: Vec<u32>, k: u64, q: Vec<u32>) {
+    let s = b.scale.clone() ?? return
+    if k == s.divisor && x.len() == 64 {
+        let key = b.d.pack(x)
+        if b.deltas.get_cloned(key) is .Some(.Minus(n,one)) && n == s.input && b.literal_bits(one) == .Some(1) {
+            s.quotient = q.clone()
+            b.scale = .Some(move s)
+        }
+    }
+}
+
+// For positive n, n + floor((n-1)/d) = floor(((d+1)n-1)/d).
+// Its unbounded sum reaches 2^i iff n > floor(d*2^i/(d+1)).
+// Above that digit's first interval, keep the full ripple sum. Also
+// retain it for n = 0, where a wrapping decrement gives MAX and the
+// addition cannot overflow. The checked decrement keeps its own guard.
+fn Boundary.leading_sum(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, mut bits: Vec<u32>, carry: u32) -> u32 {
+    let s = b.scale.clone() ?? return carry
+    if x == s.input && y == s.quotient {
+        for i in 0..64 {
+            let first = b.d.add(.Select(s.levels[s.index(i+1)],s.levels[s.index(i)],bits[i]))
+            bits[i] = b.d.add(.Select(s.levels[0],bits[i],first))
+        }
+        s.sum = bits.clone()
+        let past = s.levels[s.index(64)]
+        b.scale = .Some(move s)
+        return past
+    }
+    carry
+}
+
+// Hints for proving a unary loop. Neither the loop nor the candidate's
+// output is replaced here. Failure to use a cut leaves the root open.
+fn Boundary.thresholds(mut b: Boundary, p: Program, trace: Option<u32>, pair: bool)
+    -> Option<oath.declarative.Thresholds>
+{
+    let s = b.scale ?? return .None
+    let spine = trace ?? return .None
+    if !s.compared || p.sources[0].params.len() != 1 || (pair && s.sum.len() != 64) { return .None }
+    if !pair { return b.d.thresholds(spine,s.levels,[],[]) }
+    b.d.thresholds(spine,s.levels,s.sum,[s.index(i) for i in 0..64])
+}

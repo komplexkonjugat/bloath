@@ -119,7 +119,8 @@ priv fn Checker.combine_or(mut c: Checker, assoc: u16, high: u16, low: u16) -> u
     c.trans(r,low)
 }
 
-fn Checker.spread_cut(mut c: Checker, s: Shift) -> Option<u16> {
+fn Checker.spread_cut(mut c: Checker, input: Vec<u32>, spread: Vec<u32>, digits: Vec<u32>,
+                      steps: u64, skip: u64, stride: u64) -> Option<u16> {
     let top = c.d.add(.Top)
     let z = c.d.add(.Nil)
     let one = c.d.bit(true)
@@ -129,34 +130,34 @@ fn Checker.spread_cut(mut c: Checker, s: Shift) -> Option<u16> {
     let suffix = z
     for j in 0..64 {
         let i = 63-j
-        suffix = c.d.add(.Select(suffix,s.input[i],one))
+        suffix = c.d.add(.Select(suffix,input[i],one))
         atoms[i] = c.eq(top,suffix,suffix,.Refl)
     }
     let current = atoms.clone()
     let width = 1u64
-    for _ in 0..s.steps {
+    for _ in 0..steps {
         for i in 0..64-width {
             current[i] = c.combine_or(law,current[i+width],current[i])
         }
         width *= 2
     }
-    let groups = s.groups.len()
+    let groups = digits.len()
     let matches = Vec.filled(groups,65535u16)
     let prev = c.eq(top,z,z,.Refl)
     for j in 0..groups {
         let k = groups-1-j
-        let i = s.skip+k*s.stride
+        let i = skip+k*stride
         let block = atoms[i]
-        for h in i+1..std.num.min(i+s.stride,64) { block = c.combine_or(law,atoms[h],block) }
-        let body = c.d.add(.Select(arg,s.groups[k],one))
+        for h in i+1..std.num.min(i+stride,64) { block = c.combine_or(law,atoms[h],block) }
+        let body = c.d.add(.Select(arg,digits[k],one))
         let tail = c.lift_eq(prev,body)
         prev = c.trans(tail,block)
         let start = c.reduce(top,c.conclusion(current[i]).a)
         let back = c.reverse_eq(start)
-        let spread = c.trans(back,current[i])
+        let expanded = c.trans(back,current[i])
         let grouped = c.reverse_eq(prev)
-        matches[k] = c.trans(spread,grouped)
-        if matches[k] == 65535 || c.conclusion(matches[k]).a != s.spread[i] { return .None }
+        matches[k] = c.trans(expanded,grouped)
+        if matches[k] == 65535 || c.conclusion(matches[k]).a != spread[i] { return .None }
     }
     .Some(c.bundle(matches))
 }

@@ -191,6 +191,7 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
 
 priv fn Checker.finish(mut c: Checker, first: u64) {
     let internal = if c.linked is .Some(ob) && ob.fragment is .Shift(s) { 2+s.windows().len() } else { 0u64 }
+    if c.linked is .Some(ob) && ob.thresholds is .Some(h) { internal = h.cuts.len() }
     if c.exports.len() == 0 || c.exports.len() != c.out.roots.len()+internal ||
        !c.out.goals.all(|g| g.status == .Proved) || c.request.focus is .Some { return }
     let r = c.request

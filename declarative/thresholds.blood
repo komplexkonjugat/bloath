@@ -1,0 +1,283 @@
+/// Public cuts for an ordered family of tests. Prove the projections
+/// through the original loop and the shift network separately. The last
+/// sequent is still the complete typed comparison or contract.
+namespace oath.declarative
+
+pub struct Thresholds {
+    fold: u32
+    levels: Vec<u32>
+    input: Vec<u32>
+    spread: Vec<u32> = []
+    ranges: Vec<(u32,Band)> = []
+    cuts: Vec<Declaration> = []
+    sources: Vec<u16> = []
+}
+
+priv fn Thresholds.cut(mut h: Thresholds, mut d: Dag, body: u32) {
+    let i = h.cuts.len()+1
+    let identity = d.unary(i)
+    let claim = d.add(.All(body,0))
+    h.cuts.push(Declaration { identity, domain: d.add(.Top), claim })
+    h.sources.push(i.to_u16())
+}
+
+priv fn Dag.project_trace(mut d: Dag, trace: u32, left: bool) -> Option<u32> {
+    let cells: Vec<u32> = []
+    let rest = trace
+    while d.nodes[rest.to_u64()].op == 2 {
+        let pair = d.nodes[rest.to_u64()]
+        if d.nodes[pair.a.to_u64()].op != 2 || cells.len() >= oath_kernel.CAP { return .None }
+        cells.push(pair.a)
+        rest = pair.b
+    }
+    if rest != d.bit(false) { return .None }
+    let out = rest
+    for j in 0..cells.len() {
+        let cell = d.nodes[cells[cells.len()-1-j].to_u64()]
+        let stop = d.nodes[cell.b.to_u64()]
+        if stop.op != 2 { return .None }
+        let value = if left { stop.a } else { stop.b }
+        let flag = d.nodes[cell.a.to_u64()]
+        if flag.op == 0 { out = value }
+        else if flag.op != 2 && value != out { out = d.add(.Select(cell.a,value,out)) }
+    }
+    .Some(out)
+}
+
+pub fn Dag.thresholds(mut d: Dag, trace: u32, levels: Vec<u32>, input: Vec<u32>, pivots: Vec<u64>)
+    -> Option<Thresholds>
+{
+    let pair = input.len() != 0
+    if trace.to_u64() >= d.nodes.len() || levels.len() < 3 || levels.len() > 128 ||
+       levels.any(|x| x.to_u64() >= d.nodes.len()) || (pair && input.len() != 64) ||
+       input.len() != pivots.len() || pivots.any(|x| x >= levels.len()-2) { return .None }
+    let fold = d.progress(trace)
+    let h = Thresholds { fold, levels: levels.clone(), input: input.clone() }
+    for left in [true,false] {
+        if !left && !pair { break }
+        let x = d.add(if left { .Left(fold) } else { .Right(fold) })
+        let y = d.project_trace(trace,left) ?? return .None
+        let eq = d.add(.Equal(x,y))
+        h.cut(mut d,eq)
+    }
+    if pair {
+        let one = d.bit(true)
+        h.spread = input.clone()
+        for stride in [1u64,2,4,8,16,32] {
+            for i in 0..64-stride { h.spread[i] = d.add(.Select(h.spread[i+stride],h.spread[i],one)) }
+        }
+        // The middle bands exclude the wrapping decrement at zero and
+        // the addition carry at the upper end. The final goal must still
+        // establish that these bounds hold whenever it uses this cut.
+        let b = d.bounds(levels)
+        let claims: Vec<u32> = []
+        for j in 0..64 {
+            let i = 63-j
+            let k = pivots[i]
+            for r in [Band { lo: 1, hi: k },Band { lo: k+1, hi: levels.len()-2 }] {
+                if r.lo > r.hi { continue }
+                let domain = d.band(b,r)
+                let value = d.bit(r.lo > k)
+                let eq = d.add(.Equal(h.spread[i],value))
+                claims.push(d.add(.Implies(domain,eq)))
+                h.ranges.push((h.spread[i],r))
+            }
+        }
+        let body = d.together(claims)
+        h.cut(mut d,body)
+    }
+    .Some(move h)
+}
+
+// Keep the largest interval on which the derivation can be reused.
+// The unselected arm of an exit or a word column needs no evaluation.
+priv struct Intervals {
+    bounds: Heights
+    whole: Band
+    memo: Map<u32,Vec<DigitFact>> = Map.new()
+    choices: Map<(u32,u16),u16> = Map.new()
+    prefixes: Map<u32,Vec<DigitFact>> = Map.new()
+}
+
+priv fn Intervals.seed(mut p: Intervals, mut c: Checker, levels: Vec<u32>) {
+    for i in 0..p.whole.hi {
+        let low = Band { lo: 0, hi: i }
+        let high = Band { lo: i+1, hi: p.whole.hi }
+        let a = c.d.band(p.bounds,low)
+        let b = c.d.band(p.bounds,high)
+        let l = c.s.fact(a,p.bounds.upper[i],.Project)
+        let r = c.s.fact(b,p.bounds.lower[i+1],.Project)
+        p.memo.insert(levels[i],[DigitFact { band: low, proof: l },DigitFact { band: high, proof: r }])
+    }
+}
+
+priv fn Intervals.narrow(mut p: Intervals, mut c: Checker, r: Band, state: DigitFact) -> Option<u16> {
+    p.bounds.restrict(mut c,r,state.band,state.proof)
+}
+
+// Traverse consecutive continuations once. Keep the longest prefix
+// whose guards have already been discharged for the next interval.
+priv fn Intervals.follow(mut p: Intervals, mut c: Checker, id: u32, index: u64) -> Option<DigitFact> {
+    let path = p.prefixes.remove(id) ?? return .None
+    let current = path.pop() ?? return .None
+    while current.band.hi < index { current = path.pop() ?? return .None }
+    loop {
+        let value = c.conclusion(current.proof).b
+        let n = c.node(value)
+        if n.op != 5 { break }
+        let test_bit = p.evaluate(mut c,n.a,index) ?? return .None
+        let inner = intersection(current.band,test_bit.band) ?? return .None
+        let pick = c.select_eq(test_bit.proof,n.b,n.c)
+        let before = p.narrow(mut c,inner,current) ?? return .None
+        let step = p.bounds.restrict(mut c,inner,test_bit.band,pick) ?? return .None
+        let proof = c.trans(before,step)
+        if proof == 65535 { return .None }
+        if inner.hi < current.band.hi { path.push(current) }
+        current = DigitFact { band: inner, proof }
+    }
+    path.push(current)
+    p.prefixes.insert(id,move path)
+    .Some(current)
+}
+
+priv fn Intervals.evaluate(mut p: Intervals, mut c: Checker, id: u32, index: u64) -> Option<DigitFact> {
+    if p.memo.get_view(id) is .Some(done) {
+        for f in done { if index >= f.band.lo && index <= f.band.hi { return .Some(f) } }
+    }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    let n = c.node(id)
+    let band = p.whole
+    if p.prefixes.contains(id) { return p.follow(mut c,id,index) }
+    let proof = if n.op == 5 {
+        let bit = p.evaluate(mut c,n.a,index) ?? return .None
+        let value = c.conclusion(bit.proof).b
+        let arm = match c.node(value).op { 0 => n.b, 2 => n.c, _ => return .None }
+        let step = p.choices.get_cloned((id,bit.proof)) ?? {
+            let i = c.select_eq(bit.proof,n.b,n.c)
+            p.choices.insert((id,bit.proof),i)
+            i
+        }
+        let other = p.evaluate(mut c,arm,index) ?? return .None
+        band = intersection(bit.band,other.band) ?? return .None
+        let a = p.bounds.restrict(mut c,band,bit.band,step) ?? return .None
+        if arm == c.conclusion(other.proof).b { a } else {
+            let b = p.narrow(mut c,band,other) ?? return .None
+            c.trans(a,b)
+        }
+    } else if n.op == 2 {
+        let x = p.evaluate(mut c,n.a,index) ?? return .None
+        let y = p.evaluate(mut c,n.b,index) ?? return .None
+        band = intersection(x.band,y.band) ?? return .None
+        if c.conclusion(x.proof).b == n.a && c.conclusion(y.proof).b == n.b {
+            let ctx = c.d.band(p.bounds,band)
+            c.eq(ctx,id,id,.Refl)
+        } else {
+            let a = p.narrow(mut c,band,x) ?? return .None
+            let b = p.narrow(mut c,band,y) ?? return .None
+            c.pair_eq(a,b)
+        }
+    } else if n.op == 0 {
+        let ctx = c.d.band(p.bounds,band)
+        c.eq(ctx,id,id,.Refl)
+    } else { return .None }
+    if proof == 65535 { return .None }
+    let fact = DigitFact { band, proof }
+    let items = p.memo.remove(id) ?? []
+    items.push(fact)
+    p.memo.insert(id,move items)
+    .Some(fact)
+}
+
+// Compute each disjunction from the most significant end. Two adjacent
+// ranges with the same digit can be reused as one only after Cases.
+priv fn Intervals.saturate(mut p: Intervals, mut c: Checker, facts: Vec<u16>) -> Option<u16> {
+    let equations: Vec<u16> = []
+    for j in 0..facts.len() {
+        let f = facts[facts.len()-1-j]
+        let rhs = c.conclusion(f).b
+        let parts: Vec<DigitFact> = []
+        let lo = 1u64
+        while lo < p.whole.hi {
+            let step = p.evaluate(mut c,rhs,lo) ?? return .None
+            let hi = std.num.min(p.whole.hi-1,step.band.hi)
+            let band = Band { lo,hi }
+            let proof = p.narrow(mut c,band,step) ?? return .None
+            if parts.len() != 0 && c.line(parts[parts.len()-1].proof).claim == c.line(proof).claim {
+                let prev = parts.pop() ?? return .None
+                band.lo = prev.band.lo
+                proof = p.bounds.combine(mut c,band,lo,prev.proof,proof) ?? return .None
+            }
+            parts.push(DigitFact { band, proof })
+            lo = hi+1
+        }
+        for part in parts {
+            let law = c.weaken(c.line(part.proof).domain,f)
+            let digit = c.trans(law,part.proof)
+            if digit == 65535 { return .None }
+            equations.push(c.under(digit))
+        }
+        p.memo.insert(rhs,move parts)
+    }
+    .Some(c.bundle(equations))
+}
+
+priv fn Intervals.prove(mut p: Intervals, mut c: Checker, goal: u32) -> Option<u16> {
+    let eq = c.node(goal)
+    if eq.op != 9 { return .None }
+    let lo = 0u64
+    let merged = 65535u16
+    while lo <= p.whole.hi {
+        let x = p.evaluate(mut c,eq.a,lo) ?? return .None
+        let y = p.evaluate(mut c,eq.b,lo) ?? return .None
+        let hi = std.num.min(x.band.hi,y.band.hi)
+        let band = Band { lo,hi }
+        let a = p.narrow(mut c,band,x) ?? return .None
+        let b = p.narrow(mut c,band,y) ?? return .None
+        let back = c.reverse_eq(b)
+        let part = c.trans(a,back)
+        if part == 65535 { return .None }
+        merged = if lo == 0 { part } else {
+            p.bounds.combine(mut c,Band { lo: 0,hi },lo,merged,part) ?? return .None
+        }
+        lo = hi+1
+    }
+    let top = c.d.add(.Top)
+    let truth = c.s.fact(top,top,.Truth)
+    let domain = c.join_facts(truth,truth)
+    .Some(c.through(domain,merged))
+}
+
+fn Checker.threshold_proof(mut c: Checker, h: Thresholds, goal: u32) -> Option<u16> {
+    if c.exports.len() != 0 { return .None }
+    for i in 0..h.cuts.len() {
+        let proof = if i < 2 { c.progress_field(h.fold,i == 0) ?? return .None } else {
+            let spread = c.spread_cut(h.input,h.spread,h.input,6,0,1) ?? return .None
+            let facts = c.unpack_facts(spread,64)
+            let u = Intervals { bounds: c.d.bounds(h.levels), whole: Band { lo: 0, hi: h.levels.len()-1 } }
+            u.seed(mut c,h.levels)
+            u.saturate(mut c,facts) ?? return .None
+        }
+        let _ = c.close_cut(h.cuts[i],proof) ?? return .None
+    }
+    let p = Intervals { bounds: c.d.bounds(h.levels), whole: Band { lo: 0, hi: h.levels.len()-1 } }
+    p.seed(mut c,h.levels)
+    for i in 0..h.cuts.len() {
+        let law = c.borrow_cut(i) ?? return .None
+        if i < 2 {
+            let ctx = c.d.band(p.bounds,p.whole)
+            let proof = c.weaken(ctx,law)
+            p.prefixes.insert(c.conclusion(law).a,[DigitFact { band: p.whole, proof }])
+        } else {
+            let facts = c.unpack_facts(law,h.ranges.len())
+            for k in 0..h.ranges.len() {
+                let (id,band) = h.ranges[k]
+                let proof = c.assuming(facts[k])
+                let entries = p.memo.remove(id) ?? []
+                entries.push(DigitFact { band, proof })
+                p.memo.insert(id,move entries)
+            }
+        }
+    }
+    p.prove(mut c,goal)
+}
