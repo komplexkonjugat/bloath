@@ -109,6 +109,9 @@ fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } 
         .Pinned(pair) => {
             let job = native_typed(pair.reference,pair.candidate,true)?
             job.subject.linked.push(std.bytes.of_str("pinned:${pair.oath_hash}"))
+            // A detached proof must also commit to both links and the
+            // reopened oath hash when the exit equations coincide.
+            job.obligation.bind_subject = true
             job
         }
         .Contract(p) => native_contract(p)?

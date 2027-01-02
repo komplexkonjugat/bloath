@@ -79,6 +79,14 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
         let path = std.path.join(dir,"$key.$ext")
         if std.sys.Fs.exists(path) ?? fail author_error("input","cannot inspect $dir") {
             evidence = .Some(path.clone())
+        } else if r.deterministic && r.output is .None && r.ground.len() == 0 {
+            // An earlier --out FILE.okp can be the only warm artifact.
+            // Look it up only on a miss, never after a refused Replay.
+            let other = std.path.join(dir,"${a.cache_key(sources,.OKP1)?}.okp")
+            if std.sys.Fs.exists(other) ?? fail author_error("input","cannot inspect $dir") {
+                format = .OKP1
+                evidence = .Some(move other)
+            }
         }
         cache = .Some(move path)
     }

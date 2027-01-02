@@ -32,6 +32,21 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     let checked = req.verify(a,oath.declarative.Sources {})?
     let .Proved(art) = checked.verdict else { fail std.Malformed { at: 2 } }
     assert goal.replay(art,.OKC1) is .Proved
+    let detached = req.clone()
+    detached.output = .Some("$dir/initial.okp")
+    detached.cache = .Some("$dir/detached")
+    let proof = detached.verify(a,oath.declarative.Sources {})?
+    let .Proved(okp) = proof.verdict else { fail std.Malformed { at: 9 } }
+    detached.output = .None
+    detached.deterministic = true
+    let hot = detached.verify(a,oath.declarative.Sources {})?
+    assert hot.search == 0 && hot.format is .OKP1 && hot.verdict == proof.verdict
+    let other = pair.clone()
+    other.oath_hash = sha("different pin")
+    let stale_pin = a.clone()
+    stale_pin.goal = .Some(.Pinned(move other))
+    let stale_report: Option<oath.declarative.Snapshot> = try stale_pin.replay(oath.declarative.Sources {},okp.evidence.clone(),.OKP1)
+    assert stale_report is .None
     let unpinned = NativeGoal.Typed { reference: pair.reference.clone(), candidate: pair.candidate.clone() }
     assert (try unpinned.lower()) is .Err && (try NativeGoal.Contract(pair.candidate.clone()).lower()) is .Err
     std.sys.Fs.write_atomic(path,text.replace("settings.CTRL","settings.ALT"))?
