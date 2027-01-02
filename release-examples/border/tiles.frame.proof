@@ -1,6 +1,7 @@
-import spec
-import order
-import loops
+import bounds
 import runs
 
+attach postcondition {
+    finish by runs.frame_value where { h by bounds.within_domain {x:n}; };
+}
 attach entry { finish by runs.equal_runs; }

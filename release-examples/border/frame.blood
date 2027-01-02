@@ -2,7 +2,11 @@ namespace tiles
 
 // Count the tiles in a one-tile border around an n by n square.
 @oath
-pub fn frame(n: i64) -> i64 requires 0 <= n && n <= 1_000_000 {
+pub fn frame(n: i64) -> i64
+    requires 0 <= n && n <= 1_000_000
+    ensures { result => result == 4 * (n + 1) }
+{
     let side = n + 2
-    side * side - n * n
+    // Both areas are nonnegative. Unsigned subtraction checks containment.
+    ((side * side).to_u64() - (n * n).to_u64()).to_i64()
 }

@@ -26,7 +26,9 @@ fn frame(slot,n) = run.guard(machine.I64NatBool(slot,n),run.guard(spec.D(slot,n)
     run.guard(machine.I64NatBool(slot,areas.square(slot,areas.outer(n))),
     run.guard(machine.I64NatBool(slot,areas.square(slot,n)),
     run.guard(run.both(run.neg(order.le(areas.square(slot,n),areas.square(slot,areas.outer(n)))),
-        machine.I64NatBool(slot,areas.area(slot,n))),run.returned(areas.area(slot,n))))))));
+        machine.I64NatBool(slot,areas.area(slot,n))),
+        run.guard(machine.I64NatBool(slot,words.plus(n,words.one)),
+        run.guard(machine.I64NatBool(slot,areas.perimeter(slot,n)),run.returned(areas.area(slot,n))))))))));
 
 lemma frame_value(slot,inner,n) requires h: logic.Holds(spec.D(slot,n));
 ensures frame(slot,n) == run.returned(areas.perimeter(slot,n)); {
@@ -38,6 +40,7 @@ ensures frame(slot,n) == run.returned(areas.perimeter(slot,n)); {
     rewrite areas.fits {n:areas.outer(n)} forward at lhs;
     rewrite areas.area_fits {n:areas.outer(n)} forward at lhs;
     rewrite areas.area_fits forward at lhs;
+    rewrite areas.fits {n:words.plus(n,words.one)} forward at lhs where { h by areas.edge; };
     rewrite areas.difference forward at lhs;
     rewrite areas.contains forward at lhs;
     rewrite areas.border_fits forward at lhs;

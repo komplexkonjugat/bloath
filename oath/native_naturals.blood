@@ -84,26 +84,53 @@ priv fn Trace.interval_body(t: Trace) -> u64 fails { Problem } {
     3
 }
 
-priv fn signed_body(t: Trace, prefix: str, hi: str, mut code: str) -> str fails { Problem } {
+priv fn signed_body(t: Trace, prefix: str, hi: str, mut code: str) -> (str,str) fails { Problem } {
     let bad = Problem { why: "expected bounded straight-line i64 arithmetic" }
     let values = Vec.filled(t.values.len(),"")
     values[0] = "n"
     let guards: Vec<str> = ["fits(slot,n)","neg(le(n,$hi))"]
     let path = t.certificate.path
+    let post = ""
     for i in t.interval_body()?..path.len() {
         let result = match path[i].event {
             .Guard { result, .. } => result
+            .Branch { condition, other } => {
+                // The linked equality uses the actual return register. Its
+                // two arms must return directly or reject the postcondition.
+                let .Binary { op: .Eq, x, y } = t.values[condition].expr else { fail bad }
+                if values[y] == "" || !t.values[y].signed || other != i+2 ||
+                   !(t.certificate.event(i+1) is .Some(.Return(v)) && v == x) ||
+                   !(t.certificate.event(other) is .Some(.Trap { kind: .EnsuresViolation,
+                       site: Site { function: 0 }, caller: .None })) { fail bad }
+                post = values[y].clone()
+                continue
+            }
             .Return(x) => {
                 if values[x] == "" { fail bad }
                 let run = "returned(${values[x]})"
                 for j in 0..guards.len() { run = "guard(${guards[guards.len()-1-j]},$run)" }
-                return run
+                return (run,post)
             }
             _ => fail bad
         }
         let v = t.values[result]
+        // A final unsigned difference of two nonnegative i64s must not
+        // underflow. The same guard also bounds the cast back to i64.
+        if v.expr is .ToSigned(id) {
+            if values[id] == "" || t.values[id].signed { fail bad }
+            values[result] = values[id].clone()
+            continue
+        }
         let .Binary { op, x, y } = v.expr else { fail bad }
-        if !v.signed || v.width != 64 || guards.len() >= 24 { fail bad }
+        if v.width != 64 || guards.len() >= 24 { fail bad }
+        if !v.signed {
+            if !(op is .IntSubChecked | .IntSubNoWrap) { fail bad }
+            for id in [x,y] {
+                let .Extend(k) = t.values[id].expr else { fail bad }
+                if !t.values[k].signed || t.values[k].width != 64 || values[k] == "" { fail bad }
+                values[id] = values[k].clone()
+            }
+        }
         for id in [x,y] {
             if t.values[id].expr is .Literal(n) { values[id] = decimal(n)? }
             if values[id] == "" { fail bad }
@@ -129,7 +156,7 @@ priv fn signed_body(t: Trace, prefix: str, hi: str, mut code: str) -> str fails 
 fn signed_interval(p: Program, q: Program, comparison: bool) -> oath.declarative.Linked fails { Problem } {
     let bad = Problem { why: "expected matching nonnegative i64 intervals" }
     if p.module.functions.len() != 1 || q.module.functions.len() != 1 ||
-       p.sources[0].checks.len() != 1 || !p.module.functions[0].function.blocks.any(|b|
+       !p.module.functions[0].function.blocks.any(|b|
             b.insts.any(|i| i.op is .Binary { op: .IntMulChecked | .IntMulNoWrap, .. })) { fail bad }
     let a = trace(p,true)?
     if !a.scalar_path() || !a.result_signed || a.result_width != 64 || a.inputs != 1 ||
@@ -138,12 +165,16 @@ fn signed_interval(p: Program, q: Program, comparison: bool) -> oath.declarative
     if profile.domain.lo != 0 { fail bad }
     let hi = decimal(profile.domain.hi)?
     let code = ""
-    let first = signed_body(a,"item",hi,mut code)?
+    let (first,assertion) = signed_body(a,"item",hi,mut code)?
+    let post = ""
     let expr = if comparison {
         let b = trace(q,true)?
-        if !b.scalar_path() || reference(q,b)? != profile || q.sources[0].checks.len() != 1 { fail bad }
-        let second = signed_body(b,"other",hi,mut code)?
+        if !b.scalar_path() || reference(q,b)? != profile || assertion != "" { fail bad }
+        let (second,expected) = signed_body(b,"other",hi,mut code)?
+        if expected != "" { post = "$second==returned($expected)" }
         "same(fork(nil,$first),fork(nil,$second))"
+    } else if assertion != "" {
+        "$first==returned($assertion)"
     } else { "left($first)==one" }
     let d = oath.declarative.Dag.new()
     let params: Vec<str> = ["slot","inner","n"]
@@ -151,8 +182,15 @@ fn signed_interval(p: Program, q: Program, comparison: bool) -> oath.declarative
     let cap = natural_claim(mut d,"",params,"le(n,$hi)==nil")?
     let ob = oath.declarative.Obligation { root, conditions: [("bound",cap)], fragment: .Scalar, bind_subject: true }
     let mode = if comparison { RoleMode.Reference } else { RoleMode.Contract }
-    let claim = if comparison { "both runs return normally with equal results" } else { "normal return with all i64 guards" }
+    let claim = if comparison { "both runs return normally with equal results" }
+        else if assertion != "" { "normal return with the declared result" } else { "normal return with all i64 guards" }
     let job = native_link(p,q,mode,"0 <= n <= ${profile.domain.hi}",claim,move d,move ob)?
+    if post != "" {
+        let assertion = natural_claim(mut job.dag,code,params,post)?
+        let check = oath.declarative.Obligation { root: assertion, conditions: [("bound",cap)],
+                                                   fragment: .Scalar, bind_subject: true }
+        job.checks.push((tree_role("postcondition",params,"normal return with the declared result"),move check))
+    }
     job.role = tree_role("entry",params,claim)
     move job
 }

@@ -181,14 +181,15 @@ fn Optimization.inventory(mut o: Optimization, p: Program, selected: Vec<OptSite
     for row in p.module.names {
         if row.def == p.module.entry { o.entry = row.name.clone(); break }
     }
-    o.profile = if p.views || p.entry_only { "Library" } else { "Report" }
+    let abi = if p.views || p.entry_only { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
+    o.profile = if abi is .Library { "Library" } else { "Report" }
     let sequences = p.sequence_entry()
     for i in 0..p.module.functions.len() {
         let f = p.module.functions[i].function
         for b in 0..f.blocks.len() {
             for j in 0..f.blocks[b].insts.len() {
                 let inst = f.blocks[b].insts[j]
-                let op = opt_operation(inst,p.module.types,sequences) ?? continue
+                let op = opt_operation(inst,p.module.types,sequences,abi) ?? continue
                 let site = OptSite { definition: f.def, frame: i, block: b, instruction: j }
                 let at = locate(p,Site { function: i.to_u32(), origin: op.origin })
                 let why = if op.reason != "" { op.reason.clone() }
