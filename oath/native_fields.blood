@@ -147,6 +147,7 @@ fn Boundary.instruction(mut b: Boundary, m: compiler.BirModule, mut frame: Frame
             b.indexed(m,frame,read(frame.regs,src)?,index,ty,bounds,mut checks)?
         }
         .SliceSub | .StrSlice => b.subslice(m,frame,inst.op,ty,mut checks)?
+        .LoadLe => b.load_le(m,frame,inst.op,ty,mut checks)?
         .MakeStruct { struct_hash, fields, .. } => {
             if m.types[ty.to_u64()] != (compiler.BirTypeNode.Struct { def: struct_hash }) { fail bad }
             let ids = b.fields(frame,product_types(m,ty)?,fields)?

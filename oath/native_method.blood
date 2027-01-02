@@ -147,6 +147,58 @@ fn NativeMethod.describe(method: NativeMethod, sites: blood.drive.ImportSites, d
              clauses: [], checks: [], text: method.original.clone(), spans: [], locations: [] }
 }
 
+// A mounted K2 library has trap locations but may omit source text from
+// ImportSites. Recover only the callees in this entry's explicit cone,
+// by definition id, from the image-bound row pack. Their contracts and
+// bodies then pass through exactly the same checks as local helpers.
+priv fn Compiler.native_imports(tool: Compiler, mut sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle,
+                               link: blood.query.LinkInputs, unit: Option<blood.link.UnitId>)
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "cannot recover linked standard-library source" }
+    let .Main { entry_unit, .. } = prog.entry else { fail bad }
+    let root = if unit is .Some(id) { prog.unit_by_id.get_cloned(id) ?? fail bad } else { entry_unit }
+    let cone = Set.new<blood.link.UnitId>()
+    for i in call_cone(prog,[root])? { let _ = cone.insert(prog.units[i].id) }
+    let wanted = Map.new<blood.ingest.Lineage,blood_core.DefName>()
+    let catalog: Vec<blood.drive.V2Decl> = []
+    for row in link.units {
+        if !cone.contains(row.id) || row.key.id.hi != blood.query.LIBRARY_WRITER || sites.context(row.name) is .Some { continue }
+        if catalog.len() == 0 { catalog = sites.library.merge_decls([]) ?? fail bad }
+        // Frozen library ids are one-based ordinals, distinct from
+        // the ingest lineages that index the authenticated row pack.
+        let ordinal = row.key.id.lo
+        if ordinal == 0 || ordinal > catalog.len() || catalog[ordinal-1].name != row.name { fail bad }
+        wanted.insert(catalog[ordinal-1].lineage,row.name.clone())
+    }
+    if wanted.len() == 0 { return }
+    let lib = tool.lib.clone()
+    let disk = blood.drive_core.system_disk()
+    lib.load(mut disk,.None) ?? fail Problem { why: "invalid standard-library row pack" }
+    let .Some(files) = lib.files else { fail bad }
+    let hasher = blood.ingest.sourcemap_hasher_new()
+    for file in files {
+        for row in file.rows {
+            let binding = row.binding
+            let name = wanted.remove(binding.lineage) ?? continue
+            let map = row.source_map ?? fail bad
+            if !(binding.realm is .Std) || binding.text != .Some(map.text_key) ||
+               name.ns != row.projection.ns || name.label != row.projection.label { fail bad }
+            let record = blood.ingest.sourcemap_record_with(mut hasher,map)
+            let at = Map.new<blood.Hash,u32>()
+            at.insert(map.text_key,sites.payloads.len().to_u32())
+            sites.payloads.push(row.snippet.clone())
+            at.insert(record.key,sites.payloads.len().to_u32())
+            sites.payloads.push(move record.payload)
+            sites.note(name,binding,at)
+            if file.checkout is .Some(checkout) {
+                for a in checkout.anchors { if a.lineage == binding.lineage { sites.anchors.insert(a.lineage,a) } }
+            }
+        }
+    }
+    if wanted.len() != 0 { fail Problem { why: "missing standard-library source row" } }
+}
+
 fn Compiler.native_selected(mut tool: Compiler, source: str, dir: str, target: str, mode: CheckoutMode)
     -> Program needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
@@ -156,7 +208,7 @@ fn Compiler.native_selected(mut tool: Compiler, source: str, dir: str, target: s
                           else { (source.clone(),Option<NativeMethod>.None) }
     let input = standalone(text,dir)?
     if selected is .None && !input.declared.any(|t| t.name == target && t.marked) { fail bad }
-    if selected is .Some || rules.len() != 0 {
+    if mode is .Typed {
         let caller = if selected is .Some(method) { method.caller.clone() } else { target.clone() }
         let roots: Vec<Target> = [Target { name: caller.clone(), file: "" }]
         let batch = tool.prepare(input,"$dir/db",roots)?
@@ -165,6 +217,7 @@ fn Compiler.native_selected(mut tool: Compiler, source: str, dir: str, target: s
         let link = batch.read.cs.selected_link(root) ?? fail bad
         let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
         let unit: Option<blood.link.UnitId> = if selected is .Some(method) { .Some(method.unit(prog,link)?) } else { .None }
+        tool.native_imports(mut batch.read.sites,prog,link,unit)?
         let invariants = native_rules(mut batch,prog,rules)?
         let key = tool.lib.key
         let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }

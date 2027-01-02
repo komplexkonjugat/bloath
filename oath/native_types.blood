@@ -230,6 +230,7 @@ struct Boundary {
     values: Vec<NativeValue> = []
     expanded: Map<u32,Vec<u32>> = Map.new()
     comparisons: Map<(u32,u32),u32> = Map.new()
+    deltas: Map<u32,NativeDelta> = Map.new()
     paths: Vec<NativePath> = []
     callers: Vec<NativeCaller> = []
     work: u64 = 0

@@ -1,0 +1,38 @@
+namespace oath
+
+// Kyza/blxl jxl/jxltran/util.blood:268-275, read_be32 and read_be64.
+// Expand the halves to the individual shifts at each byte position;
+// reflect the shifts for the wire format in Hemoglobin/window/wire.blood.
+priv fn assembled(n: u64, order: str) -> str {
+    let terms: Vec<str> = []
+    for i in 0..n {
+        let j = if order == "le" { i } else { n-1-i }
+        let offset = if i == 0 { "at" } else { "at + $i" }
+        terms.push("(data[$offset].to_u${8*n}() << ${8*j})")
+    }
+    std.text.join(terms," | ")
+}
+
+@timeout(secs: 120)
+test "native packed compares unaligned standard loads to checked byte assembly in both orders" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for n in [4u64,2u64,8u64] {
+        let width = n*8
+        let name = "util.read_be$width"
+        let header = "namespace util
+            @oath pub fn read_be$width(data: [u8], at: u64) -> u$width"
+        let domain = "requires data.len() >= $n && at <= data.len() - $n"
+        let be = "{ std.bytes.load_u${width}_be(data, at) }"
+        let le = "{ std.bytes.load_u${width}_le(data, at) }"
+        let p = boundary_program("$header $domain $le",name)?
+        let q = boundary_program("$header $domain $be",name)?
+        let a = boundary_receipt(p,boundary_program("$header $domain { ${assembled(n,"le")} }",name)?,"le$width")?
+        let _ = boundary_receipt(q,boundary_program("$header $domain { ${assembled(n,"be")} }",name)?,"be$width")?
+        refuse_boundary(p,q,a)?
+        let short = "requires data.len() >= $n && at <= data.len() - ${n-1}"
+        let truncated = boundary_program("$header $short $le",name)?
+        refuse_boundary(truncated,truncated,a)?
+        refuse_goal(.Contract(move truncated),a)?
+    }
+}

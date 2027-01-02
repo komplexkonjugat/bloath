@@ -58,7 +58,7 @@ fn Boundary.less(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
     let o = b.bit(true)
     if x.all(|v| v == z || v == o) || y.all(|v| v == z || v == o) {
         let (_,lt) = b.plus(x,y,true)
-        return lt
+        return if x.len() == 64 { b.d.guard(lt) } else { lt }
     }
     let a = b.d.pack(x)
     let c = b.d.pack(y)
@@ -77,6 +77,10 @@ fn Boundary.less(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
 priv fn Boundary.arithmetic(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool, signed: bool,
                            wrap: bool, mut checks: Vec<NativeGuard>) -> Vec<u32> {
     let (result,overflow) = b.plus(x,y,sub)
+    if !signed && x.len() == 64 {
+        b.remember_delta(x,y,sub,result)
+        if !sub { overflow = b.d.guard(overflow) }
+    }
     if !wrap {
         if signed {
             let i = x.len()-1
@@ -155,7 +159,8 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
             // Toggling the high bit moves the negative half below zero.
             if signed { x[n-1] = b.flip(x[n-1]); y[n-1] = b.flip(y[n-1]) }
             let rev = op is .Le | .Gt
-            let less = if rev { b.less(y,x) } else { b.less(x,y) }
+            let less = if signed { if rev { b.less(y,x) } else { b.less(x,y) } }
+                else if rev { b.below(y,x) } else { b.below(x,y) }
             out.push(if op is .Le | .Ge { b.flip(less) } else { less })
         }
         .IntAddChecked | .IntAddNoWrap | .IntAddWrap | .IntSubChecked | .IntSubNoWrap | .IntSubWrap => {
@@ -219,6 +224,7 @@ fn Boundary.scalar(mut b: Boundary, m: compiler.BirModule, frame: Frame, ty: u32
             let x = b.word(m,read(frame.regs,src)?)?
             match kind {
                 .BoolNot | .BitNot => [b.flip(bit) for bit in x]
+                .SwapBytes if n >= 8 => [x[n-8-(i/8)*8+i%8] for i in 0..n]
                 .IntNegChecked | .IntNegNoWrap | .IntNegWrap if is_signed(m,ty) => {
                     let zero = b.d.digits(0,n)
                     if !(kind is .IntNegWrap) {

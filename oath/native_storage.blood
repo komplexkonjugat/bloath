@@ -19,10 +19,12 @@ fn Boundary.extent(mut b: Boundary, m: compiler.BirModule, id: u64, ty: u32) -> 
 
 priv fn Boundary.offset(mut b: Boundary, m: compiler.BirModule, frame: Frame, reg: u32) -> Vec<u32> fails { Problem } {
     let id = read(frame.regs,reg)?
-    if !(m.types[b.values[id].ty.to_u64()] is .Scalar { scalar: .U64 }) {
-        fail Problem { why: "expected a u64 offset" }
+    if !(m.types[b.values[id].ty.to_u64()] is .Scalar { scalar: .U8 | .U16 | .U32 | .U64 }) {
+        fail Problem { why: "expected an unsigned offset" }
     }
-    b.word(m,id)?
+    let bits = b.word(m,id)?
+    for _ in bits.len()..64 { bits.push(b.bit(false)) }
+    move bits
 }
 
 // Offsets are measured in elements, never bytes of the host ABI.
@@ -46,6 +48,30 @@ fn Boundary.indexed(mut b: Boundary, m: compiler.BirModule, frame: Frame, id: u6
     // Re-establish the bound even for a Proved projection.
     checks.push(NativeGuard { pass: b.less(i,w.length), kind: .BoundsCheck })
     let bits = b.cell(w,i,width(m,ty)?)
+    b.value(ty,.Digits(move bits))?
+}
+
+// LoadLe has alignment one, even when the window begins at an odd
+// offset. The pinned standard library expresses BE loads using SwapBytes
+// and u16 using checked scalar reads. Both follow the ordinary call path.
+fn Boundary.load_le(mut b: Boundary, m: compiler.BirModule, frame: Frame, op: compiler.BirOp,
+                    ty: u32, mut checks: Vec<NativeGuard>) -> u64 fails { Problem } {
+    let bad = Problem { why: "invalid native packed load" }
+    let .LoadLe { src, index, is_u64, bounds, .. } = op else { fail bad }
+    let word = if is_u64 { compiler.BirScalar.U64 } else { compiler.BirScalar.U32 }
+    if bounds is .IndexMax || m.types[ty.to_u64()] != (compiler.BirTypeNode.Scalar { scalar: word }) { fail bad }
+    let id = read(frame.regs,src)?
+    let w = b.window(id)?
+    let at = b.offset(m,frame,index)?
+    let k = compiler.bit_width(word)/8
+    let pass = b.span(at,w.length,k)
+    checks.push(NativeGuard { pass, kind: .BoundsCheck })
+    let bits: Vec<u32> = []
+    for i in 0..k {
+        let delta = b.d.digits(i,64)
+        let (pos,_) = b.plus(at,delta,false)
+        bits.append_move(b.cell(w,pos,8))
+    }
     b.value(ty,.Digits(move bits))?
 }
 

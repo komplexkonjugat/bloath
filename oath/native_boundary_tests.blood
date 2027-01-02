@@ -69,7 +69,8 @@ priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.
     let bad = Problem { why: "invalid native exit accepted" }
     let goal = NativeGoal.Typed { reference: reference.clone(), candidate: wrong.clone() }
     let result = goal.check(EXIT_PROOF,.OKC1) ?? fail bad
-    if result.verdict != .Unknown || result.bill is .Some || goal.replay(a,.OKC1) != .Unknown { fail bad }
+    if result.verdict != .Unknown || result.bill is .Some || result.goals.any(|row| row.certificate is .Some) ||
+       goal.replay(a,.OKC1) != .Unknown { fail bad }
 }
 
 // With flag false the owner alone encodes the trap tag. A normal return
