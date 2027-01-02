@@ -2,8 +2,6 @@ import Checks.WasmReplay
 import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
-import Oath.BIR.CheckedRoots
-import Oath.BIR.KernelWire
 
 /- Reproduce the standalone boundary with no compiler or producer on
    PATH. The pin contains neither proofs nor plans. With the Wasm tools
@@ -19,13 +17,7 @@ private def binary (bs : Bytes) : ByteArray := ⟨(bs.map Nat.toUInt8).toArray�
 private def list (b : ByteArray) := b.data.toList.map UInt8.toNat
 private def digest (bs : Bytes) := list (Oath.sha256 (binary bs))
 private def load (path : System.FilePath) : IO Bytes := do return list (← IO.FS.readBinFile path)
-private def reader : Reader where
-  referenceHash := Oath.BIR.Pin.referenceHash
-  decode statements proof := do
-    let expected ← Oath.BIR.KernelWire.decodeOKS1 (statements.map Nat.toUInt8)
-    let (⟨g, hok⟩, _) ← Oath.BIR.KernelWire.replayOKP1Checked OathKernel.GraphCheck.workCap
-      (proof.map Nat.toUInt8) (some expected)
-    return ⟨g, Oath.Graph.statements g, Oath.BIR.KernelWire.checked_of_graphDerivable hok⟩
+private def reader : Reader := Oath.BIR.Pin.referenceHash
 
 private def frozen (key : String) : IO Bytes := do
   let text ← IO.FS.readFile (dir / "capture.hex")
@@ -159,8 +151,8 @@ private def reference (_ : Bool) : IO Unit := IO.FS.withTempDir fun tmp => do
   let lib ← frozen "copy-library"
   let web := 22 :: octets "wasm32-unknown-unknown"
   let release := lib.take 5 ++ web ++ (lib.drop 30).take 12 ++ web ++ lib.drop 67
-  let statements ← unzip "copy.oks.gz" "22ca8b7de242df42756f15a7517a7fa2831feaceebf4d6c13615f5855cd3085e"
-  let proof ← unzip "copy.okp.gz" "6e2c1e1ec1a5cd41becda352182dca39d8f589ea17483f3b2f9f729cf303ca12"
+  let statements ← unzip "copy.oks.gz" "371b0486f2a40e7d45c821ee5555e61c0a271ae9d63318eae1efbd509550406e"
+  let proof ← unzip "copy.okp.gz" "468b85597fd013ce09bcbda0291476265e960bb612f432857e5eb280b0621d48"
   let snapshot ← IO.FS.readFile (dir / "copy.lock")
   let hash := "cc908b8c58b32d85dc6b9189a7054ab9b5c3296daf1de0c149d04ec8fce74c49"
   let lock : Lock := ⟨octets snapshot,hash,statements,report,.u32,.u32,⟨0,4294967295⟩,0⟩

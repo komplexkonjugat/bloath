@@ -1,7 +1,7 @@
-import Oath.BIR.Claims
+import Oath.BIR.Generic.CounterExecution
+import OathKernel.LoopsAdequacy.Ranked
 
-/- Fixture decoders and literal claims shared by the BIR, Source, Wasm and
-   x86-64 test suites. -/
+/- Shared fixture decoders and mutations of linked BIR. -/
 namespace Checks
 open Oath
 set_option backward.match.sparseCases false
@@ -29,7 +29,7 @@ def squareBytes : List Nat → List Nat
   | x::xs => x :: squareBytes xs
   | [] => []
 
-open Oath.BIR Oath.Term
+open Oath.BIR
 
 -- Runtime changes can move the early DropSlot in memory.buffers. Its
 -- ownership annotation and operand must both name slot 3 before mutation.
@@ -42,15 +42,6 @@ def bufferDropOffsets (wire : List Nat) (m : Generic.V31.Module) : IO (Nat × Na
       wire[owner]? == some 3 && wire[slot]? == some 3 do
     throw (IO.userError "buffers: expected drop of slot 3")
   return (owner,slot)
-
-def million := [false,false,false,false,false,false,true,false,false,true,
-                false,false,false,false,true,false,true,true,true,true]
-
-def squareClaim : Generic.Scalar.Bounded :=
-  ⟨"oath_input:demo.double".toUTF8.data.toList.map UInt8.toNat,lam N (glob 194 ⋆ ♯0),lam N (glob 127 ⋆ ♯0 ⋆ ♯0),5⟩
-
-def zeroClaim : Generic.Scalar.Bounded :=
-  ⟨"oath_input:demo.repeated".toUTF8.data.toList.map UInt8.toNat,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
 
 -- A point claim quantifies over arbitrary strings. Preserve its list of
 -- code points even for non-ASCII names. String guarantees valid UTF-8.
@@ -65,22 +56,22 @@ private def codePoints (s : String) : List Nat :=
     else (if b < 224 then b%32 else if b < 240 then b%16 else b%8) :: rev
   (s.toUTF8.data.toList.foldl push []).reverse
 
-def pointClaim (name : String) (x answer : Nat) : Generic.Scalar.Bounded :=
-  ⟨codePoints ("oath_input:demo." ++ name),
-    lam N (glob 37 ⋆ ♯0 ⋆ numeral x),lam N (numeral answer),x⟩
+structure PointClaim where
+  name : List Nat
+  input : Nat
+  expected : Nat
+
+def pointClaim (name : String) (x answer : Nat) : PointClaim :=
+  ⟨codePoints ("oath_input:demo." ++ name),x,answer⟩
+
+def frozen (a : Generic.Recursion.Side) (x : Nat) :=
+  OathKernel.LoopsAdequacy.Report.run .frozen (Generic.Scalar.Bounded.inputs x) 0 a
 
 open Generic Generic.Recursion
 
 def omitGuard : Side → Option Side
   | .scalar l (.guard _ _ t) => some (.scalar l t)
   | _ => none
-
-def alteredRoots (c : Scalar.Bounded) (b : List Nat) (g : Graph)
-    (alter : Side → Option Side) (x fuel value : Nat) :=
-  (Side.recover b c.name 256).any fun a =>
-    (alter a).any fun bad =>
-      bad.mathematical c g (Graph.statements g) &&
-      bad.frozen.run (Scalar.Bounded.inputs x) fuel == .returned value
 
 def flipBranch : List Nat → List Nat
   | 1::2::1::11::1::144::78::1::0::rest => 1::2::11::1::1::144::78::1::0::rest

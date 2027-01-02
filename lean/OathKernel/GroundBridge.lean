@@ -3,8 +3,8 @@ import Oath.X64.Replay.Validate
 import Oath.Wasm.Replay.Validate
 
 /- Replace just the source authorization at publication. The consumer
-   fixes both the proof graph review and the entire target pin. No conversion to
-   legacy graph evidence is used. Retain the frontend, relocation, ABI,
+   fixes both the proof graph review and the entire target pin. Retain
+   the frontend, relocation, ABI,
    independent binary validation, routing and installation checks. -/
 namespace OathKernel.GroundBridge
 open Oath.BIR.Generic Oath.BIR.Opt Oath.Ground BIR

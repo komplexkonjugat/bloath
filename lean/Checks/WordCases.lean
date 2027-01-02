@@ -1,6 +1,5 @@
 import Checks.Translator
 
-/- The common witness for the raw proof mutation and the machine trace. -/
 namespace Checks.WordCases
 open Oath.BIR
 set_option backward.match.sparseCases false
@@ -30,8 +29,7 @@ def all := [width,mask,arithmetic,checked,inferred,andOr,neighbor,proved]
 open Generic Generic.Recursion
 
 -- Mutate the recovered certificate, retaining its original coordinates,
--- layout, and branch continuations. The graph check below pins both
--- roots to the result of this mutation.
+-- layout and branch continuations. Check both computed answers.
 private def wrongWord (label : String) : Scalar.Num → Option Scalar.Num
   | .narrow 16 a => if label = "width" then some (.narrow 8 a) else none
   | .shl 8 a (.lit 4) => if label = "mask" then some (.mul a (.lit 16)) else none
@@ -70,8 +68,6 @@ def Case.answer (c : Case) : Scalar.Answer :=
 def Case.symbolic (c : Case) (wire : List Nat) :=
   (Side.recover wire c.claim.name 256).any fun a =>
     (c.alter a).any fun b =>
-      decide (a.frozen.run (Scalar.Bounded.inputs c.x) 0 = c.answer ∧
-        b.frozen.run (Scalar.Bounded.inputs c.x) 0 = .returned c.wrong ∧
-        (a.roots c.claim).entry ≠ (b.roots c.claim).entry)
+      decide (frozen a c.x = c.answer ∧ frozen b c.x = .returned c.wrong)
 
 end Checks.WordCases

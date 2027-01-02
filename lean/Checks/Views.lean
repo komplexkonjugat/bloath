@@ -1,19 +1,9 @@
 import Checks.Translator
-import Oath.BIR.ImmutableRoots
+import Oath.BIR.Generic.ImmutableExecution
 
-/- Reproduce the three imports from the distributed mathematical DAG.
-   The checker sees every declaration and proof after relocation. The
-   native tests reproduce the remaining segments from actual sources. -/
-namespace Checks
-open Oath Oath.Term Oath.BIR
-
-namespace Views
+namespace Checks.Views
+open Oath.BIR
 open Oath.BIR.Generic.Immutable
-
-def claim : Spec := ⟨[.view none],.u32,394,395,396,397,
-  [(394,lam lists Y),(395,lam lists (numeral 1)),(396,lam lists Y),(397,lam lists (numeral 1))]⟩
-
-def meaning : Meaning := ⟨fun _ => true,fun _ => 1,fun _ => true,fun _ => 1⟩
 
 def marked (xs : List Nat) : Inputs := [.view none xs]
 
@@ -33,23 +23,4 @@ def trapCases (bytes read : List Nat) : Bool :=
     !test bad (.requiresClause 0 (some 0) 1 (some 6)) 13 &&
     !test bad req 1 && !test read assertion 2
 
-def readRequest : Request :=
-  ⟨"oath_input:probe.read".toList.map Char.toNat,none,marked [0]⟩
-def callRequest : Request :=
-  ⟨"oath_input:probe.call".toList.map Char.toNat,
-    some ("oath_input:probe.mid".toList.map Char.toNat),marked []⟩
-
-theorem interprets : claim.Interprets meaning := by
-  letI : LawfulBEq Nat := @LawfulBEq.mk Nat _ ⟨fun {a} => Nat.beq_refl a⟩ Nat.eq_of_beq_eq_true
-  constructor
-  intro D _ eq xs ts
-  match xs, ts with
-  | [_], _ =>
-    exact ⟨(one (eq (394,lam lists Y) (by decide)) _).conv,
-      (one (eq (395,lam lists (numeral 1)) (by decide)) _).conv,
-      (one (eq (396,lam lists Y) (by decide)) _).conv,
-      (one (eq (397,lam lists (numeral 1)) (by decide)) _).conv⟩
-  | _::_::_, h => simp [claim] at h
-
-end Views
-end Checks
+end Checks.Views

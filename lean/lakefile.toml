@@ -27,5 +27,9 @@ name = "oath-tests"
 root = "Tests"
 
 [[lean_exe]]
+name = "oath-replay-gate"
+root = "Checks.NativeReplayGate"
+
+[[lean_exe]]
 name = "oath-inventory"
 root = "Inventory"

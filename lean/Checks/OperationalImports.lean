@@ -1,3 +1,4 @@
+import Checks.ImportAudit
 import Lean.Elab.Command
 import Lean.Util.Path
 import OathKernel.BIR.Authorization
@@ -22,33 +23,14 @@ import Oath.BIR.Generic.ObservationRun
 import Oath.BIR.Generic.SafetyRefusal
 import Oath.BIR.Generic.Summaries
 
-/- `lake build Checks.OperationalImports` also works with the dependent
-   calculus and its adapters absent. Inspect Lean's entire loaded module
-   graph, including unused imports that do not occur in any proof. -/
+import Oath.X64.Replay.Validate
+import Oath.Wasm.Replay.Validate
+
+/- Inspect the entire loaded graph, including unused imports. -/
 open Lean in
 run_cmd
   let env ← getEnv
-  let excluded := [`Oath.Consistency, `Oath.Conversion, `Oath.Elimination, `Oath.Equal,
-    `Oath.Graph, `Oath.Infer, `Oath.Module, `Oath.Preservation, `Oath.Primitives,
-    `Oath.Reduction, `Oath.Relocation, `Oath.Rewrite, `Oath.Semantics, `Oath.Syntax,
-    `Oath.Typing, `Oath.Universe, `Oath.Values, `Oath.Weak, `OathKernel.Dependent,
-    `Oath.BIR.Generic.Checked]
-  -- These bridges remain in the full audit. None may enter this build,
-  -- even indirectly through an otherwise operational utility.
-  let bridges := [`Oath.Wasm.Replay.Pin, `Oath.Wasm.Replay.Validate,
-    `Oath.X64.Replay.Pin, `Oath.X64.Replay.Validate] ++
-    ["Adequacy", "Binding", "Bounded", "CallAdequacy", "CallDenotation", "CallEquiv",
-     "CallLibrary", "CallQuotation", "CallReference", "CallRefusal", "Contracts",
-     "Counterexamples", "Family", "FirstHit", "ImmutableAdequacy", "ImmutableArguments",
-     "ImmutableCounter", "ImmutableDenotation", "ImmutableEquiv", "ImmutableLeaf",
-     "ImmutableLibrary", "ImmutableRefusal", "ImmutableSpec", "ImmutableTotal",
-     "LoopAdequacy", "LoopRefusal", "LoopRender", "LoopRoots", "LoopValues", "Numerals",
-     "Observation", "Quoted", "Refuse", "Render", "Roots", "Sharing", "Specification"].map
-       (Name.str `Oath.BIR.Generic)
-  for mod in env.header.moduleNames do
-    if excluded.any (·.isPrefixOf mod) || bridges.contains mod then
-      throwError "operational modules transitively import {mod}"
-  -- Checked is a structure in Generic.Roots, independent of the file name.
+  Checks.auditImports env
   if env.contains `Oath.BIR.Generic.Checked then
     throwError "dependent checker interface in operational modules"
   -- A new file or a detached import must not silently escape the check.
@@ -58,13 +40,12 @@ run_cmd
     for path in ← (System.FilePath.mk dir).walkDir do
       unless path.extension == some "lean" do continue
       let mod ← moduleNameOfFileName path none
-      if bridges.contains mod then continue
       unless (env.getModuleIdx? mod).isSome do
         throwError "operational module missing from import check: {mod}"
       count := count + 1
   -- These results must remain usable from the operational side of the
   -- boundary, including the visit evaluator used by authorization.
-  for root in [`OathKernel.BIR.inspect_sound, `OathKernel.BIR.Visits.evaluate_sound,
+  for root in [`Oath.BIR.NativeReference.verified, `OathKernel.BIR.inspect_sound, `OathKernel.BIR.Visits.evaluate_sound,
       `Oath.BIR.Generic.Execution.edited, `Oath.BIR.Generic.Batch.project,
       `Oath.BIR.Generic.Scalar.Contract.Point.total, `Oath.BIR.Generic.Recursion.walk_sound,
       `Oath.BIR.Generic.Recursion.Progress.decreases, `Oath.BIR.Generic.Loops.ranked_execution,

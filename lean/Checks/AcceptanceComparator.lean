@@ -14,26 +14,17 @@ import Lake.Check.Compare
 open System Lean
 
 private def prepare (dir : FilePath) : IO Unit := do
-  -- Cold-build from sources alone. Keep the aggregate modules and the
-  -- dependent calculus out of the sandbox, even during the migration.
+  -- Cold-build the two selections from sources alone.
   let inputs := #["Oath","OathKernel","Challenge.lean","Solution.lean","lake-manifest.json",
     "lean-toolchain","comparator.json","lakefile.toml"]
   discard <| IO.Process.run {cmd := "cp",args := (#["-R"] ++ inputs).push dir.toString}
-  let dependent := dir / "OathKernel/Dependent"
-  if ← dependent.pathExists then IO.FS.removeDirAll dependent
-  for mod in ["Consistency","Conversion","Elimination","Equal","Graph","Infer","Module",
-      "Preservation","Primitives","Reduction","Relocation","Rewrite","Semantics","Syntax",
-      "Typing","Universe","Values","Weak","Wasm/Replay/Pin","Wasm/Replay/Validate",
-      "X64/Replay/Pin","X64/Replay/Validate"] do
-    let path := dir / "Oath" / (mod ++ ".lean")
-    if ← path.pathExists then IO.FS.removeFile path
 
 private def targets (dir : FilePath) : IO Json := do
   let config ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "comparator.json")))
   let names ← IO.ofExcept (config.getObjValAs? (List String) "theorem_names")
   let expected := Json.mkObj [("challenge_module","Challenge"),("solution_module","Solution"),
     ("permitted_axioms",toJson ["propext","Quot.sound"]),("theorem_names",toJson names)]
-  unless config == expected && names.length ≥ 32 && names.eraseDups == names do
+  unless config == expected && names.length ≥ 45 && names.eraseDups == names do
     throw (IO.userError "unexpected comparator configuration or duplicate targets")
   for file in ["Challenge.lean","Solution.lean"] do
     let lines := (← IO.FS.readFile (dir / file)).splitOn "\n"

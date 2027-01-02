@@ -1,11 +1,11 @@
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 import Oath.Source
 import Lean.Data.Json
 
 namespace Checks.Source.ScalarTests
 open Oath.Source.Scalar
-open Oath.BIR.Generic hiding Selection
+open Oath.BIR.Generic
 open Oath.Source (Selection bytes)
 set_option backward.match.sparseCases false
 

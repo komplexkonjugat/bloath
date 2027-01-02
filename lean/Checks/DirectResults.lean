@@ -1,6 +1,5 @@
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
-import Oath.BIR.Generic.CallReference
 
 /- Standalone v33 Report links from `pin` followed by `prove --emit-bir`.
    Change just the operand in the original wire, leaving the signature
@@ -25,13 +24,10 @@ private def check (name hex : String) (input result : Ty) (offset before after :
   require s!"{name}: expected operand" (wire[offset]? == some before)
   let some a := Side.recover wire entry 128 | throw (IO.userError s!"{name}: original")
   let some b := Side.recover (wire.set offset after) entry 128 | throw (IO.userError s!"{name}: mutant")
-  require s!"{name}: same signature, different quoted runs"
-    (decide (Direct.shape c a.signature b.signature) &&
-      !decide (Direct.shape c a.signature {b.signature with result := .u8}) &&
-      Direct.run (Direct.family c a) != Direct.run (Direct.family c b))
+  require s!"{name}: same signature" (decide (Direct.shape c a.signature b.signature) &&
+    !decide (Direct.shape c a.signature {b.signature with result := .u8}))
   for (x,y,z) in cases do
-    let eval := fun side => (Direct.family c side).run (Scalar.Bounded.inputs x) 0
-    require s!"{name}: at {x}" (eval a == .returned y && eval b == .returned z)
+    require s!"{name}: at {x}" (frozen a x == .returned y && frozen b x == .returned z)
 
 def tests : IO Unit := do
   check "indexed" indexed .u32 .bool 261 22 21 [(0,0,1),(2^31-1,0,1),(2^31,1,0)]

@@ -1,5 +1,5 @@
 import Checks.Certificates
-import Oath.BIR.Generic.LoopRefusal
+import Oath.BIR.Generic.LoopRanking
 
 /- Exercise the same cut reconstruction as the two consumers. The
    independent observer starts with the parameter slots of the decoded
@@ -24,26 +24,7 @@ def shortExit (bytes : List Nat) := bytes.set 907 7
 def mutMoveParam := {countdown with name := nameBytes "oath_input:demo.mut_move_param"}
 def loopMoveCases (bytes : List Nat) := moveCases bytes 358 370
 
-def repeated : Bounded :=
-  {double with name := nameBytes "oath_input:demo.repeated", witness := 3}
-
-theorem repeated_spec :
-    repeated.Interprets (fun n => decide (n ≤ 1000000)) (fun n => 2*n) := double_spec
-
-open Oath Oath.Term in
-def point (name : List Nat) (x v : Nat) : Bounded :=
-  ⟨name,lam BIR.N (glob 37 ⋆ ♯0 ⋆ BIR.numeral x),lam BIR.N (BIR.numeral v),x⟩
-
-open Oath Oath.Term Oath.BIR in
-theorem point_spec (name : List Nat) (x v : Nat) :
-    (point name x v).Interprets (fun n => decide (n = x)) (fun _ => v) := by
-  intro D l n
-  constructor
-  · refine (Conv.root .beta).trans ?_
-    simp only [inst,sub,sub_numeral,push]
-    exact l.base.same (.refl _) (.refl _)
-  · refine (Conv.root .beta).trans ?_
-    rw [inst,sub_numeral]
+def repeated := nameBytes "oath_input:demo.repeated"
 
 def resultFor (bytes name xs : List Nat) (budget fuel : Nat) (mode : Oath.BIR.Mode) : Option Answer := do
   let a ← Loops.recover bytes name budget
@@ -72,45 +53,10 @@ theorem runs (ok : resultFor bytes name xs budget fuel mode = some (.returned n)
     rw [got]; rfl
   · contradiction
 
-theorem first_adequate (h : Checked m D) (ok : Loops.Contract.validate flagContract bytes budget m = true) :
-    ∃ p plan, V31.decodeModule bytes = some p ∧ Loops.layout p flagContract.name = some plan ∧
-      ∀ xs, witnessOk flagContract.params xs = true → ∃ i,
-        Execution p.image.code (start plan.signature (values xs) .contract) (.returned (.word i)) ∧
-        Loops.FirstHit 8 (values xs) i ∧ i ≤ 8 := by
-  obtain ⟨p,plan,dec,sig,good⟩ := Loops.Contract.adequate flagContract h ok
-  refine ⟨p,plan,dec,sig,?_⟩
-  intro xs valid
-  obtain ⟨i,fin,hit,written⟩ := (good.point _ (witness_represents valid)).returns rfl
-  have bound : some (decide (i ≤ 8)) = some true := written
-  exact ⟨i,fin,hit,of_decide_eq_true (Option.some.inj bound)⟩
-
-theorem refuse_hit (h : Checked m D) (actual : Executes bytes flagContract.name xs i .contract)
-    (valid : witnessOk flagContract.params xs = true) (wrong : ¬ Loops.FirstHit 8 (values xs) i) :
-    Loops.Contract.validate flagContract bytes budget m = false := by
-  apply Bool.eq_false_iff.mpr
-  intro ok
-  obtain ⟨p,plan,dec,sig,run⟩ := actual
-  obtain ⟨_,_,dec',sig',point⟩ := first_adequate h ok
-  rw [dec] at dec'
-  cases dec'
-  rw [sig] at sig'
-  cases sig'
-  obtain ⟨_,fin,hit,_⟩ := point xs valid
-  cases fin.deterministic run
-  exact wrong hit
-
 def observed (bytes name : List Nat) (x steps : Nat) (mode : Oath.BIR.Mode) : Option Scalars.Answer := do
   let p ← V31.decodeModule bytes
   let plan ← Loops.layout p name
   Scalars.run p.image.code (start plan.signature (Bounded.inputs x) mode) steps
-
-theorem refuse_point (h : Checked m D) (got : observed bytes name x steps .frozen = some a)
-    (wrong : a.exit ≠ .returned (.word v)) :
-    Loops.Bounded.validate (point name x v) bytes budget m = false := by
-  obtain ⟨p,dec,ok⟩ := Option.bind_eq_some_iff.mp got
-  obtain ⟨plan,sig,stop⟩ := Option.bind_eq_some_iff.mp ok
-  obtain ⟨_,_,endAt⟩ := Scalars.reached stop
-  exact Loops.Bounded.refuse h (point_spec name x v) dec sig (decide_eq_true rfl) endAt wrong
 
 -- Supply a failing continuation at all states that fail either progress
 -- condition. A fault at the first header suffices to refute the proposed
@@ -122,7 +68,7 @@ def probe (e : Loops.Edge) (body : Loops.Path) (x : Inputs) (fuel : Nat)
   inv s && !(Loops.observe .frozen x fuel s (Loops.install (fun _ _ => .fault) e.key more) body).normal
 
 def first (bytes : List Nat) (budget : Nat) : Option (Loops.Edge × Loops.Path) := do
-  let a ← Loops.recover bytes repeated.name budget
+  let a ← Loops.recover bytes repeated budget
   let .enter _ e body := a.path | none
   return (e,body)
 

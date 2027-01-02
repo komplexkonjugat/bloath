@@ -1,6 +1,6 @@
 import Oath.Wasm.Replay.Batch
 import Oath.Wasm.LLVM.Fallback.Build
-import Oath.BIR.Generic.Binding
+import Oath.BIR.NativeReference
 import Oath.Ground.Hidden
 
 /- The lock reader and hash implementation belong to the consumer.
@@ -33,20 +33,7 @@ def Lock.referenceName (l : Lock) : Bytes :=
 def Lock.request (l : Lock) (name : Bytes) : BIR.Reference.Request :=
   ⟨l.referenceName,name,l.input,l.result,l.interval,l.witness⟩
 
-def Lock.claim (l : Lock) (fn : Bytes) : Specification :=
-  .reference (l.request fn) l.reference
-
-structure CheckedGraph where
-  graph : Graph
-  statements : Oath.Module
-  checked : ∃ d, BIR.Generic.Checked statements d
-
-structure Reader where
-  decode : Bytes → Bytes → Option CheckedGraph
-  referenceHash : BIR.Reference.Request → Bytes → String
-
-def application (l : Lock) (wire : Bytes) (g : Graph) : Application :=
-  ⟨wire,l.reference,if Recursion.Direct.libraries g then 128 else 512,0⟩
+abbrev Reader := BIR.NativeReference.Reader
 
 inductive Witness where
   | safety (plans : Safety.Plans)
@@ -95,19 +82,16 @@ def authority (read : Reader) (p : Pin) (w : Witness) :=
   | some l,.graph proof =>
     decide (v.requests = [] ∧ p.source.target = Source.Target.linux64 ∧ p.widths = [l.input.width] ∧
       l.snapshot ≠ [] ∧ l.statements ≠ [] ∧ l.hash ≠ "") &&
-    (read.decode l.statements proof).any fun (g : CheckedGraph) =>
-      let r := l.request p.name
-      (l.claim p.name).bind (.direct r) l.hash (read.referenceHash r l.reference)
-        (application l v.original g.graph) g.graph g.statements
+    decide (l.hash = read (l.request p.name) l.reference) &&
+    BIR.NativeReference.check (l.request p.name) l.reference v.original l.statements proof
   | _,_ => false
 
 def Authorized (read : Reader) (p : Pin) (w : Witness) : Prop :=
   let v := p.links.verified
   match p.lock,w with
   | none,.safety plans => permits p.name p.widths v plans ∧ Safe p.name p.widths v
-  | some l,.graph proof => v.requests = [] ∧ ∃ g, read.decode l.statements proof = some g ∧
-      l.hash = read.referenceHash (l.request p.name) l.reference ∧
-      (l.claim p.name).Adequate (application l v.original g.graph)
+  | some l,.graph proof => v.requests = [] ∧ l.hash = read (l.request p.name) l.reference ∧
+      BIR.NativeReference.Verified (l.request p.name) l.reference v.original l.statements proof
   | _,_ => False
 
 variable {p : Pin} {read : Reader} {w : Witness} {s : SourceStage}
@@ -117,11 +101,11 @@ theorem authorized (h : authority read p w) :
   unfold Authorized authority at *
   cases l : p.lock <;> cases w <;> rw [l] at h <;> try contradiction
   · exact ⟨⟨h,permitted h⟩,covered (.inr (permitted h))⟩
-  · obtain ⟨shape,bound⟩ := Bool.and_eq_true_iff.mp h
+  · obtain ⟨head,pass⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨shape,bound⟩ := Bool.and_eq_true_iff.mp head
     have empty := (of_decide_eq_true shape).1
-    obtain ⟨g,found,pass⟩ := (Option.any_eq_true ..).mp bound
-    obtain ⟨_,checked⟩ := g.checked
-    exact ⟨⟨empty,g,found,(Specification.sound checked pass).2⟩,covered (name := p.name) (.inl empty)⟩
+    exact ⟨⟨empty,of_decide_eq_true bound,BIR.NativeReference.verified _ pass⟩,
+      covered (name := p.name) (.inl empty)⟩
 
 def canonical (p : Pin) := decide (p.toolchain = compiler ∧
   p.source.descriptors = Source.canonical p.source.descriptors ∧

@@ -1,3 +1,4 @@
+import Checks.ImportAudit
 import Lean.Compiler.ImplementedByAttr
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -17,15 +18,11 @@ open Lean
 run_cmd
   let env := (← getEnv).setExporting false
   let family := `OathKernel.Adequacy
-  let excluded := [`Oath.Consistency, `Oath.Conversion, `Oath.Elimination, `Oath.Equal,
-    `Oath.Graph, `Oath.Infer, `Oath.Module, `Oath.Preservation, `Oath.Primitives,
-    `Oath.Reduction, `Oath.Relocation, `Oath.Rewrite, `Oath.Semantics, `Oath.Syntax,
-    `Oath.Typing, `Oath.Universe, `Oath.Values, `Oath.Weak, `OathKernel.Dependent]
+  Checks.auditImports env
   -- Follow imports from the umbrella itself. Another import in this gate
   -- must never make an omitted child look covered.
   let mut reached : Std.HashSet Name := {family}
   for mod in env.header.moduleNames.reverse do
-    if excluded.any (·.isPrefixOf mod) then throwError "forbidden transitive import {mod}"
     unless reached.contains mod do continue
     let some i := env.getModuleIdx? mod | throwError "missing module {mod}"
     for imp in env.header.moduleData[i.toNat]!.imports do
@@ -91,7 +88,7 @@ run_cmd
       (``Comparison.Result.release, ``Oath.BIR.Opt.Release.Bound.preserve)] do
     unless (dependencies root).contains dep do throwError "{root} bypasses {dep}"
   logInfo m!"Scalar adequacy: {modules.size} modules, {localNames.size} constants \
-    ({proofs} theorems) within \{propext, Quot.sound}; no legacy imports"
+    ({proofs} theorems) within \{propext, Quot.sound}; import closure checked"
 
 end
 

@@ -1,5 +1,5 @@
 import Checks.X64LLVM
-import Checks.Runner
+import Checks.Support
 import Checks.Translator
 import Oath.BIR.Pin
 

@@ -1,3 +1,4 @@
+import Checks.ImportAudit
 import Lean.Compiler.ImplementedByAttr
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -32,12 +33,7 @@ private def reaches (env : Environment) (owned : Std.HashSet Name) (root target 
 run_cmd
   let env := (← getEnv).setExporting false
   let family := `OathKernel.LoopsAdequacy
-  let excluded := [`Oath.Consistency, `Oath.Conversion, `Oath.Elimination, `Oath.Equal,
-    `Oath.Graph, `Oath.Infer, `Oath.Module, `Oath.Preservation, `Oath.Primitives,
-    `Oath.Reduction, `Oath.Relocation, `Oath.Rewrite, `Oath.Semantics, `Oath.Syntax,
-    `Oath.Typing, `Oath.Universe, `Oath.Values, `Oath.Weak, `OathKernel.Dependent]
-  for mod in env.header.moduleNames do
-    if excluded.any (·.isPrefixOf mod) then throwError "legacy dependency: {mod}"
+  Checks.auditImports env
   unless (env.getModuleIdx? family).isSome do throwError "missing loops adequacy umbrella"
   let mut files := 0
   for path in ← (System.FilePath.mk "OathKernel/LoopsAdequacy").walkDir do
@@ -74,7 +70,7 @@ run_cmd
     for dep in [``native_okp1_consumer_sound, ``native_okc1_consumer_sound, operational] do
       unless reaches env owned root dep do throwError "{root} does not use {dep}"
   logInfo m!"LoopsAdequacy: {files} modules, {owned.size} constants ({theorems} theorems) \
-    within \{propext, Quot.sound}, {applications.length} dual replay paths, no legacy imports"
+    within \{propext, Quot.sound}, {applications.length} dual replay paths, import closure checked"
 
 end
 

@@ -1,4 +1,5 @@
 import Checks.X64FallbackExec
+import Oath.BIR.Pin
 import Oath.X64.Replay.Validate
 import Oath.Wasm.Replay.Validate
 import Lean.Data.Json
@@ -87,7 +88,7 @@ private def proposal (cmd replay : String) (dir : FilePath) (name code : String)
   return (⟨s,[],name,ws,X64.Replay.compiler,none,⟨v,v⟩,X64.Replay.contract,.llvm,offer,none⟩,plan)
 
 private def nativeGate (pin : X64.Replay.Pin) (plan : List Nat) :=
-  let reader : X64.Replay.Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
+  let reader : X64.Replay.Reader := Oath.BIR.Pin.referenceHash
   X64.Replay.sourceGate X64.Replay.composed reader pin (.safety ⟨plan,none⟩)
 
 private def nativeBundle (dir : FilePath) (p : X64.Replay.Pin) (plan : List Nat) : IO Unit := do
@@ -114,7 +115,7 @@ private def web (dir : FilePath) (c : Sample) (s : Source.Selection) (ws : List 
   let offer ← read (dir / "web/optimized.wasm")
   let pin : Wasm.Replay.Pin := ⟨s,c.name,ws,Wasm.Replay.compiler,none,⟨v,r⟩,Wasm.Replay.contract,
     .llvm,← read (dir / "web/baseline.wasm"),offer,none⟩
-  let reader : Wasm.Replay.Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
+  let reader : Wasm.Replay.Reader := Oath.BIR.Pin.referenceHash
   let gate := Wasm.Replay.sourceGate Wasm.Replay.composed reader pin (.safety ⟨plan,none⟩)
   let result := Wasm.LLVM.Fallback.build (Wasm.Replay.consumer pin digest gate).source
     pin.base pin.key pin.offer

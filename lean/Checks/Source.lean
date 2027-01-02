@@ -1,4 +1,4 @@
-import Checks.Runner
+import Checks.Support
 import Checks.SourceResolution
 import Oath.Source
 

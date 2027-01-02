@@ -32,37 +32,50 @@ private def canonical (j : Json) : String := Id.run do
     else if u < 65536 then escape16 out u
     else escape16 (escape16 out (0xd800 + (u-65536)/1024)) (0xdc00 + u%1024)) ""
 
-private def rawDigest (args : Array Json) := Oath.sha256 (canonical (.arr args)).toUTF8
+-- Use machine words for the large export. The checker uses bounded
+-- digit operations so no exported proof depends on stock bitwise axioms.
+section
+open Oath.SHA256 Oath.BIR.Generic
+
+private theorem word_eq (op : Bool → Bool → Bool) (x y z : UInt32)
+    (h : ∀ i, z.toNat.testBit i = op (x.toNat.testBit i) (y.toNat.testBit i)) :
+    word op x y = z := by
+  apply UInt32.toNat_inj.mp
+  rw [Oath.SHA256.word,UInt32.toNat_ofNatLT]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  have d (a : Nat) : a.testBit i = digit a i := Nat.testBit_eq_decide_div_mod_eq
+  rw [d,bits_digit,← d,← d,← h,← Nat.testBit_mod_two_pow,Nat.mod_eq_of_lt z.toNat_lt]
+
+private theorem band_eq : band = UInt32.land := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_and x.toNat y.toNat)
+
+private theorem bor_eq : bor = UInt32.lor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_or x.toNat y.toNat)
+
+private theorem bxor_eq : bxor = UInt32.xor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_xor x.toNat y.toNat)
+
+private theorem bnot_eq : bnot = UInt32.complement := by
+  funext x
+  rw [bnot,← UInt32.toNat_not,UInt32.ofNat_toNat]; rfl
+
+private def hashBytes := hashWith UInt32.land UInt32.lor UInt32.xor UInt32.complement
+
+example : hashBytes = Oath.sha256 := by
+  rw [Oath.sha256,band_eq,bor_eq,bxor_eq,bnot_eq]
+  rfl
+
+end
+
+private def rawDigest (args : Array Json) := hashBytes (canonical (.arr args)).toUTF8
 private def digest (args : Array Json) := hex (rawDigest args)
 
 private def fields (line : String) :=
   (line.splitToList Char.isWhitespace).filter (· != "")
-
-abbrev Labels := HashMap String String
-
--- Only subject literals from the re-read frames can vary with the build
--- image. Bind each to its file and role, including both comparisons.
-def parseLabels (text : String) : Except String Labels := do
-  let mut labels : Labels := {}
-  let mut slots : HashSet String := {}
-  for line in text.trimAscii.toString.splitOn "\n" do
-    let [slot,label] := fields line | throw "bad replay label row"
-    let [file,role] := slot.splitOn "." | throw s!"bad replay slot {slot}"
-    let stem := role ++ "_"
-    let value := (label.drop stem.length).toString
-    let valid := if role == "equiv" then
-      value.length == 52 && value.toList.all fun c => ('A' ≤ c && c ≤ 'Z') || ('2' ≤ c && c ≤ '7')
-    else
-      value.length == 32 && value.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
-    unless !file.isEmpty && !role.isEmpty && label.startsWith stem && valid &&
-        !slots.contains slot && !labels.contains label do throw s!"invalid label at {slot}"
-    slots := slots.insert slot
-    labels := labels.insert label slot
-  unless slots.size == 22 do throw "incomplete replay labels"
-  return labels
-
-private def replayLabels : IO Labels :=
-  throw (IO.userError "legacy full-artifact replay labels were removed")
 
 -- Keep numeric name components distinct from string components. Dotted
 -- spelling is used only for the public roots, axiom sets and headers.
@@ -149,7 +162,7 @@ private def Export.level (e : Export) (tag : String) (v : Json) : Except String 
 
 -- Binder names and implicitness can differ between alpha-equivalent
 -- shared nodes. Retain the de Bruijn indices and the order of children.
-private def Export.expression (e : Export) (labels : Labels) (tag : String) (v : Json) :
+private def Export.expression (e : Export) (tag : String) (v : Json) :
     Except String (ByteArray × Edges) := do
   let mut payload := Json.null
   let mut edges := Edges.leaf
@@ -166,10 +179,7 @@ private def Export.expression (e : Export) (labels : Labels) (tag : String) (v :
       payload := .arr #[.arr name,← v.getObjVal? "idx"]
       edges := .proj n (← field v "struct")
   | "sort" => payload := .str (← atIndex e.levels (← v.getNat?))
-  | "strVal" =>
-    if let some slot := labels.get? (← v.getStr?) then payload := .arr #["replay label",slot]
-    else payload := v
-  | "bvar" | "natVal" => payload := v
+  | "strVal" | "bvar" | "natVal" => payload := v
   | "app" => edges := .pair (← field v "fn") (← field v "arg")
   | "forallE" | "lam" => edges := .pair (← field v "type") (← field v "body")
   | "letE" => edges := .triple (← field v "type") (← field v "value") (← field v "body")
@@ -249,7 +259,7 @@ private def Export.declaration (e : Export) (tag : String) (v : Json) : Except S
   let graph ← g.add members ⟨first,digest #[.arr body],refs,tag == "axiom",statement⟩
   return ⟨names,levels,hashes,edges,graph⟩
 
-private def Export.step (e : Export) (labels : Labels) (j : Json) : Except String Export := do
+private def Export.step (e : Export) (j : Json) : Except String Export := do
   let obj ← j.getObj?
   let [(tag,v)] := ((obj.erase "in").erase "il" |>.erase "ie").toList
     | throw "expected a single export tag"
@@ -267,7 +277,7 @@ private def Export.step (e : Export) (labels : Labels) (j : Json) : Except Strin
     return {e with levels := e.levels.push level}
   if let some i := obj.get? "ie" then
     unless obj.size == 2 && (← i.getNat?) == e.edges.size do throw "bad expression index"
-    let (hash,edges) ← e.expression labels tag v
+    let (hash,edges) ← e.expression tag v
     return {e with hashes := e.hashes ++ hash, edges := e.edges.push edges}
   e.declaration tag v
 
@@ -278,7 +288,7 @@ private def checkMetadata (head : Json) : Except String Unit := do
     ("lean",Json.mkObj [("version","4.37.1"),("githash","6be762c4573d467cf3159beda61a8e74cc269a36")])]
   unless (← head.getObjVal? "meta") == pinned do throw "wrong Lean or exporter"
 
-private def readGraph (path : System.FilePath) (labels : Labels) : IO Graph :=
+private def readGraph (path : System.FilePath) : IO Graph :=
   IO.FS.withFile path .read fun handle => do
     let head ← IO.ofExcept (Json.parse (← handle.getLine))
     IO.ofExcept (checkMetadata head)
@@ -286,7 +296,7 @@ private def readGraph (path : System.FilePath) (labels : Labels) : IO Graph :=
     repeat
       let line ← handle.getLine
       if line.isEmpty then break
-      e ← IO.ofExcept (e.step labels (← IO.ofExcept (Json.parse line)))
+      e ← IO.ofExcept (e.step (← IO.ofExcept (Json.parse line)))
     return e.graph
 
 -- Different members of a mutual block share a fingerprint. Still count
@@ -356,16 +366,15 @@ private structure Row where
 private abbrev Table := HashMap String Row
 
 private def expected (mode text : String) : Except String Table := do
-  unless ["constructive","aggregate","full"].contains mode do throw s!"unknown mode {mode}"
+  unless mode == "constructive" do throw s!"unknown mode {mode}"
   let mut seen : HashSet String := {}
   let mut table : Table := {}
   for line in text.trimAscii.toString.splitOn "\n" do
     let [group,name,type,deps,axioms] := fields line | throw "invalid inventory row"
     if seen.contains name then throw s!"duplicate expected root {name}"
     seen := seen.insert name
-    unless ["C","A","F"].contains group do throw "unknown root group"
-    if group == "C" || (group == "A" && mode == "aggregate") || mode == "full" then
-      table := table.insert name ⟨type,deps,axioms⟩
+    unless group == "C" do throw "expected a constructive root"
+    table := table.insert name ⟨type,deps,axioms⟩
   if table.isEmpty then throw "empty expected roots"
   return table
 
@@ -444,14 +453,13 @@ private def controls (table : Table) (names : Array String) : Except String Unit
   let extra ← add g "Extra"
   if let .ok _ := extra.coverage #[] (← extra.order) then throw "unrequested declaration accepted"
 
-private def checkInputs (mode : String) (bin : System.FilePath) : IO Unit := do
+private def checkInputs (bin : System.FilePath) : IO Unit := do
   for (tool,pin) in [
       ("leanexport","4f5226680a15811444273975284fcb78cf7f8e6af7afa6312ab41a5b945b8542"),
       ("nanoda_bin","5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe")] do
-    unless hex (Oath.sha256 (← IO.FS.readBinFile (bin / tool))) == pin do
+    unless hex (hashBytes (← IO.FS.readBinFile (bin / tool))) == pin do
       throw (IO.userError s!"wrong SHA-256 for {tool}")
   -- Refusal is built directly, outside Lake's content-addressed build.
-  let _ := mode
   for unit in ["Refusal"] do
     let obj : System.FilePath := s!".lake/build/lib/lean/{unit}.olean"
     let src : System.FilePath := s!"{unit}.lean"
@@ -459,14 +467,13 @@ private def checkInputs (mode : String) (bin : System.FilePath) : IO Unit := do
       throw (IO.userError s!"stale {unit}")
 
 def check (mode : String) (config path bin : System.FilePath) : IO Unit := do
-  checkInputs mode bin
+  checkInputs bin
   let table ← IO.ofExcept (expected mode (← IO.FS.readFile "theorems.tsv"))
   let json ← IO.ofExcept (Json.parse (← IO.FS.readFile config))
   let names ← IO.ofExcept (json.getObjValAs? (Array String) "pp_declars")
   IO.ofExcept (parity table names)
   IO.ofExcept (controls table names)
-  let labels ← if mode == "full" then replayLabels else pure {}
-  let graph ← readGraph path labels
+  let graph ← readGraph path
   for header in ← IO.ofExcept (headers graph names table) do IO.println header
 
 end Inventory
