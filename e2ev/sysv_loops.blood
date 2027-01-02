@@ -3,10 +3,10 @@ namespace e2ev
 // Check the decoded operands, including REX extensions, SIB scale and
 // sign-extended displacement. Branch destinations are instruction indices.
 priv fn instruction(d: [u8], x: Native, pc: u64, kind: XKind, width: u64,
-                    dst: u64, src: u64, aux: u64, imm: u64) fails { Refusal } {
+                    dst: u64, src: u64, aux: u64, imm: u64, scale: u64 = 1) fails { Refusal } {
     let i = x.ops[pc]
     if i.kind != kind || i.width != width || i.dst != dst || i.src != src ||
-        i.aux != aux || i.scale != 1 || i.imm != imm {
+        i.aux != aux || i.scale != scale || i.imm != imm {
         fail problem(d, .Compare, i.at, "machine transition operand")
     }
 }
@@ -22,16 +22,14 @@ priv fn ri(d: [u8], x: Native, pc: u64, kind: XKind, width: u64, dst: u64, value
 // Shared save/restore across the checked arithmetic and loop lowerings.
 // The jump buffer lives in [-320,-64); the input spill and old TLS state
 // are above it and the packed array (when present) is entirely below it.
-priv fn checked_frame(d: [u8], x: Native, frame: u64) fails { Refusal } {
+priv fn checked_frame(d: [u8], x: Native, frame: u64, finish: u64) fails { Refusal } {
     saved_frame(d, x)?
     let p = x.entry.file
     let reserve = frame + 280
     let first = 35u64
-    let finish = 51u64
     let capture = p + 24
     if frame != 0 {
         first = 41
-        finish = 61
         capture = p + 53
         // The probe loop touches one word per page, decreasing the
         // distance to R11 by 4096 until the exact page boundary.
@@ -67,7 +65,7 @@ priv fn checked_frame(d: [u8], x: Native, frame: u64) fails { Refusal } {
 
 priv fn native_checked(d: [u8], x: Native, s: Subject, k: u64) -> u64 fails { Refusal } {
     if x.ops.len() != 63 { fail problem(d, .Compare, x.entry.file, "checked arithmetic layout") }
-    checked_frame(d, x, 0)?
+    checked_frame(d, x, 0, 51)?
     rr(d, x, 35, .Mov, 64, 2, 13)?
     instruction(d, x, 36, .Load, 64, 13, 5, IMM, 0u64.wrapping_sub(48))?
     rr(d, x, 37, .Mov, 64, 0, 13)?
@@ -92,9 +90,24 @@ priv fn native_checked(d: [u8], x: Native, s: Subject, k: u64) -> u64 fails { Re
     x.ops.len()
 }
 
+priv fn native_bounded(d: [u8], x: Native, bound: u64) -> u64 fails { Refusal } {
+    if x.ops.len() != 56 { fail problem(d,.Compare,x.entry.file,"bounded square layout") }
+    checked_frame(d,x,0,42)?
+    instruction(d,x,35,.Load,64,0,5,IMM,0u64.wrapping_sub(48))?
+    ri(d,x,36,.Cmp,64,0,bound)?
+    // Unsigned JAE rejects negative words and the entire upper tail.
+    transfer(d,x,37,50,3)?
+    instruction(d,x,38,.Lea,64,14,IMM,0,4,4)?
+    rr(d,x,39,.Store,64,3,13)?
+    reset_call(d,x,x.ops[40].at)?
+    rr(d,x,41,.Mov,64,0,14)?
+    trap_block(d,x,x.ops[50].at)?
+    x.ops.len()
+}
+
 priv fn native_packed(d: [u8], x: Native, info: PackedLoop) -> u64 fails { Refusal } {
     if x.ops.len() != 115 { fail problem(d, .Compare, x.entry.file, "packed loop layout") }
-    checked_frame(d, x, info.frame)?
+    checked_frame(d, x, info.frame, 61)?
     let base = 0u64.wrapping_sub(320 + info.size)
     rr(d, x, 41, .Mov, 64, 15, 3)?
     instruction(d, x, 42, .Load, 32, 3, 5, IMM, 0u64.wrapping_sub(44))?

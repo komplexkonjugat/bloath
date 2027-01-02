@@ -38,13 +38,19 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
         fail problem(bir, .Bir, 5, "target mismatch")
     }
     let g = new_dag()
-    if s.output == I64 && (s.extent > 0 || s.blocks.any(|b| b.rows.any(|i| i.op == 5 && i.tag <= 7))) {
+    if s.output == I64 && (s.extent > 0 || s.blocks.any(|b| b.rows.any(|i|
+        i.op == 5 && (i.tag <= 7 || ((i.tag is 27 | 28 | 29) && s.regs[i.x] == I64))))) {
         if s.args.len() != 1 { fail problem(bir,.Bir,s.export_at,"loop arity") }
         if s.extent > 0 {
             let packed = packed_loop(mut g, s)?
             g.stage = .Compare
             if route == .Wasm32 { return web_packed(mut g, decode_wasm(artifact, symbol)?, packed)? }
             return native_packed(artifact, decode_x64(artifact, symbol)?, packed)?
+        } else if s.blocks.len() == 12 {
+            let bound = bounded_difference(mut g, s)?
+            g.stage = .Compare
+            if route == .Wasm32 { return web_bounded(mut g, decode_wasm(artifact, symbol)?, bound)? }
+            return native_bounded(artifact, decode_x64(artifact, symbol)?, bound)?
         } else {
             let increment = square_difference(mut g, s)?
             g.stage = .Compare

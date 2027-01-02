@@ -7,7 +7,7 @@ priv fn test_root() -> str needs { std.sys.Fs } {
 priv fn test_symbol(example: str) -> str {
     match example {
         "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
-        "border" => "frame", "xor_order" => "xorshift_next", "guarded" => "run_start", _ => example.clone()
+        "border" | "signed_frame" => "frame", "xor_order" => "xorshift_next", "guarded" => "run_start", _ => example.clone()
     }
 }
 
@@ -40,9 +40,10 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
-    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
+    } else if symbol is "frame" | "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
         "shift" | "pack_signed" | "zigzag" | "masked" | "full_mask" | "wide_bits" | "u16_at" {
-        let manifest = "Package { name: \"example\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
+        let package = if symbol == "frame" { "tiles" } else { "example" }
+        let manifest = "Package { name: \"$package\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
         if example == "wide_bits" {
@@ -317,6 +318,7 @@ priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u6
         for i in x.ops { offsets.push(i.at) }
         edits = match symbol {
             "prime_count_efficient" => [(44,1,0x83),(76,3,1),(79,0,0x73),(107,0,0x72),(103,4,d[offsets[103]+4]^1)],
+            "frame" if x.ops.len() == 56 => [(36,2,0x40),(37,0,0x77),(38,3,0x45),(38,4,5)],
             "frame" => [(39,0,0x71),(41,0,0x71),(44,0,0x71),(46,0,0x71)],
             "is_gif" => [(50,3,5),(50,3,7),(51,0,0x72),(64,3,5),(69,2,4)],
             "exit_code" => [(41,3,8),(47,3,16)],
@@ -328,6 +330,7 @@ priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u6
         for i in w.functions[w.entry].ops { offsets.push(i.at) }
         edits = match symbol {
             "prime_count_efficient" => [(8,0,79),(110,0,84),(119,0,84),(115,1,1),(104,2,1)],
+            "frame" if offsets.len() == 16 => [(2,1,0xc0),(3,0,85),(11,1,3),(13,1,5)],
             "frame" => [(14,0,84),(34,0,81),(52,0,81),(63,0,70)],
             "is_gif" => [(24,1,5),(24,1,7),(25,0,75),(55,1,5),(63,1,4),(60,2,1)],
             "exit_code" => [(8,2,8),(21,2,16)],
@@ -379,6 +382,16 @@ priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u6
             count += refused(validate(replace_byte(bir, i.at+3, 23), d, symbol, route), .Source)
         }
     }
+    if symbol == "frame" {
+        let subject = decode_bir(bir)?
+        if subject.blocks.len() == 12 {
+            for (block,pc,tag) in [(0u64,2u64,23u8),(2,2,23),(7,13,27),(8,8,23)] {
+                let i = subject.blocks[block].rows[pc]
+                assert i.op == 5
+                count += refused(validate(replace_byte(bir,i.at+3,tag),d,symbol,route),.Source)
+            }
+        }
+    }
     count
 }
 
@@ -389,7 +402,7 @@ test "rebuild and validate the packed sieve, signed frame, views, option and rec
     let temp = std.r#test.TempDir.with_prefix("e2ev-shapes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let count = 0u64
-    for example in ["prime","border","is_gif","packed_nibble","exit_code"] {
+    for example in ["prime","border","signed_frame","is_gif","packed_nibble","exit_code"] {
         let symbol = test_symbol(example)
         for ext in ["so","wasm"] {
             let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
@@ -402,9 +415,11 @@ test "rebuild and validate the packed sieve, signed frame, views, option and rec
                 let pin = ground_pin(ext == "wasm",false,symbol,bir,d)?
                 assert pin.verify(d,ground_evidence(pin,false)?,oath_kernel.WORK_CAP)? == r.instructions
             }
-            differential_pair(temp.path(),example,ext,bir,d)?
+            // Only the release version has a pinned reference. The
+            // unrestricted export exercises the four overflow paths.
+            if example != "signed_frame" { differential_pair(temp.path(),example,ext,bir,d)? }
             count += additional_controls(bir,d,symbol,route)?
         }
     }
-    assert count == 49
+    assert count == 65
 }

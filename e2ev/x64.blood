@@ -100,6 +100,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
     }
     if op == 36 { return XOp { at, kind: .And, width: 8, dst: 0, imm: byte(mut r, d)? } }
     if op == 60 { return XOp { at, kind: .Cmp, width: 8, dst: 0, imm: byte(mut r, d)? } }
+    if op == 61 { return XOp { at, kind: .Cmp, width, dst: 0, imm: immediate(mut r,d,4,width == 64)? } }
     if op == 15 {
         op = 256 + byte(mut r, d)?
         if op >= 384 && op < 400 {
