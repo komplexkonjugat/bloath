@@ -35,3 +35,24 @@ test "published goals reject missing dependencies and changed statements" provid
         assert !same_goals(std.json.Value.parse(ref.replace(needle,"changed"))?,actual)?
     }
 }
+
+test "a rejected goal comparison leaves the last checked report intact" provide {
+    std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv
+} {
+    let tmp = std.r#test.TempDir.with_prefix("oath-replay-goals")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let root = tmp.path()
+    std.sys.Fs.make_dir_all("$root/integration")?
+    std.sys.Fs.make_dir_all("$root/docs/goals")?
+    std.sys.Fs.make_dir_all("$root/build/bin")?
+    std.sys.Fs.make_dir_all("$root/build/goals")?
+    std.sys.Fs.write_atomic("$root/integration/replay.blood",std.sys.Fs.read("integration/replay.blood")?)?
+    std.sys.Fs.symlink(std.sys.Fs.resolve("examples")?,"$root/examples")?
+    std.sys.Fs.symlink(std.sys.Fs.resolve(EXE)?,"$root/$EXE")?
+    let ref = std.sys.Fs.read_text("docs/goals/singleton.txt")?
+    std.sys.Fs.write_atomic("$root/docs/goals/singleton.txt",ref.replace("example.singleton","example.other"))?
+    let saved = "$root/build/goals/singleton.txt"
+    std.sys.Fs.write_atomic(saved,ref)?
+    let out = integration.invoke("blood",root,["run","integration/replay.blood"],1)?
+    assert out.stderr.contains("singleton: changed goal report") && std.sys.Fs.read_text(saved)? == ref
+}
