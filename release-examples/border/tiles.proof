@@ -1,4 +1,15 @@
-import machine
+import spec
+import areas
+import order
+import bounds
+import logic
 
-def allowed(n: Nat) -> Bool { le(n,1000000) }
-def perimeter(n: Nat) -> Nat { 4*(n+1) }
+fn allowed(slot,n) = spec.D(slot,n);
+fn perimeter(slot,n) = areas.perimeter(slot,n);
+
+lemma domain(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures logic.Holds(allowed(slot,n)); { finish by bounds.within_domain {x:n}; }
+
+lemma value(slot,inner,n) ensures areas.area(slot,n) == perimeter(slot,n); {
+    finish by areas.difference;
+}

@@ -1,11 +1,27 @@
-import loops
 import areas
+import bounds
+import spec
+import order
+import words
+import machine
+import loops
+import run
 
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,1000000),h);
-    // Expose the guard operands for rw. Conversion checks the shared run.
-    let count = 4*(n+1);
-    let edges = guard(I64NatBool(n+1),guard(I64NatBool(count),returned(count)));
-    let ok: EqualRuns(fn(_) => edges,fn(_) => edges) =
-        rw(fits(n+1,edge(n,hi)),border_fits(n,hi),pair(0,pair(0,pair(refl,pair(refl,refl)))));
-    rw(fits(n,smaller(n,hi)),hi,ok)
+fn edges(slot,n) = run.guard(machine.I64NatBool(slot,n),run.guard(spec.D(slot,n),
+    run.guard(machine.I64NatBool(slot,words.plus(n,words.one)),
+    run.guard(machine.I64NatBool(slot,areas.perimeter(slot,n)),run.returned(areas.perimeter(slot,n))))));
+
+lemma value(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures edges(slot,n) == run.returned(areas.perimeter(slot,n)); {
+    rewrite areas.fits forward at lhs where { h by areas.smaller; };
+    rewrite bounds.within_domain {x:n} forward at lhs;
+    rewrite areas.fits {n:words.plus(n,words.one)} forward at lhs where { h by areas.edge; };
+    rewrite areas.border_fits forward at lhs;
+    finish by compute;
+}
+
+lemma entry(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures loops.EqualRuns(loops.trace(nil,edges(slot,n)),loops.trace(nil,edges(slot,n))); {
+    rewrite value forward at goal;
+    finish by compute;
+}

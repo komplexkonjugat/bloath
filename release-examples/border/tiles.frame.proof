@@ -1,18 +1,7 @@
+import spec
+import order
 import loops
-import areas
+import edges
+import frame
 
-attach entry := fn(n,h) =>
-    let hi = both_right(le(0,n),le(n,1000000),h);
-    let a = smaller(n,hi);
-    let b = side(n,hi);
-    let count = 4*(n+1);
-    let edges = guard(I64NatBool(n+1),guard(I64NatBool(count),returned(count)));
-    let outer = (n+2)*(n+2);
-    let area = sub(outer,n*n);
-    let frame = guard(I64NatBool(n+2),guard(I64NatBool(outer),guard(I64NatBool(n*n),
-        guard(both(le(n*n,outer),I64NatBool(area)),returned(area)))));
-    // Rewrite the arithmetic guards after substituting the shared values.
-    let ok: EqualRuns(fn(_) => edges,fn(_) => frame) =
-        rw(fits(n+1,edge(n,hi)),fits(n+2,b),area_fits(n+2,b),area_fits(n,a),
-           contains(n),difference(n),border_fits(n,hi),pair(0,pair(0,pair(refl,pair(refl,refl)))));
-    rw(fits(n,a),hi,ok)
+attach entry { finish by frame.equal_runs; }
