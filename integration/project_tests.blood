@@ -2,6 +2,100 @@
 /// the verifier workspace. All inputs are local to the test.
 namespace integration
 
+test "build refuses malformed, misplaced and generic markers before publication" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-markers")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\" }")?
+    std.sys.Fs.write_atomic("$dir/main.blood","namespace lab\npub fn main() -> u8 { 0 }")?
+    for (item,why) in [
+        ("@oath(false) fn bad() {}","write @oath without arguments"),
+        ("@oath @oath fn bad() {}","duplicate @oath"),
+        ("@oath struct Data { x: u8 }","@oath on struct Data"),
+        ("trait Codec { @oath fn ping() -> u8 }","member ping in trait Codec"),
+        ("@oath pub fn id<T>(move x: T) -> T { x }","generic @oath function lab.id")
+    ] {
+        std.sys.Fs.write_atomic("$dir/extra.blood","namespace lab\n$item\n")?
+        let out = report(exe,dir,["build",".","-o","run"],2)?
+        assert out.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert (out.get("reason")?.as_str() ?? "").contains(why)
+        assert out.get("outputs")?.len() == 0 && !std.sys.Fs.exists("$dir/run")?
+    }
+}
+
+@timeout(secs: 180)
+test "an ordinary build keeps the bit writer guard and ignores unmarked siblings" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-runtime")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"modular\", entry: \"modular.main\", caps: [.Env] }")?
+    let source = "$REVERSE
+        fn unused(x: u32) -> u32 { 1 / x }
+        pub fn main() -> u8 needs { std.sys.Env } {
+            let n = std.os.args()[0].parse_u64() ?? return 3
+            bit_reverse(3,n.to_u32()).to_u8()
+        }"
+    std.sys.Fs.write_atomic("$dir/main.blood",source)?
+    std.sys.Fs.write_atomic("$dir/modular.unused.proof","invalid proof")?
+    let output = "$dir/run"
+    for profile in ["--dev","--release"] {
+        let built = invoke(exe,dir,["build",profile.clone(),"--explain","-o","run"],0)?
+        assert built.stdout.contains("1 verified") && built.stdout.contains("PROVED  modular.bit_reverse")
+        assert !built.stdout.contains("modular.unused") && !built.stdout.contains("modular.main")
+        let _ = invoke(output,dir,["8"],192)?
+        let denied = invoke(output,dir,["9"],101)?
+        assert denied.stderr.contains("requires_violation") && denied.stderr.contains("modular.bit_reverse")
+    }
+    let before = std.sys.Fs.stat(output)?
+    let image = std.sys.Fs.read(output)?
+    std.sys.Fs.write_atomic("$dir/modular.bit_reverse.proof","invalid proof")?
+    let open = report(exe,dir,["build","-o","run"],2)?
+    assert open.get("verdict")?.as_str() == .Some("UNKNOWN") && open.get("outputs")?.len() == 0
+    assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == image
+    assert std.sys.Fs.read_text("$dir/main.blood")? == source
+    let _ = invoke(output,dir,["8"],192)?
+}
+
+test "proof and build outputs preserve locks, source files, directories and symlinks" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = installed()?
+    let temp = std.r#test.TempDir.with_prefix("oath-destinations")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let pkg = "Package { name: \"modular\", entry: \"modular.main\" }"
+    let source = "$REVERSE\npub fn main() -> u8 { bit_reverse(3,8).to_u8() }\n"
+    let lock = "Lock { deps: [] }\n"
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg)?
+    std.sys.Fs.write_atomic("$dir/package.lock",lock)?
+    std.sys.Fs.write_atomic("$dir/main.blood",source)?
+    std.sys.Fs.make_dir_all("$dir/blocked.okp")?
+    std.sys.Fs.write_atomic("$dir/blocked.okp/keep","original")?
+    let _ = target(exe,dir,["prove",".","modular.bit_reverse","--out","entry.okp"])?
+    let _ = invoke(exe,dir,["prove",".","modular.bit_reverse","--out","package.lock"],2)?
+    let denied = target(exe,dir,["prove",".","modular.bit_reverse","--out","blocked.okp"],2)?
+    assert std.json.encode(denied).contains("non-regular")
+    assert std.sys.Fs.read_text("$dir/blocked.okp/keep")? == "original"
+    assert std.sys.Fs.read_text("$dir/package.lock")? == lock
+    let _ = invoke(exe,dir,["build","-o","run"],0)?
+    let image = std.sys.Fs.read("$dir/run")?
+    std.sys.Fs.symlink("run","$dir/alias")?
+    let link = std.sys.Fs.lstat("$dir/alias")?
+    for dest in ["alias","package.blood","main.blood","oath.lock","run.state-abi.json"] {
+        let r = report(exe,dir,["build","-o",dest.clone()],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("outputs")?.len() == 0
+    }
+    assert std.sys.Fs.lstat("$dir/alias")? == link && std.sys.Fs.read("$dir/alias")? == image
+    assert std.sys.Fs.read_text("$dir/main.blood")? == source && std.sys.Fs.read_text("$dir/package.blood")? == pkg
+    assert !std.sys.Fs.exists("$dir/oath.lock")? && !std.sys.Fs.exists("$dir/run.state-abi.json")?
+}
+
 priv fn with_driver(exe: str, dir: str, move args: Vec<str>, move extra: Vec<str>) -> std.sys.Output
     needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError }
 {
