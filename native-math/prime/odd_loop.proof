@@ -3,21 +3,18 @@ import counting
 import divisors
 import odd_count
 import odds
-import packed_bits
 import packed_rows
 import strike
 
 // At candidate 2k + 3 the byte projection contains all earlier odd
 // rows. Its bit decides whether to increment. The accumulator is
 // seeded with the sole even prime, after the small-input branch.
-fn tested(slot,inner,outer,frame,depth,k) = packed_bits.clear(slot,inner,strike.buffer(slot,inner,outer,frame,depth,k,
-    k),packed_rows.odd_at(k));
+fn tested(slot,inner,outer,frame,depth,k) = strike.read_at(slot,inner,outer,frame,depth,bounds.eight,k);
 fn process(slot,inner,outer,frame,depth,c,k) = bounds.bump(tested(slot,inner,outer,frame,depth,k),c);
-fn count_read(slot,inner,outer,frame,depth,w,c,k) = select(packed_bits.byte_clear(slot,inner,w,strike.buffer(slot,
-    inner,outer,frame,depth,k,k),packed_rows.odd_at(k)),c,bounds.inc(c));
-fn scan_rows(slot,inner,outer,frame,depth,index,w,k) = fold(k,bounds.one,cell,select(packed_bits.byte_clear(slot,inner,
-    w,strike.buffer(slot,inner,outer,frame,depth,right(fst(cell)),right(fst(cell))),
-    packed_rows.odd_at(right(fst(cell)))),right(right(cell)),bounds.inc(right(right(cell)))));
+fn count_read(slot,inner,outer,frame,depth,w,c,k) = select(strike.read_at(slot,inner,outer,frame,depth,w,k),c,
+    bounds.inc(c));
+fn scan_rows(slot,inner,outer,frame,depth,index,w,k) = fold(k,bounds.one,cell,select(strike.read_at(slot,inner,outer,
+    frame,depth,w,right(fst(cell))),right(right(cell)),bounds.inc(right(right(cell)))));
 
 lemma scan_rows_next(slot,inner,outer,frame,depth,index,marker,label,w,k)
 ensures scan_rows(slot,inner,outer,frame,depth,index,w,fork(label,k)) == count_read(slot,inner,outer,frame,depth,w,
@@ -98,48 +95,62 @@ ensures counting.Returns(counting.Answer(slot,inner,outer,frame,n),bounds.return
     by counting.finish_count {t0:p}; }
 
 lemma test_exact(slot,inner,outer,frame,depth,index,marker,k)
-ensures tested(slot,inner,outer,frame,depth,k) == counting.prime(slot,inner,outer,packed_rows.odd_at(k)); {
-    have big: bounds.Le(bounds.two,packed_rows.odd_at(k)) by packed_rows.odd_at_big;
-    have seen_before: packed_bits.seen(slot,strike.buffer(slot,inner,outer,frame,depth,k,k),packed_rows.odd_at(k))
-        == divisors.prefix(slot,inner,packed_rows.odd_at(k),packed_rows.odd_at(k)) by strike.rows {m:k};
-    rewrite packed_rows.read_candidate {p:packed_rows.odd_at(k),v:strike.buffer(slot,inner,outer,frame,depth,k,
-        k)} forward at lhs;
-    rewrite bounds.right_le {a:bounds.two,b:packed_rows.odd_at(k)} forward at rhs;
+ensures tested(slot,inner,outer,frame,depth,k) == counting.prime(slot,inner,outer,bounds.odd_at(k)); {
+    have big: bounds.Le(bounds.two,bounds.odd_at(k)) by packed_rows.odd_at_big;
+    rewrite packed_rows.read_candidate {p:bounds.odd_at(k),v:strike.buffer(slot,inner,outer,frame,depth,k,
+        k)} forward at lhs where { h by strike.rows {m:k}; };
+    rewrite bounds.right_le {a:bounds.two,b:bounds.odd_at(k)} forward at rhs;
     rewrite big forward at rhs;
-    rewrite packed_bits.choose_here {x:bounds.neg(divisors.composite(slot,inner,outer,packed_rows.odd_at(k))),
+    rewrite counting.start_result {x:bounds.neg(divisors.composite(slot,inner,outer,bounds.odd_at(k))),
         y:nil} forward at rhs;
     finish by refl;
 }
 
 lemma process_ok(slot,inner,outer,frame,depth,index,marker,k)
 ensures process(slot,inner,outer,frame,depth,counting.count(slot,inner,outer,frame,endpoint(k)),k)
-    == counting.count(slot,inner,outer,frame,packed_rows.odd_at(k)); {
-    have e: right(packed_rows.odd_at(k)) == endpoint(k) by compute;
+    == counting.count(slot,inner,outer,frame,bounds.odd_at(k)); {
+    have e: right(bounds.odd_at(k)) == endpoint(k) by compute;
     rewrite test_exact forward at lhs;
-    rewrite counting.step {t0:packed_rows.odd_at(k)} forward at rhs;
+    rewrite counting.step {t0:bounds.odd_at(k)} forward at rhs;
     rewrite e forward at rhs;
     finish by refl;
 }
 
+// Instantiate retirement with the computed count and the updated
+// byte at any odd observation in range, including the candidate.
+lemma retire_row(slot,inner,outer,frame,depth,index,marker,n,k,m)
+requires in_range: bounds.Le(bounds.odd_at(m),n);
+ensures Retire(slot,inner,outer,frame,n,strike.row(slot,inner,outer,frame,strike.buffer(slot,inner,outer,frame,depth,
+    m,k),k,m),process(slot,inner,outer,frame,depth,counting.count(slot,inner,outer,frame,endpoint(k)),k),
+    bounds.odd_at(k),bounds.odd_at(m)); {
+    have ok: process(slot,inner,outer,frame,depth,counting.count(slot,inner,outer,frame,endpoint(k)),k)
+        == counting.count(slot,inner,outer,frame,bounds.odd_at(k)) by process_ok;
+    have ot: odds.Odd(slot,bounds.odd_at(m)) by packed_rows.odd_at_ok {k:m};
+    finish by strike.retired {p:bounds.odd_at(k),t0:bounds.odd_at(m),v:strike.row(slot,inner,outer,frame,
+        strike.buffer(slot,inner,outer,frame,depth,m,k),k,m),x:process(slot,inner,outer,frame,depth,
+        counting.count(slot,inner,outer,frame,endpoint(k)),k)} where { eq by strike.row_exact {v:strike.buffer(slot,
+        inner,outer,frame,depth,m,k)} where { old by strike.rows; }; };
+}
+
 lemma next_even(slot,inner,outer,frame,depth,index,marker,k)
-ensures counting.count(slot,inner,outer,frame,bounds.inc(packed_rows.odd_at(k))) == counting.count(slot,inner,outer,
-    frame,packed_rows.odd_at(k)); {
-    have u: bounds.Le(bounds.three,packed_rows.odd_at(k)) by packed_rows.odd_at_lo;
-    have big: bounds.Le(bounds.four,bounds.inc(packed_rows.odd_at(k))) by {
-        rewrite bounds.drop {x:bounds.three,y:packed_rows.odd_at(k)} forward at lhs;
+ensures counting.count(slot,inner,outer,frame,bounds.inc(bounds.odd_at(k))) == counting.count(slot,inner,outer,frame,
+    bounds.odd_at(k)); {
+    have u: bounds.Le(bounds.three,bounds.odd_at(k)) by packed_rows.odd_at_lo;
+    have big: bounds.Le(bounds.four,bounds.inc(bounds.odd_at(k))) by {
+        rewrite bounds.drop {x:bounds.three,y:bounds.odd_at(k)} forward at lhs;
         finish by u;
     };
-    have p: odds.Odd(slot,packed_rows.odd_at(k)) by packed_rows.odd_at_ok;
-    have f: bounds.Composite(slot,bounds.inc(packed_rows.odd_at(k)),bounds.two,odds.half(slot,
-        bounds.inc(packed_rows.odd_at(k)))) by odds.even_composite {t0:bounds.inc(packed_rows.odd_at(k))} where { h
-        by odds.even_next {p:packed_rows.odd_at(k)}; };
-    have r: right(bounds.inc(packed_rows.odd_at(k))) == packed_rows.odd_at(k) by compute;
-    rewrite counting.step {t0:bounds.inc(packed_rows.odd_at(k))} forward at lhs;
-    rewrite counting.not_prime {t0:bounds.inc(packed_rows.odd_at(k)),d:bounds.two,q:odds.half(slot,
-        bounds.inc(packed_rows.odd_at(k)))} forward at lhs;
+    have p: odds.Odd(slot,bounds.odd_at(k)) by packed_rows.odd_at_ok;
+    have f: bounds.Composite(slot,bounds.inc(bounds.odd_at(k)),bounds.two,odds.half(slot,
+        bounds.inc(bounds.odd_at(k)))) by odds.even_composite {t0:bounds.inc(bounds.odd_at(k))} where { h
+        by odds.even_next {p:bounds.odd_at(k)}; };
+    have r: right(bounds.inc(bounds.odd_at(k))) == bounds.odd_at(k) by compute;
+    rewrite counting.step {t0:bounds.inc(bounds.odd_at(k))} forward at lhs;
+    rewrite counting.not_prime {t0:bounds.inc(bounds.odd_at(k)),d:bounds.two,q:odds.half(slot,
+        bounds.inc(bounds.odd_at(k)))} forward at lhs;
     rewrite r forward at lhs;
-    finish by packed_bits.choose_here {x:counting.count(slot,inner,outer,frame,packed_rows.odd_at(k)),
-        y:bounds.inc(counting.count(slot,inner,outer,frame,packed_rows.odd_at(k)))};
+    finish by counting.start_result {x:counting.count(slot,inner,outer,frame,bounds.odd_at(k)),
+        y:bounds.inc(counting.count(slot,inner,outer,frame,bounds.odd_at(k)))};
 }
 
 lemma two_count(slot,inner,outer,frame,depth,index,marker)
@@ -167,7 +178,7 @@ ensures odd_step_run(slot,inner,outer,frame,depth,index,k) == counting.count(slo
             finish by refl;
         }
         fork(tag,j) => {
-            have u: endpoint(k) == bounds.inc(packed_rows.odd_at(j)) by {
+            have u: endpoint(k) == bounds.inc(bounds.odd_at(j)) by {
                 rewrite bounds.bit0_next {x:fork(tag,j),tag:nil} forward at lhs;
                 rewrite bounds.bit0_next {x:j} forward at lhs;
                 rewrite bounds.bit0_next {x:j,tag:nil} forward at rhs;
@@ -216,7 +227,7 @@ ensures endpoint(bounds.nat(x)) == bounds.inc(bounds.inc(bounds.bit0(x))); {
 }
 
 lemma span_odd(slot,inner,outer,frame,depth,index,marker,x)
-ensures endpoint(bounds.nat(bounds.inc(x))) == bounds.inc(packed_rows.odd_at(x)); { finish by span_even {x:bounds.inc(x)}; }
+ensures endpoint(bounds.nat(bounds.inc(x))) == bounds.inc(bounds.odd_at(x)); { finish by span_even {x:bounds.inc(x)}; }
 
 lemma end_even(slot,inner,outer,frame,depth,index,marker,x)
 ensures last(slot,inner,outer,frame,bounds.bit0(x)) == counting.count(slot,inner,outer,frame,
@@ -283,7 +294,7 @@ ensures amount(slot,inner,outer,frame,depth,index,fork(a,fork(b,x))) == counting
     };
     rewrite go forward at lhs;
     rewrite r forward at lhs;
-    rewrite packed_bits.choose_here {x:odd_step_run(slot,inner,outer,frame,depth,index,visits_after_two(slot,
+    rewrite counting.start_result {x:odd_step_run(slot,inner,outer,frame,depth,index,visits_after_two(slot,
         bounds.nat(x))),y:nil} forward at lhs;
     rewrite scan {k:visits_after_two(slot,bounds.nat(x))} forward at lhs;
     rewrite eq forward at rhs;
@@ -306,21 +317,24 @@ ensures amount(slot,inner,outer,frame,depth,index,n) == counting.count(slot,inne
     }
 }
 
-fn packed_body(slot,inner,outer,frame,depth,index,n,k) = counting.observe(n,k,amount(slot,inner,outer,frame,depth,
-    index,n));
+fn packed_body(slot,inner,outer,frame,depth,index,n,k) = counting.observe(counting.packed_visits(slot,n),k,
+    amount(slot,inner,outer,frame,depth,index,n));
 fn packed_run(slot,inner,outer,frame,depth,index,n,k) = counting.enter(slot,n,k,packed_body(slot,inner,outer,frame,
     depth,index,n,k));
 
 lemma packed_body_ok(slot,inner,outer,frame,depth,index,marker,n,k)
-requires enough: bounds.Le(counting.fuel(n),k);
+requires enough: bounds.Le(counting.packed_visits(slot,n),k);
 ensures counting.Finite(slot,inner,outer,frame,n,packed_body(slot,inner,outer,frame,depth,index,n,k)); {
-    finish by counting.bounded {x:amount(slot,inner,outer,frame,depth,index,n)} where { eq by packed_count; };
+    finish by counting.bounded {visits:counting.packed_visits(slot,n),x:amount(slot,inner,outer,frame,depth,index,
+        n)} where { eq by packed_count; };
 }
 
 lemma packed_total(slot,inner,outer,frame,depth,index,marker,n)
 requires cap: bounds.Small(slot,n);
-ensures counting.Finite(slot,inner,outer,frame,n,packed_run(slot,inner,outer,frame,depth,index,n,counting.fuel(n))); {
-    have enough: bounds.Le(counting.fuel(n),counting.fuel(n)) by bounds.le_refl {a:counting.fuel(n)};
-    finish by counting.entry_guard {k:counting.fuel(n),r:packed_body(slot,inner,outer,frame,depth,index,n,
-        counting.fuel(n))} where { ok by packed_body_ok {k:counting.fuel(n)}; };
+ensures counting.Finite(slot,inner,outer,frame,n,packed_run(slot,inner,outer,frame,depth,index,n,
+    counting.packed_visits(slot,n))); {
+    have enough: bounds.Le(counting.packed_visits(slot,n),counting.packed_visits(slot,n))
+        by bounds.le_refl {a:counting.packed_visits(slot,n)};
+    finish by counting.entry_guard {k:counting.packed_visits(slot,n),r:packed_body(slot,inner,outer,frame,depth,index,
+        n,counting.packed_visits(slot,n))} where { ok by packed_body_ok {k:counting.packed_visits(slot,n)}; };
 }

@@ -807,6 +807,50 @@ fn trial_step(slot,c,t0,d,k,more) = bounds.guard(bounds.I64NatBool(slot,bounds.m
     decide_count(slot,c,t0,d,k),bounds.guard(bounds.I64NatBool(slot,bounds.inc(d)),counting.resume_at(more,Trial(c,t0,
     bounds.inc(d)))))),decide_count(slot,c,t0,d,k)));
 
+lemma found_arm(x,y)
+ensures select(nil,bounds.guard(bounds.neg(nil),select(nil,x,y)),x) == x; { finish by compute; }
+
+lemma step_past_square(slot,inner,outer,frame,depth,n,c,t0,d,k,more)
+requires cap: bounds.Small(slot,n);
+requires h: Active(slot,inner,outer,frame,n,c,t0,k,bounds.inc(c));
+requires ready: Tested(slot,inner,t0,d);
+requires stop: bounds.Lt(t0,bounds.mul(slot,d,d));
+ensures counting.Returns(counting.Answer(slot,inner,outer,frame,n),trial_step(slot,c,t0,d,k,more)); {
+    have s: bounds.I64Nat(slot,bounds.mul(slot,d,d)) by bounds.square_ok {i:d};
+    rewrite counting.guard {x:bounds.mul(slot,d,d),r:select(bounds.le(bounds.mul(slot,d,d),t0),
+        bounds.guard(bounds.neg(bounds.lt(nil,d)),select(nonzero(slot,t0,d),decide_count(slot,c,t0,d,k),
+        bounds.guard(bounds.I64NatBool(slot,bounds.inc(d)),counting.resume_at(more,Trial(c,t0,bounds.inc(d)))))),
+        decide_count(slot,c,t0,d,k))} forward at lhs;
+    rewrite bounds.fail_le {a:bounds.mul(slot,d,d),b:t0,x:bounds.guard(bounds.neg(bounds.lt(nil,d)),select(nonzero(slot,t0,
+        d),decide_count(slot,c,t0,d,k),bounds.guard(bounds.I64NatBool(slot,bounds.inc(d)),counting.resume_at(more,Trial(c,
+        t0,bounds.inc(d)))))),y:decide_count(slot,c,t0,d,k)} forward at lhs;
+    finish by past_square;
+}
+
+lemma step_early_exit(slot,inner,outer,frame,depth,n,c,t0,d,k,more)
+requires cap: bounds.Small(slot,n);
+requires h: Active(slot,inner,outer,frame,n,c,t0,k,c);
+requires ready: Tested(slot,inner,t0,d);
+requires go: bounds.Le(bounds.mul(slot,d,d),t0);
+requires hit: nonzero(slot,t0,d) == nil;
+ensures counting.Returns(counting.Answer(slot,inner,outer,frame,n),trial_step(slot,c,t0,d,k,more)); {
+    have s: bounds.I64Nat(slot,bounds.mul(slot,d,d)) by bounds.square_ok {i:d};
+    have nz: bounds.Lt(nil,d) by bounds.weaken {a:bounds.one,b:d};
+    have exit: trial_step(slot,c,t0,d,k,more) == decide_count(slot,c,t0,d,k) by {
+        rewrite counting.guard {x:bounds.mul(slot,d,d),r:select(bounds.le(bounds.mul(slot,d,d),t0),
+            bounds.guard(bounds.neg(bounds.lt(nil,d)),select(nonzero(slot,t0,d),decide_count(slot,c,t0,d,k),
+            bounds.guard(bounds.I64NatBool(slot,bounds.inc(d)),counting.resume_at(more,Trial(c,t0,bounds.inc(d)))))),
+            decide_count(slot,c,t0,d,k))} forward at lhs;
+        rewrite go forward at lhs;
+        rewrite nz forward at lhs;
+        rewrite hit forward at lhs;
+        finish by found_arm {x:decide_count(slot,c,t0,d,k),y:bounds.guard(bounds.I64NatBool(slot,bounds.inc(d)),
+            counting.resume_at(more,Trial(c,t0,bounds.inc(d))))};
+    };
+    rewrite exit forward at lhs;
+    finish by early_exit;
+}
+
 lemma progress_join(slot,inner,outer,frame,depth,n,t0,d,r)
 requires ready: Tested(slot,inner,t0,bounds.inc(d));
 requires rank: bounds.Lt(bounds.left(n,bounds.inc(d)),bounds.left(n,d));

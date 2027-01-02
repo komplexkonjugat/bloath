@@ -388,13 +388,11 @@ ensures Striking(slot,inner,n,p,odds.stride(slot,j,p),packed_bits.paint(slot,inn
 
 // Index the odd candidates from three. Canonicalizing the indices
 // keeps the progression independent of tags on fold inputs.
-fn odd_at(k) = bounds.bit1(bounds.inc(k));
-
 lemma odd_at_ok(slot,inner,outer,frame,depth,k)
-ensures odds.Odd(slot,odd_at(k)); { finish by odds.odd_digit {x:bounds.inc(k)}; }
+ensures odds.Odd(slot,bounds.odd_at(k)); { finish by odds.odd_digit {x:bounds.inc(k)}; }
 
 lemma odd_at_next(slot,inner,outer,frame,depth,h,k)
-ensures odd_at(fork(h,k)) == bounds.inc(bounds.inc(odd_at(k))); {
+ensures bounds.odd_at(fork(h,k)) == bounds.inc(bounds.inc(bounds.odd_at(k))); {
     rewrite bounds.bit0_next {x:fork(h,k),tag:nil} forward at lhs;
     rewrite bounds.bit0_next {x:k,tag:h} forward at lhs;
     rewrite bounds.bit0_next {x:k,tag:nil} forward at rhs;
@@ -402,93 +400,95 @@ ensures odd_at(fork(h,k)) == bounds.inc(bounds.inc(odd_at(k))); {
 }
 
 lemma odd_at_lo(slot,inner,outer,frame,depth,k)
-ensures bounds.Le(bounds.three,odd_at(k)); {
+ensures bounds.Le(bounds.three,bounds.odd_at(k)); {
     induction k {
         nil => { finish by compute; }
         fork(tag,j) => {
             rewrite odd_at_next {h:tag,k:j} forward at lhs;
-            finish by bounds.raise {a:bounds.three,b:bounds.inc(odd_at(j))} where { h by bounds.raise {a:bounds.three,
-                b:odd_at(j)}; };
+            finish by bounds.raise {a:bounds.three,b:bounds.inc(bounds.odd_at(j))} where { h
+                by bounds.raise {a:bounds.three,b:bounds.odd_at(j)}; };
         }
     }
 }
 
 lemma odd_at_big(slot,inner,outer,frame,depth,k)
-ensures bounds.Le(bounds.two,odd_at(k)); { finish by bounds.weaken {a:bounds.two,b:odd_at(k)} where { h by odd_at_lo; }; }
-
-fn multiple(slot,k,i) = bounds.mul(slot,odd_at(k),bounds.plus(odd_at(k),bounds.bit0(i)));
-fn co(k,i) = bounds.plus(odd_at(k),bounds.bit0(i));
+ensures bounds.Le(bounds.two,bounds.odd_at(k)); {
+    finish by bounds.weaken {a:bounds.two,b:bounds.odd_at(k)} where { h by odd_at_lo; };
+}
 
 lemma factor_here(slot,inner,outer,frame,depth,k,i)
-ensures bounds.Composite(slot,multiple(slot,k,i),odd_at(k),co(k,i)); {
-    have u: bounds.Le(bounds.two,odd_at(k)) by odd_at_big;
-    have v: bounds.Le(odd_at(k),co(k,i)) by bounds.sum_le {x:odd_at(k),y:bounds.bit0(i)};
-    rewrite bounds.clean_mul {x:odd_at(k),y:co(k,i)} forward at goal;
+ensures bounds.Composite(slot,bounds.multiple(slot,k,i),bounds.odd_at(k),bounds.co(k,i)); {
+    have u: bounds.Le(bounds.two,bounds.odd_at(k)) by odd_at_big;
+    have v: bounds.Le(bounds.odd_at(k),bounds.co(k,i)) by bounds.sum_le {x:bounds.odd_at(k),y:bounds.bit0(i)};
+    rewrite bounds.clean_mul {x:bounds.odd_at(k),y:bounds.co(k,i)} forward at goal;
     finish by auto;
 }
 
 lemma first_multiple(slot,inner,outer,frame,depth,k)
-ensures multiple(slot,k,nil) == bounds.mul(slot,odd_at(k),odd_at(k)); {
+ensures bounds.multiple(slot,k,nil) == bounds.mul(slot,bounds.odd_at(k),bounds.odd_at(k)); {
     have z: bounds.bit0(nil) == nil by compute;
     rewrite z forward at lhs;
-    rewrite bounds.sum_nil {x:odd_at(k)} forward at lhs;
-    finish by bounds.mul_clean {a:odd_at(k),b:odd_at(k)};
+    rewrite bounds.sum_nil {x:bounds.odd_at(k)} forward at lhs;
+    finish by bounds.mul_clean {a:bounds.odd_at(k),b:bounds.odd_at(k)};
 }
 
 lemma next_at(slot,inner,outer,frame,depth,k,h,i)
-ensures multiple(slot,k,fork(h,i)) == odds.stride(slot,multiple(slot,k,i),odd_at(k)); {
+ensures bounds.multiple(slot,k,fork(h,i)) == odds.stride(slot,bounds.multiple(slot,k,i),bounds.odd_at(k)); {
     rewrite bounds.bit0_next {x:i,tag:h} forward at lhs;
-    rewrite bounds.sum_fork {tag:nil,x:odd_at(k),y:bounds.inc(bounds.bit0(i))} forward at lhs;
-    rewrite bounds.sum_fork {tag:nil,x:odd_at(k),y:bounds.bit0(i)} forward at lhs;
-    rewrite bounds.mul_right {tag:nil,a:odd_at(k),b:bounds.inc(co(k,i))} forward at lhs;
-    rewrite bounds.mul_right {tag:nil,a:odd_at(k),b:co(k,i)} forward at lhs;
-    rewrite two_steps {j:multiple(slot,k,i),p:odd_at(k)} forward at rhs;
-    rewrite bounds.comm {x:odd_at(k),y:bounds.plus(odd_at(k),multiple(slot,k,i))} forward at lhs;
-    rewrite bounds.comm {x:odd_at(k),y:multiple(slot,k,i)} forward at lhs;
+    rewrite bounds.sum_fork {tag:nil,x:bounds.odd_at(k),y:bounds.inc(bounds.bit0(i))} forward at lhs;
+    rewrite bounds.sum_fork {tag:nil,x:bounds.odd_at(k),y:bounds.bit0(i)} forward at lhs;
+    rewrite bounds.mul_right {tag:nil,a:bounds.odd_at(k),b:bounds.inc(bounds.co(k,i))} forward at lhs;
+    rewrite bounds.mul_right {tag:nil,a:bounds.odd_at(k),b:bounds.co(k,i)} forward at lhs;
+    rewrite two_steps {j:bounds.multiple(slot,k,i),p:bounds.odd_at(k)} forward at rhs;
+    rewrite bounds.comm {x:bounds.odd_at(k),y:bounds.plus(bounds.odd_at(k),bounds.multiple(slot,k,i))} forward at lhs;
+    rewrite bounds.comm {x:bounds.odd_at(k),y:bounds.multiple(slot,k,i)} forward at lhs;
     finish by refl;
 }
 
 lemma multiple_odd(slot,inner,outer,frame,depth,k,i)
-ensures odds.Odd(slot,multiple(slot,k,i)); {
+ensures odds.Odd(slot,bounds.multiple(slot,k,i)); {
     induction i {
         nil => {
             rewrite first_multiple forward at goal;
-            finish by odds.odd_square {p:odd_at(k)} where { h by odd_at_ok; };
+            finish by odds.odd_square {p:bounds.odd_at(k)} where { h by odd_at_ok; };
         }
         fork(tag,j) => {
             rewrite next_at {h:tag,i:j} forward at goal;
-            finish by odds.odd_stride {j:multiple(slot,k,j),p:odd_at(k)};
+            finish by odds.odd_stride {j:bounds.multiple(slot,k,j),p:bounds.odd_at(k)};
         }
     }
 }
 
+// The ith strike is already beyond the ith odd candidate. Thus a
+// projection at that candidate needs at most i stores and one exit.
+lemma from_three(slot,inner,outer,frame,depth,i)
+ensures bounds.odd_at(i) == bounds.plus(bounds.three,bounds.bit0(i)); {
+    rewrite bounds.bit0_next {x:i,tag:nil} forward at lhs;
+    rewrite bounds.clean_sum {x:i,y:i} forward at rhs;
+    finish by compute;
+}
+
 lemma beyond(slot,inner,outer,frame,depth,k,i)
-ensures bounds.Lt(i,multiple(slot,k,i)); {
-    induction i {
-        nil => {
-            have u: bounds.Le(bounds.two,odd_at(k)) by odd_at_big;
-            rewrite first_multiple forward at lhs;
-            finish by bounds.pos_mul {a:odd_at(k),b:odd_at(k)} where { ha by bounds.weaken {a:bounds.one,
-                b:odd_at(k)}; hb by bounds.weaken {a:bounds.one,b:odd_at(k)}; };
-        }
-        fork(tag,j) => {
-            have lo: bounds.Le(bounds.two,odd_at(k)) by odd_at_big;
-            have up: bounds.Lt(multiple(slot,k,j),bounds.plus(multiple(slot,k,j),odd_at(k)))
-                by crossing.stride_positive {p:odd_at(k),j:multiple(slot,k,j)};
-            have v: bounds.Lt(multiple(slot,k,j),bounds.plus(bounds.plus(multiple(slot,k,j),odd_at(k)),odd_at(k)))
-                by bounds.lt_le {a:multiple(slot,k,j),b:bounds.plus(multiple(slot,k,j),odd_at(k)),
-                c:bounds.plus(bounds.plus(multiple(slot,k,j),odd_at(k)),odd_at(k))} where { v
-                by bounds.sum_le {x:bounds.plus(multiple(slot,k,j),odd_at(k)),y:odd_at(k)}; };
-            have q: bounds.Le(i,multiple(slot,k,j)) by {
-                finish by bounds.le_trans {a:i,b:bounds.inc(j),c:multiple(slot,k,j)} where { ab by {
-                    rewrite bounds.drop_heads {a:j,b:j,x:tag,y:nil} forward at lhs;
-                    finish by bounds.le_refl {a:j};
-                }; };
-            };
-            rewrite next_at {h:tag,i:j} forward at lhs;
-            rewrite two_steps {j:multiple(slot,k,j),p:odd_at(k)} forward at lhs;
-            finish by bounds.below_upper {x:i,y:multiple(slot,k,j),z:bounds.plus(bounds.plus(multiple(slot,k,j),odd_at(k)),
-                odd_at(k))};
-        }
-    }
+ensures bounds.Lt(bounds.odd_at(i),bounds.multiple(slot,k,i)); {
+    have big: bounds.Le(bounds.three,bounds.odd_at(k)) by odd_at_lo;
+    have leq: bounds.Le(bounds.odd_at(i),bounds.co(k,i)) by {
+        rewrite from_three forward at lhs;
+        finish by bounds.plus_mono {a:bounds.three,b:bounds.bit0(i),c:bounds.odd_at(k),d:bounds.bit0(i)} where { bd
+            by bounds.le_refl {a:bounds.bit0(i)}; };
+    };
+    have enough: bounds.Le(bounds.two,bounds.odd_at(i)) by odd_at_big {k:i};
+    have nz: bounds.Lt(nil,bounds.co(k,i)) by bounds.lt_le {a:nil,b:bounds.odd_at(i),c:bounds.co(k,i)} where { h
+        by bounds.weaken {a:bounds.one,b:bounds.odd_at(i)}; };
+    have bottom: bounds.Le(bounds.co(k,i),bounds.mul(slot,bounds.co(k,i),bounds.one)) by {
+        rewrite bounds.mul_one {a:bounds.co(k,i)} forward at lhs;
+        rewrite bounds.right_le {a:bounds.co(k,i),b:bounds.co(k,i)} forward at lhs;
+        finish by bounds.le_refl {a:bounds.co(k,i)};
+    };
+    have lo: bounds.Le(bounds.two,bounds.odd_at(k)) by odd_at_big;
+    have lt: bounds.Lt(bounds.mul(slot,bounds.co(k,i),bounds.one),bounds.mul(slot,bounds.co(k,i),
+        bounds.odd_at(k))) by bounds.times_strict {d:bounds.co(k,i),x:bounds.one,y:bounds.odd_at(k)};
+    rewrite bounds.mul_comm {a:bounds.odd_at(k),b:bounds.co(k,i)} forward at lhs;
+    finish by bounds.below_upper {x:bounds.odd_at(i),y:bounds.mul(slot,bounds.co(k,i),bounds.one),z:bounds.mul(slot,
+        bounds.co(k,i),bounds.odd_at(k))} where { a by bounds.le_trans {a:bounds.odd_at(i),b:bounds.co(k,i),
+        c:bounds.mul(slot,bounds.co(k,i),bounds.one)}; };
 }

@@ -85,26 +85,27 @@ ensures candidates(slot,inner,outer,n) == counting.count(slot,inner,outer,frame,
     }
 }
 
-// n + 2 visits suffice separately for both loops, including their
-// exit observations. Short fuel is a fault, never an answer.
-fn trial_body(slot,inner,outer,n,k) = counting.observe(n,k,candidates(slot,inner,outer,n));
+// There are n - 1 candidates, with saturated subtraction, and one
+// exit. The inner fold for t examines at most t - 1 divisors.
+fn trial_body(slot,inner,outer,n,k) = counting.observe(counting.trial_visits(n),k,candidates(slot,inner,outer,n));
 fn trial_run(slot,inner,outer,n,k) = counting.enter(slot,n,k,trial_body(slot,inner,outer,n,k));
 
 lemma trial_body_ok(slot,inner,outer,frame,depth,n,k)
-requires enough: bounds.Le(counting.fuel(n),k);
+requires enough: bounds.Le(counting.trial_visits(n),k);
 ensures counting.Finite(slot,inner,outer,frame,n,trial_body(slot,inner,outer,n,k)); {
-    finish by counting.bounded {x:candidates(slot,inner,outer,n)} where { eq by trial_count; };
+    finish by counting.bounded {visits:counting.trial_visits(n),x:candidates(slot,inner,outer,n)} where { eq
+        by trial_count; };
 }
 
 lemma trial_finite(slot,inner,outer,frame,depth,n,k)
 requires cap: bounds.Small(slot,n);
-requires enough: bounds.Le(counting.fuel(n),k);
+requires enough: bounds.Le(counting.trial_visits(n),k);
 ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,k)); {
     finish by counting.entry_guard {r:trial_body(slot,inner,outer,n,k)} where { ok by trial_body_ok; };
 }
 
 lemma trial_total(slot,inner,outer,frame,depth,n)
 requires cap: bounds.Small(slot,n);
-ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,counting.fuel(n))); {
-    finish by trial_finite {k:counting.fuel(n)} where { enough by bounds.le_refl {a:counting.fuel(n)}; };
+ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,counting.trial_visits(n))); {
+    finish by trial_finite {k:counting.trial_visits(n)} where { enough by bounds.le_refl {a:counting.trial_visits(n)}; };
 }

@@ -84,7 +84,7 @@ let three = words.inc(words.two);
 let four = words.inc(three);
 let five = words.inc(four);
 let eight = words.inc(words.inc(words.inc(five)));
-let sixteen = addition.add(eight,eight);
+let sixteen = bits.bit0(eight);
 fn scale(slot,x) = product.mul(slot,five,x);
 fn bytes(slot) = scale(slot,scale(slot,scale(slot,scale(slot,scale(slot,scale(slot,scale(slot,eight)))))));
 fn limit(slot) = product.mul(slot,sixteen,bytes(slot));
@@ -146,9 +146,9 @@ ensures order.Le(eight,capacity.pow2(slot,three)); {
 
 lemma byte_step(slot,inner)
 ensures order.Le(sixteen,capacity.pow2(slot,four)); {
-    rewrite words.pow_step {x:nil,j:three} forward at lhs;
-    finish by capacity.plus_mono {a:eight,b:eight,c:capacity.pow2(slot,three),d:capacity.pow2(slot,three)}
-        where { ac by byte_base; bd by byte_base; };
+    rewrite words.power_step {x:nil,j:three} forward at lhs;
+    finish by words.plus_mono {a:eight,b:eight,c:capacity.pow2(slot,three),d:capacity.pow2(slot,three)} where { ac
+        by byte_base; bd by byte_base; };
 }
 
 lemma bytes_bound(slot,inner)
@@ -289,6 +289,12 @@ ensures order.Le(right(t0),t0); {
     finish by compute;
 }
 
+// Index candidates from three. The first strike is at the square,
+// then each increment of i adds two copies of that row number.
+fn odd_at(k) = bits.bit1(words.inc(k));
+fn co(k,i) = words.plus(odd_at(k),bits.bit0(i));
+fn multiple(slot,k,i) = product.mul(slot,odd_at(k),co(k,i));
+
 // Common operations and laws for the sieve. Keeping this arithmetic
 // interface in one module bounds the direct imports of the full proof.
 fn add(n,m) = addition.add(n,m);
@@ -319,6 +325,10 @@ lemma raise(slot,a,b) requires h: order.Le(a,b);
 ensures order.Le(a,fork(nil,b)); { finish by order.raise; }
 
 lemma drop_tail(slot,a,b) ensures order.le(right(a),b) == right(order.le(a,b)); { finish by order.drop_tail; }
+
+lemma trim_pair(slot,x,y,z)
+ensures order.le(order.le(right(x),right(y)),z) ==
+        select(y,right(order.le(order.le(x,y),z)),order.le(order.le(x,y),z)); { finish by order.trim_pair; }
 
 lemma constant_select(slot,x,y) ensures select(x,y,y) == y; { finish by order.constant_select; }
 
@@ -352,6 +362,8 @@ fn width(slot) = machine.width(slot);
 fn I64NatBool(slot,n) = machine.I64NatBool(slot,n);
 pred I64Nat(slot,n) = machine.I64Nat(slot,n);
 fn mul(slot,a,b) = product.mul(slot,a,b);
+
+lemma mul_comm(slot,inner,a,b) ensures product.mul(slot,a,b) == product.mul(slot,b,a); { finish by product.mul_comm; }
 
 lemma mul_one(slot,inner,a) ensures product.mul(slot,a,fork(nil,nil)) == addition.add(a,nil); { finish by product.mul_one; }
 
@@ -421,9 +433,6 @@ lemma product1(slot,inner,a,b,c,d)
 requires h: product.mul(slot,a,b) == c;
 requires e: addition.add(b,bits.bit0(c)) == d;
 ensures product.mul(slot,bits.bit1(a),b) == d; { finish by digits.product1; }
-
-lemma digit_lt(slot,a,b,x,y) requires ax: a == x; requires by_eq: b == y; requires h: order.Lt(x,y);
-ensures order.Lt(a,b); { finish by digits.digit_lt; }
 
 lemma bit_choice(r,x) ensures select(r,primes.bit(x),nil) == primes.bit(select(r,x,nil)); { finish by primes.bit_choice; }
 
@@ -518,9 +527,16 @@ ensures order.le(words.nat(a),b) == words.nat(order.le(a,b)); { finish by words.
 lemma right_le(slot,inner,a,b)
 ensures order.le(a,words.nat(b)) == order.le(a,b); { finish by words.right_le; }
 
+lemma clean_le(slot,inner,a,b)
+requires ok: order.Le(a,b);
+ensures order.Le(words.nat(a),b); { finish by words.clean_le; }
+
 lemma clean_lt(slot,inner,a,b)
 requires ok: order.Lt(a,b);
 ensures order.Lt(words.nat(a),b); { finish by words.clean_lt; }
+
+lemma twice(slot,inner,x)
+ensures product.mul(slot,words.two,x) == bits.bit0(x); { finish by words.twice; }
 
 lemma double_power(slot,inner,k)
 ensures product.mul(slot,words.two,capacity.pow2(slot,k)) == capacity.pow2(slot,words.inc(k)); { finish by words.double_power; }
@@ -583,11 +599,26 @@ ensures product.divmod(slot,bits.bit1(x),words.two) == fork(words.nat(x),words.o
 lemma recombine(slot,inner,x)
 ensures words.digit(words.low(slot,x),product.quotient(slot,x,words.two)) == words.nat(x); { finish by words.recombine; }
 
+let both = words.both;
+let either = words.either;
+fn either_bit(a,b) = words.either_bit(a,b);
+
 lemma zero_bit(slot,inner,i)
 ensures words.bit_at(slot,i,nil) == nil; { finish by words.zero_bit; }
 
+fn bit_zip(slot,inner,f,w,x,y) = words.bit_zip(slot,inner,f,w,x,y);
+
+lemma band_fold(slot,inner,outer,w,x,y)
+ensures words.band(slot,inner,words.inc(w),x,y) == words.digit(run.both(words.low(slot,x),words.low(slot,y)),words.band(slot,inner,w,
+    product.quotient(slot,x,words.two),product.quotient(slot,y,words.two))); { finish by words.band_fold; }
+
+lemma bor_fold(slot,inner,outer,w,x,y)
+ensures words.bor(slot,inner,words.inc(w),x,y) == words.digit(words.either_bit(words.low(slot,x),words.low(slot,y)),words.bor(slot,inner,w,
+    product.quotient(slot,x,words.two),product.quotient(slot,y,words.two))); { finish by words.bor_fold; }
+
 fn neg(b) = run.neg(b);
 fn bit(b) = run.bit(b);
+fn and_bit(a,b) = run.both(a,b);
 fn returned(n) = run.returned(n);
 let fault = run.fault;
 fn guard(c,t) = run.guard(c,t);

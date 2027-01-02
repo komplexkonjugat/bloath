@@ -13,9 +13,8 @@ ensures bounds.Lt(raw(slot,t0),bounds.eight); { finish by bounds.small {n:odds.h
 lemma position(slot,inner,t0)
 ensures pos(slot,t0) == raw(slot,t0); {
     have room: bounds.Lt(bounds.eight,bounds.pow2(slot,bounds.eight)) by {
-        finish by bounds.digit_lt {a:bounds.eight,b:bounds.pow2(slot,bounds.eight),x:bounds.pow2(slot,
-            bounds.three),y:bounds.pow2(slot,bounds.eight)} where { h by bounds.power_fits {k:bounds.three,
-            w:bounds.eight}; };
+        finish by bounds.below_upper {x:bounds.eight,y:bounds.pow2(slot,bounds.three),z:bounds.pow2(slot,
+            bounds.eight)} where { a by bounds.byte_base; b by bounds.power_fits {k:bounds.three,w:bounds.eight}; };
     };
     have fit: bounds.Lt(raw(slot,t0),bounds.pow2(slot,bounds.eight)) by bounds.lt_le {a:raw(slot,t0),b:bounds.eight,
         c:bounds.pow2(slot,bounds.eight)} where { h by small_bit; v by bounds.weaken {a:bounds.eight,
@@ -36,8 +35,7 @@ ensures bounds.bit1(odds.half(slot,t0)) == bounds.nat(t0); { finish by odds.odd_
 
 lemma address(slot,inner,t0)
 ensures addr(slot,t0) == bounds.quotient(slot,odds.half(slot,t0),bounds.eight); {
-    have x: bounds.sixteen == bounds.mul(slot,bounds.two,bounds.eight) by compute;
-    rewrite x forward at lhs;
+    rewrite odds.doubled {x:bounds.eight} backward at lhs;
     finish by bounds.q_parts {n:t0,a:bounds.two,b:bounds.eight};
 }
 
@@ -54,8 +52,6 @@ fn index_of(slot,b,i) = bounds.add(bounds.mul(slot,bounds.sixteen,b),bounds.bit1
 
 lemma pair_bytes(slot,inner,b)
 ensures bounds.mul(slot,bounds.sixteen,b) == bounds.bit0(bounds.mul(slot,bounds.eight,b)); {
-    have x: bounds.sixteen == bounds.bit0(bounds.eight) by compute;
-    rewrite x forward at lhs;
     finish by bounds.product0 {a:bounds.eight,c:bounds.mul(slot,bounds.eight,b)};
 }
 

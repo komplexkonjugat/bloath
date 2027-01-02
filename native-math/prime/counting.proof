@@ -166,11 +166,76 @@ ensures Again(slot,inner,outer,frame,n,t0,k,c) && loops.Returns(Answer(slot,inne
     finish by join_resume {x:c};
 }
 
-// The two programs use independent traces. Each attached fuel covers
-// its outer scan, every inner scan and the exit observation. The
-// guard faults if this sufficient budget was not provided.
+// Visits include the final failed loop condition. Trial division starts
+// at two. The packed scan returns immediately below two and otherwise
+// visits every odd candidate from three. The two traces carry their
+// own fuel, and a short trace faults before returning a value.
+fn trial_visits(n) = bounds.inc(right(n));
+fn packed_visits(slot,n) = select(bounds.le(bounds.two,n),bounds.inc(bounds.quotient(slot,
+    bounds.inc(bounds.nat(right(right(n)))),bounds.two)),nil);
 fn fuel(n) = bounds.inc(bounds.inc(n));
-fn observe(n,k,x) = loops.trace(k,select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault));
+
+// The original common bound n + 2 still covers both witnesses. Each
+// trial division gets the same fuel as the surrounding scan.
+lemma trial_bound(slot,inner,n)
+ensures bounds.Le(trial_visits(n),fuel(n)); {
+    rewrite bounds.drop {x:right(n),y:bounds.inc(n)} forward at lhs;
+    finish by bounds.raise {a:right(n),b:n} where { h by bounds.tail_bound {t0:n}; };
+}
+
+lemma inner_bound(slot,inner,t0,n)
+requires go: bounds.Le(t0,n);
+ensures bounds.Le(trial_visits(t0),trial_visits(n)); {
+    have z: bounds.le(bounds.le(right(t0),right(n)),nil) == bounds.le(right(t0),right(n)) by compute;
+    rewrite bounds.drop {x:right(t0),y:right(n)} forward at lhs;
+    rewrite z backward at lhs;
+    rewrite bounds.trim_pair {x:t0,y:n,z:nil} forward at lhs;
+    rewrite go forward at lhs;
+    have u: bounds.le(nil,nil) == nil by compute;
+    have v: right(nil) == nil by compute;
+    rewrite u forward at lhs;
+    rewrite v forward at lhs;
+    finish by bounds.constant_select {x:n,y:nil};
+}
+
+lemma half_bound(slot,inner,x)
+ensures bounds.Le(bounds.quotient(slot,x,bounds.two),x); {
+    have fit: bounds.Le(bounds.quotient(slot,x,bounds.two),bounds.mul(slot,bounds.two,bounds.quotient(slot,x,
+        bounds.two))) by {
+        rewrite bounds.mul_comm {a:bounds.two,b:bounds.quotient(slot,x,bounds.two)} forward at lhs;
+        finish by primes.below_product {d:bounds.quotient(slot,x,bounds.two),q:bounds.two};
+    };
+    rewrite bounds.right_le {a:bounds.quotient(slot,x,bounds.two),b:x} backward at lhs;
+    rewrite bounds.divmod_eq {n:x,d:bounds.two} backward at lhs;
+    finish by bounds.le_trans {a:bounds.quotient(slot,x,bounds.two),b:bounds.mul(slot,bounds.two,bounds.quotient(slot,
+        x,bounds.two)),c:bounds.plus(bounds.mul(slot,bounds.two,bounds.quotient(slot,x,bounds.two)),
+        bounds.remainder(slot,x,bounds.two))} where { bc by bounds.sum_le {x:bounds.mul(slot,bounds.two,
+        bounds.quotient(slot,x,bounds.two)),y:bounds.remainder(slot,x,bounds.two)}; };
+}
+
+lemma packed_bound(slot,inner,n)
+ensures bounds.Le(packed_visits(slot,n),fuel(n)); {
+    have tail: bounds.Le(right(right(n)),n) by bounds.le_trans {a:right(right(n)),b:right(n),c:n} where { ab
+        by bounds.tail_bound {t0:right(n)}; bc by bounds.tail_bound {t0:n}; };
+    have inc: bounds.Le(bounds.inc(bounds.nat(right(right(n)))),bounds.inc(n)) by {
+        rewrite bounds.drop {x:bounds.nat(right(right(n))),y:n} forward at lhs;
+        finish by bounds.clean_le {a:right(right(n)),b:n};
+    };
+    have ok: bounds.Le(bounds.inc(bounds.quotient(slot,bounds.inc(bounds.nat(right(right(n)))),bounds.two)),fuel(n)) by {
+        rewrite bounds.drop {x:bounds.quotient(slot,bounds.inc(bounds.nat(right(right(n)))),bounds.two),
+            y:bounds.inc(n)} forward at lhs;
+        finish by bounds.le_trans {a:bounds.quotient(slot,bounds.inc(bounds.nat(right(right(n)))),bounds.two),
+            b:bounds.inc(bounds.nat(right(right(n)))),c:bounds.inc(n)} where { ab
+            by half_bound {x:bounds.inc(bounds.nat(right(right(n))))}; };
+    };
+    rewrite primes.upper_choice {c:bounds.le(bounds.two,n),a:bounds.inc(bounds.quotient(slot,
+        bounds.inc(bounds.nat(right(right(n)))),bounds.two)),b:nil,k:fuel(n)} forward at lhs;
+    rewrite ok forward at lhs;
+    rewrite bounds.zero_le {x:fuel(n)} forward at lhs;
+    finish by bounds.constant_select {x:bounds.le(bounds.two,n),y:nil};
+}
+
+fn observe(visits,k,x) = loops.trace(k,select(bounds.le(visits,k),bounds.returned(x),bounds.fault));
 pred Finite(slot,inner,outer,frame,n,r) = loops.Finite(Answer(slot,inner,outer,frame,n),r);
 pred EqualRuns(a,b) = loops.EqualRuns(a,b);
 fn enter(slot,n,k,r) = loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),right(r)));
@@ -178,15 +243,22 @@ fn enter(slot,n,k,r) = loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),righ
 lemma start_result(x,y)
 ensures select(nil,x,y) == x; { finish by compute; }
 
-lemma bounded(slot,inner,outer,frame,depth,n,k,x)
-requires enough: bounds.Le(fuel(n),k);
+lemma bounded(slot,inner,outer,frame,depth,n,visits,k,x)
+requires enough: bounds.Le(visits,k);
 requires eq: x == count(slot,inner,outer,frame,n);
-ensures Finite(slot,inner,outer,frame,n,observe(n,k,x)); {
-    rewrite loops.observe {t0:select(bounds.le(fuel(n),k),bounds.returned(x),bounds.fault)} forward at lhs;
+ensures Finite(slot,inner,outer,frame,n,observe(visits,k,x)); {
+    rewrite loops.observe {t0:select(bounds.le(visits,k),bounds.returned(x),bounds.fault)} forward at lhs;
     rewrite enough forward at lhs;
     rewrite start_result {x:bounds.returned(x),y:bounds.fault} forward at lhs;
     rewrite eq forward at lhs;
     finish by loops.returned {n:count(slot,inner,outer,frame,n)};
+}
+
+lemma short(slot,inner,outer,frame,depth,visits,k,x)
+requires low: bounds.Lt(k,visits);
+ensures right(observe(visits,k,x)) == bounds.fault; {
+    rewrite loops.observe {t0:select(bounds.le(visits,k),bounds.returned(x),bounds.fault)} forward at lhs;
+    finish by bounds.fail_le {a:visits,b:k,x:bounds.returned(x),y:bounds.fault};
 }
 
 lemma entry_guard(slot,inner,outer,frame,depth,n,k,r)
@@ -196,6 +268,22 @@ ensures Finite(slot,inner,outer,frame,n,enter(slot,n,k,r)); {
     rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
     rewrite guard {x:n,r:right(r)} forward at lhs where { ok by bounds.input_ok; };
     finish by ok;
+}
+
+lemma entered(slot,inner,outer,frame,depth,n,k,r)
+requires cap: bounds.Small(slot,n);
+ensures right(enter(slot,n,k,r)) == right(r); {
+    rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
+    finish by guard {x:n,r:right(r)} where { ok by bounds.input_ok; };
+}
+
+lemma remove_guards(slot,inner,outer,frame,depth,n,i,j,a,b)
+requires cap: bounds.Small(slot,n);
+requires eq: EqualRuns(enter(slot,n,i,a),enter(slot,n,j,b));
+ensures EqualRuns(a,b); {
+    rewrite entered {k:i,r:a} backward at goal;
+    rewrite entered {k:j,r:b} backward at goal;
+    finish by eq;
 }
 
 lemma compare(slot,inner,outer,frame,depth,n,a,b)
