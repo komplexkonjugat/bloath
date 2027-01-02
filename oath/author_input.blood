@@ -181,6 +181,17 @@ fn Baseline.native_pair(b: Baseline, mut tool: Compiler, dir: str, move candidat
     .Pinned(PinnedComparison { reference: move ref, candidate, oath_hash: move sig.oath_hash })
 }
 
+// Only the reopened lock may supply the baseline's attachment. Capture
+// the source closure before the temporary files disappear.
+fn Baseline.attachment_source(b: Baseline) -> Option<NativeAttachment>
+    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+{
+    let path = b.attachment ?? return .None
+    let text = native_text(path)?
+    let loaded = oath.math.native_sources(path,text,false)?
+    .Some(NativeAttachment { path: path.clone(), text, sources: move loaded.sources })
+}
+
 fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
     -> AuthorInput needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
@@ -224,13 +235,7 @@ fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path: str)
         let g = if target.pin is .Some {
             let b = lock.baseline(mut tool,target,"$dir/lock",file)? ?? fail bad
             pin = .Some(b.admitted.signature().oath_hash)
-            // Only the reopened lock may supply the baseline's attachment.
-            // Its temporary files disappear before the evaluator runs.
-            if b.attachment is .Some(attachment) {
-                let text = native_text(attachment)?
-                let loaded = oath.math.native_sources(attachment,text,false)?
-                baseline = .Some(NativeAttachment { path: attachment.clone(), text, sources: move loaded.sources })
-            }
+            if !r.deterministic { baseline = b.attachment_source()? }
             b.native_pair(mut tool,"$dir/typed",move candidate)?
         } else { NativeGoal.Contract(move candidate) }
         if r.expected is .Some && r.expected != pin { fail bad }

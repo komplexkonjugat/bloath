@@ -200,7 +200,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if r.path.ends_with(".proof") || source is .Some || r.focus is .Some || r.counter || r.bounds.len() != 0 ||
            r.mode != "" || r.reference is .Some || r.ground.len() != 0 && r.optimization.explain { return .None }
     }
-    if r.counter && (r.path.ends_with(".proof") || source is .Some || r.proof is .Some || r.mode != "" ||
+    if r.counter && (r.path.ends_with(".proof") || source is .Some || r.proof is .Some && r.op != "refute" || r.mode != "" ||
         r.reference is .Some) { return .None }
     if r.path.ends_with(".proof") && r.proof is .Some { return .None }
     if source is .Some(path) {
@@ -260,6 +260,9 @@ fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oa
 fn AuthorRequest.run(r: AuthorRequest) -> Option<AuthorReport>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
 {
+    if r.counter && r.proof is .Some {
+        fail author_error("role","refutation cannot use a caller attachment; for baseline totality, pin the original reference with its proof in oath.lock")
+    }
     if r.op == "emit" {
         let dir = blood.drive_core.scratch_work_dir("bloath-emit") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }

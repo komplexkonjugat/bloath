@@ -8,11 +8,15 @@ fn PinnedComparison.counter_key(pair: PinnedComparison, lock: str) -> blood.Hash
     blood.digest("oath.pinned.counter.v1",blood.codec.pack(ids).view_of())
 }
 
+fn PinnedComparison.self_comparison(pair: PinnedComparison) -> PinnedComparison {
+    PinnedComparison { reference: pair.reference.clone(), candidate: pair.reference.clone(),
+        oath_hash: pair.oath_hash.clone() }
+}
+
 priv fn PinnedComparison.totality(pair: PinnedComparison, attachment: Option<NativeAttachment>,
-                                  supplied: Option<Vec<u8>>) -> Vec<u8> fails { Problem } {
+                                  supplied: Option<Vec<u8>>, deterministic: bool) -> Vec<u8> fails { Problem } {
     let bad = Problem { why: "cannot check baseline totality; pin the original reference with its proof in oath.lock" }
-    let goal = NativeGoal.Pinned(PinnedComparison { reference: pair.reference.clone(),
-        candidate: pair.reference.clone(), oath_hash: pair.oath_hash.clone() })
+    let goal = NativeGoal.Pinned(pair.self_comparison())
     if supplied is .Some(bytes) {
         // Budget-zero Replay reconstructs the statement, without running
         // tactics or accepting a statement from the counterexample file.
@@ -22,6 +26,7 @@ priv fn PinnedComparison.totality(pair: PinnedComparison, attachment: Option<Nat
         let _ = oath.declarative.replay_bill(raw.view_of(),job.subject,bytes.view_of(),.OKC1) ?? fail bad
         return bytes.clone()
     }
+    if deterministic { fail bad }
     let proof = goal.authorize_native(attachment) ?? fail bad
     move proof.artifact.evidence
 }
@@ -46,11 +51,12 @@ priv fn compare_point(p: Program, a: Trace, q: Program, b: Trace, xs: Vec<u64>) 
     (Observation.Mismatch { expected, observed },move v)
 }
 
-fn AuthorRequest.compare_counter(r: AuthorRequest, pair: PinnedComparison, key: blood.Hash,
+fn AuthorRequest.compare_counter(r: AuthorRequest, pair: PinnedComparison, lock: str,
                                  attachment: Option<NativeAttachment>, record: Option<Vec<u8>>)
-    -> (Vec<u8>,Violation) fails { Problem }
+    -> (Vec<u8>,Violation) needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "counterexample differs from the reopened pin or selected implementation" }
+    let key = pair.counter_key(lock)
     let p = pair.reference
     let q = pair.candidate
     let a = trace(p,true)?
@@ -61,20 +67,30 @@ fn AuthorRequest.compare_counter(r: AuthorRequest, pair: PinnedComparison, key: 
        a.certificate.params != b.certificate.params || a.certificate.result != b.certificate.result { fail bad }
     let supplied: Option<Vec<u8>> = .None
     let xs = if record is .Some(bytes) {
-        let .Comparison { input, baseline, .. } = decode(key,bytes.view_of())? else { fail bad }
+        let .Comparison { input, baseline, .. } = decode(key,bytes.view_of(),true)? else { fail bad }
         supplied = .Some(move baseline)
         move input
     } else {
-        if r.deterministic { fail Problem { why: "no pinned counterexample to replay at budget zero" } }
+        // A self-comparison in the proof cache can establish baseline
+        // totality. It never supplies the point or expected answer.
+        if r.cache is .Some(dir) {
+            let path = std.path.join(dir,"${pair.self_comparison().counter_key(lock).hex()}.okc")
+            if std.sys.Fs.exists(path) ?? fail bad {
+                let raw = std.sys.Fs.read_regular_bounded(path,oath_kernel.CERT_CAP) ?? fail bad
+                supplied = .Some(raw.view_of().to_vec())
+            }
+        }
         if r.point is .Some(.Violation(input)) { input.clone() }
         else if r.point is .Some { fail bad }
+        else if r.deterministic { fail Problem { why: "no pinned counterexample to replay at budget zero" } }
         else { disagreement(a,b,std.num.min(MAX_SEARCH,r.search_limit))? }
     }
-    let proof = pair.totality(attachment,supplied)?
+    let proof = pair.totality(attachment,supplied,r.deterministic)?
     let (fault,v) = compare_point(p,a,q,b,xs)?
     if r.trap_only && v.kind != "trap" { fail bad }
     let expected = v.expected ?? fail bad
+    let size = proof.len()
     let bytes = encode(key,.Comparison { input: move xs, expected, fault, baseline: move proof })
-    if bytes.len() > 16384 || record is .Some(raw) && bytes != raw { fail bad }
+    if size > oath_kernel.CERT_CAP || bytes.len() > POINT_LIMIT + size || record is .Some(raw) && bytes != raw { fail bad }
     (move bytes,move v)
 }

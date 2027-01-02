@@ -27,7 +27,9 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     assert a.display.pin == .Some(admission.signature().oath_hash)
     let .Some(.Pinned(pair)) = a.goal else { fail std.Malformed { at: 1 } }
     let goal = NativeGoal.Pinned(pair.clone())
-    let checked = a.check(oath.declarative.Sources {},.None,.OKC1)?
+    let cache = "$dir/certs"
+    req.cache = .Some(cache.clone())
+    let checked = req.verify(a,oath.declarative.Sources {})?
     let .Proved(art) = checked.verdict else { fail std.Malformed { at: 2 } }
     assert goal.replay(art,.OKC1) is .Proved
     let unpinned = NativeGoal.Typed { reference: pair.reference.clone(), candidate: pair.candidate.clone() }
@@ -46,6 +48,14 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     assert row.get("mode")?.as_str() == .Some("reference") && row.get("verdict")?.as_str() == .Some("REFUTED")
     let v = doc.get("counterexample")?
     assert v.get("expected")?.as_u64() == .Some(0) && v.get("observed")?.as_u64() == .Some(1)
+    let point = author_request(["refute",path.clone(),name.clone(),"--counterexample","1","--budget","0","--cache",cache.clone(),"--json"])
+        ?? fail std.Malformed { at: 8 }
+    assert std.json.Value.parse(point.consumer_replay(selected)?.text)?.get("counterexample")? == v
+    point.point = .None
+    assert std.json.Value.parse(point.consumer_replay(selected)?.text)?.get("cached")?.as_bool() == .Some(true)
+    point.point = .Some(.Violation([0]))
+    let same: Option<AuthorReport> = try point.consumer_replay(selected)
+    assert same is .None
     let again = author_request(["refute",path.clone(),name.clone(),"--replay",dest.clone(),"--budget","0","--json"])
         ?? fail std.Malformed { at: 4 }
     let replay = author_request(["replay",path.clone(),name.clone(),dest.clone(),"--budget","0","--json"])
@@ -60,7 +70,7 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     let .Some(.Pinned(current)) = selected.goal else { fail std.Malformed { at: 6 } }
     let key = current.counter_key(selected.lock)
     let raw = std.sys.Fs.read(dest)?
-    let .Comparison { input, expected, fault, baseline } = decode(key,raw.view_of())? else { fail std.Malformed { at: 7 } }
+    let .Comparison { input, expected, fault, baseline } = decode(key,raw.view_of(),true)? else { fail std.Malformed { at: 7 } }
     baseline[baseline.len()-1] ^= 1
     std.sys.Fs.write_atomic(dest,encode(key,.Comparison { input, expected, fault, baseline }).view_of())?
     let invalid: Option<AuthorReport> = try replay.consumer_replay(selected)

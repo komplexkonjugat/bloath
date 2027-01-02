@@ -4,6 +4,9 @@ namespace oath
 
 priv fn AuthorInput.cache_key(a: AuthorInput, sources: oath.declarative.Sources, format: oath.declarative.Format)
     -> str fails { Problem, oath.declarative.Diagnostic } {
+    if !a.authored && a.goal is .Some(.Pinned(pair)) && pair.candidate.key == pair.reference.key {
+        return pair.counter_key(a.lock).hex()
+    }
     let src = oath.declarative.Source { name: a.name.clone(), text: a.source.text.clone() }
     let lib = sources.load(src)?
     let fields: Vec<str> = ["native-v2",a.name.clone(),a.lock.clone(),a.display.pin.clone() ?? "",
@@ -76,7 +79,7 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
         let path = std.path.join(dir,"$key.$ext")
         if std.sys.Fs.exists(path) ?? fail author_error("input","cannot inspect $dir") {
             evidence = .Some(path.clone())
-        } else if r.deterministic { fail miss }
+        }
         cache = .Some(move path)
     }
     let snapshot = if evidence is .Some(path) {
@@ -92,6 +95,12 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
         if evidence is .None && cache is .Some(path) && r.cache is .Some(dir) {
             std.sys.Fs.make_dir_all(dir) ?? fail author_error("input","cannot create $dir")
             write_native(r.path,path,artifact.evidence.view_of())?
+            // Preserve the authored cache key (including imports), and
+            // expose only the closed self-comparison to negative Replay.
+            if a.authored && format is .OKC1 && a.goal is .Some(.Pinned(pair)) && pair.candidate.key == pair.reference.key {
+                let dest = std.path.join(dir,"${pair.counter_key(a.lock).hex()}.okc")
+                write_native(r.path,dest,artifact.evidence.view_of())?
+            }
         }
         if r.output is .Some(path) {
             if path.ends_with(".oks") { write_native(r.path,path,artifact.statements.view_of())? }

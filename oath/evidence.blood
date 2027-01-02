@@ -3,6 +3,9 @@ namespace oath
 const FORMAT: str = oath.math.FORMAT
 const MAX_SEARCH: u64 = 200000
 const VIOLATION: str = "OCV1"
+const POINT_LIMIT: u64 = 16384
+// A comparison also transports one independently bounded OKC1.
+const PINNED_LIMIT: u64 = POINT_LIMIT + oath_kernel.CERT_CAP
 
 /// Negative evidence only. A pinned record carries a certificate for
 /// the baseline alone. It cannot certify the current implementation.
@@ -23,8 +26,9 @@ fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
     bytes
 }
 
-fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
-    if bytes.len < 70 || bytes.len > 16384 { fail Problem { why: "invalid counterexample size" } }
+fn decode(subject: blood.Hash, bytes: [u8], pinned: bool = false) -> Claim fails { Problem } {
+    let bad = Problem { why: "invalid counterexample size or role" }
+    if bytes.len < 70 || bytes.len > (if pinned { PINNED_LIMIT } else { POINT_LIMIT }) { fail bad }
     if !std.bytes.eq(bytes[0..4],VIOLATION) { fail Problem { why: "unrecognized counterexample format" } }
     let end = bytes.len - 32
     if !std.bytes.eq(std.crypto.sha256(bytes[0..end]),bytes[end..bytes.len]) {
@@ -33,8 +37,12 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
     if !std.bytes.eq(bytes[4..36],blood.hash_to_bytes(subject)) {
         fail Problem { why: "counterexample does not match the selected subject" }
     }
-    try { blood.codec.unpack_bytes<Claim>(bytes[36..end])? }
+    let claim = try { blood.codec.unpack_bytes<Claim>(bytes[36..end])? }
         catch { _ => fail Problem { why: "malformed evidence" } }
+    if claim is .Comparison { baseline, .. } {
+        if !pinned || baseline.len() > oath_kernel.CERT_CAP || bytes.len > POINT_LIMIT + baseline.len() { fail bad }
+    } else if pinned { fail bad }
+    move claim
 }
 
 fn replay_counter(p: Program, bytes: [u8]) -> Violation fails { Problem } {

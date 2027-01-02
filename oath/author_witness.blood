@@ -23,11 +23,11 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
         cache = .Some(move path)
     }
     let record: Option<Vec<u8>> = if source is .Some(path) {
-        let raw = std.sys.Fs.read_regular_bounded(path,16384) ?? fail bad
+        let raw = std.sys.Fs.read_regular_bounded(path,if goal is .Pinned { PINNED_LIMIT } else { POINT_LIMIT }) ?? fail bad
         .Some(raw.view_of().to_vec())
     } else { .None }
     let (e,v) = if goal is .Pinned(pair) {
-        r.compare_counter(pair,key,a.baseline,record)?
+        r.compare_counter(pair,a.lock,a.baseline,record)?
     } else {
         let raw = if record is .Some(bytes) { bytes.clone() }
             else if r.point is .Some(point) { encode(key,point.clone()) }
@@ -46,7 +46,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
     if r.output is .Some(path) {
         store_counter(r.path,path,e)?
         saved = .Some(path.clone())
-    } else if saved is .None && r.op == "refute" {
+    } else if saved is .None && r.op is "refute" | "prove" {
         let path = "${p.target}.ocv"
         store_counter(r.path,path,e)?
         saved = .Some(move path)
@@ -75,6 +75,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
     display.counterexample = .Some(digest)
     display.observation = .Some(oath.declarative.Refutation { subject: key.hex(), format: VIOLATION,
         evidence: saved.clone(), cached: cache is .Some && source is .Some,
+        arguments: if v.arguments is .Some(args) { .Some(std.json.Value.parse(args) ?? fail bad) } else { .None },
         counterexample: std.json.Value.parse(std.json.encode(v)) ?? fail bad })
     if saved is .Some(path) {
         display.replay.push(["bloath","replay",r.path.clone(),p.target.clone(),path.clone(),"--json"])

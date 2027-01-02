@@ -1,6 +1,6 @@
 /// The wire projection is deliberately separate from proof inputs.
-/// All payload integers stay in strings; the numeric fields below are
-/// bounded positions, counters, indices or byte lengths.
+/// Goal payload integers stay in strings. A confirmed counterexample
+/// separately exposes the evaluator's argument words as JSON integers.
 namespace oath.declarative
 
 @derive(std.Json)
@@ -60,7 +60,11 @@ pub struct Refutation {
     pub evidence: Option<str>
     pub cached: bool
     pub counterexample: std.json.Value
+    pub arguments: Option<std.json.Value> = .None
 }
+
+@derive(std.Json)
+priv struct StructuredInput { values: std.json.Value }
 
 pub struct Display {
     pub op: str = "check"
@@ -129,6 +133,8 @@ priv struct SnapshotV2 {
     exit: u64
     @std.Json(omit_empty: true)
     counterexample: Option<std.json.Value> = .None
+    @std.Json(omit_empty: true)
+    structured: Option<StructuredInput> = .None
     @std.Json(omit_empty: true)
     evidence: Option<str> = .None
     @std.Json(omit_empty: true)
@@ -309,6 +315,7 @@ priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
         exit: if refuted { 1 } else if ok { 0 } else { 2 } }
     if refuted && view.observation is .Some(obs) {
         result.counterexample = .Some(obs.counterexample.clone())
+        if obs.arguments is .Some(args) { result.structured = .Some(StructuredInput { values: args.clone() }) }
         result.evidence = obs.evidence.clone()
         result.evidence_format = .Some(obs.format.clone())
         result.subject = .Some(obs.subject.clone())
