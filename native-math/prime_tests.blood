@@ -1,0 +1,213 @@
+namespace oath_native_math
+
+// Keep the declaration inventory separate from native support lemmas.
+// The proof language reserves finish, so the tally exit is finish_count.
+priv fn prime_modules() -> Vec<SortingModule> {
+    let base = "addition bits logic order capacity product digits euclidean run halves unsigned
+                iteration machine primes parity words bounds"
+    let tally = "$base loops counting"
+    let trial = "$tally divisors"
+    let rows = "$trial odds marks crossing"
+    let scan = "$trial odds odd_count marks crossing coordinates packed_bits packed_rows strike odd_loop"
+    [
+        SortingModule { name: "bounds", definitions: "left Small Cursor",
+            laws: "sub_bound exhausted decreases next_lt smaller next_cursor input_ok increment_ok square_ok",
+            extra_defs: 61, extra_laws: 106, closure: base.clone() },
+        SortingModule { name: "counting", definitions: "Answer Tally Again tick bump",
+            laws: "initial finish_count advance_count count_safe add_prime skip_value",
+            extra_defs: 14, extra_laws: 18, closure: tally.clone() },
+        SortingModule { name: "divisors",
+            definitions: "Counts Trial continue_at Active Clear Tested testing remaining nonzero decide_count trying",
+            laws: "start_test next_test found past_square early_exit trial_progress",
+            extra_defs: 14, extra_laws: 54, closure: trial.clone() },
+        SortingModule { name: "candidates", definitions: "candidate uncounted divide candidates trial_run",
+            laws: "candidate_progress trial_total", extra_defs: 2, extra_laws: 7,
+            closure: "$trial candidates", export: true },
+        SortingModule { name: "odds", definitions: "Odd Even",
+            laws: "doubled odd_step odd_square odd_stride even_next even_between distinct_parity
+                   no_even_factor even_composite",
+            extra_defs: 4, extra_laws: 16, closure: "$base odds" },
+        SortingModule { name: "odd_count", definitions: "",
+            laws: "plus_two two_more skip_even_count advance_odd next_odd_ok double_bound stride_safe",
+            extra_defs: 1, extra_laws: 5, closure: "$tally odds odd_count" },
+        SortingModule { name: "coordinates", definitions: "addr pos",
+            laws: "position pos_ok odd_half location same_location addr_ok",
+            extra_defs: 2, extra_laws: 6, closure: "$base odds coordinates" },
+        SortingModule { name: "marks", definitions: "Mark Bytes blank put Covered Rows Complete",
+            laws: "marked unmarked reclassify put_here put_other no_rows include_old include_row
+                   remove_row skip_row all_rows",
+            extra_defs: 1, extra_laws: 14, closure: "$trial odds marks" },
+        SortingModule { name: "crossing", definitions: "Crossed Partial",
+            laws: "at_square begin_row end_row row_stride stride_positive crossed_here crossed_before write_byte",
+            extra_defs: 3, extra_laws: 16, closure: rows.clone() },
+        SortingModule { name: "packed_bits", definitions: "mask seen clear paint",
+            laws: "clear_test hit_byte paint_here paint_other",
+            extra_defs: 4, extra_laws: 34, closure: "$base odds coordinates packed_bits" },
+        SortingModule { name: "packed_rows", definitions: "Flag Packed Striking",
+            laws: "change_flag skip_even empty_packed clear_prime struck skip_struck first_strike
+                   last_strike two_steps next_multiple passed write_bit",
+            extra_laws: 22, closure: "$rows coordinates packed_bits packed_rows" },
+        SortingModule { name: "strike",
+            definitions: "Candidates Multiples NextOdd advance_odd_run access Strikes striking strikes_left
+                          write strike strike_run",
+            laws: "resume_odd access_ok writing strike_progress strike_total",
+            extra_defs: 14, extra_laws: 40, closure: "$rows odd_count coordinates packed_bits packed_rows strike" },
+        SortingModule { name: "odd_loop",
+            definitions: "OddState ready_odd odds_left process odd_step_run Retire packed_run",
+            laws: "process_ok odd_progress packed_total", extra_defs: 8, extra_laws: 24,
+            closure: scan.clone(), export: true },
+        SortingModule { name: "agreement", definitions: "ByteOp marking checking compiled", laws: "agreement",
+            extra_defs: 13, extra_laws: 4, closure: "$scan agreement", export: true },
+        SortingModule { name: "bounded", definitions: "trial_body packed_body", laws: "bounded_agreement",
+            extra_laws: 3, closure: "$scan agreement candidates bounded", export: true }
+    ]
+}
+
+// Check the full inventory in each group and replay disjoint ranges.
+// Each module joins the project only after its dependencies.
+priv fn replay_prime(first: u64, end: u64)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-native-prime")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let batch = prime_modules()
+    assert batch.len() == 15
+    let sources = sorting_sources(std.text.split_whitespace("addition bits logic order capacity product digits
+        euclidean run halves unsigned iteration machine primes parity words loops"))?
+    let definitions = 0u64
+    let laws = 0u64
+    let native_defs = 0u64
+    let native_laws = 0u64
+    let exports = 0u64
+    for i in 0..batch.len() {
+        let spec = batch[i]
+        let text = std.sys.Fs.read_text("native-math/prime/${spec.name}.proof")?
+        let file = oath.declarative.Source { name: spec.name.clone(), text }
+        sources.project.push(file.clone())
+        let lib = sources.load(file)?
+        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+        let root = lib.units[lib.units.len()-1].file
+        let defs = [d.name.text.clone() for d in root.definitions]
+        let lemmas = [l.name.text.clone() for l in root.lemmas]
+        let expected = std.text.split_whitespace(spec.definitions)
+        let required = std.text.split_whitespace(spec.laws)
+        assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
+        assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
+        definitions += expected.len()
+        laws += required.len()
+        native_defs += defs.len()
+        native_laws += lemmas.len()
+        if spec.export { exports += 1 }
+        if i < first || i >= end { continue }
+        let roots: Vec<str> = []
+        for u in lib.units {
+            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+        }
+        let actual = subject(lib)
+        let result = oath.declarative.check(file,oath.declarative.Request {
+            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+        })?
+        assert closed(result,roots)
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: 0 } }
+        let bill = result.bill ?? fail std.Malformed { at: 1 }
+        let ticks = bill.ticks
+        let pin = a.statements.view_of()
+        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: 2 }
+        let modules = statement.modules
+        assert statement.expected == actual && ticks > 0 && modules.len() > 0 && modules.len() <= lib.units.len()
+        assert modules[modules.len()-1].frames.len() == lemmas.len()
+        let frames = 0u64
+        for m in modules {
+            for f in m.frames {
+                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+                frames += 1
+            }
+        }
+        assert frames >= lemmas.len() && frames <= roots.len()
+        let job = statement.job() ?? fail std.Malformed { at: 3 }
+        let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 4 }
+        assert cert.mask == 0
+        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+            ?? fail std.Malformed { at: 5 }
+        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) == .Accepted([])
+        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+        if !spec.export { continue }
+        let path = "$dir/${spec.name}"
+        std.sys.Fs.write_atomic("$path.oks",pin)?
+        std.sys.Fs.write_atomic("$path.okc",a.evidence.view_of())?
+        std.sys.Fs.write_atomic("$path.pin",job.consumer_pin.view_of())?
+        std.sys.Fs.write_atomic("$path.1",cert.compact.pin.view_of())?
+        std.sys.Fs.write_atomic("$path.2",cert.compact.proof.view_of())?
+        let saved = std.sys.Fs.read("$path.okc")?
+        let altered = std.sys.Fs.read("$path.oks")?
+        assert saved == a.evidence && altered == a.statements
+        altered[altered.len()-33] ^= 1
+        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
+        assert search_damage(pin,actual,ticks,saved)
+        if spec.name == "agreement" {
+            // Rebuild the subject for each wrong instruction. The link to
+            // the packed scan must fail even with a matching source pin.
+            for (op,wrong) in [("read_op = bounds.both","read_op = bounds.either"),
+                               ("write_op = bounds.either","write_op = bounds.both")] {
+                let changed = file.clone()
+                changed.text = file.text.replace(op,wrong)
+                assert changed.text != file.text
+                let other = subject(sources.load(changed)?)
+                let bad = oath.declarative.check(changed,oath.declarative.Request {
+                    expected: other.clone(), actual: other, sources: sources.clone(), format: .OKC1
+                })?
+                assert bad.verdict == .Unknown && bad.bill is .None
+                assert bad.goals.any(|g| g.id.starts_with("agreement/linked/") && g.status == .Unproved)
+            }
+        }
+    }
+    assert definitions == 68 && laws == 90 && native_defs == 209 && native_laws == 459 && exports == 4
+}
+
+@timeout(secs: 240)
+test "native prime bounds, counting, divisors and trial candidates" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    replay_prime(0,4)?
+}
+
+@timeout(secs: 240)
+test "native prime parity, coordinates, marks, crossing and packed bits" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    replay_prime(4,10)?
+}
+
+@timeout(secs: 240)
+test "native prime packed rows and guarded strikes" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    replay_prime(10,12)?
+}
+
+@timeout(secs: 240)
+test "native prime odd scan counts every inclusive prefix" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    replay_prime(12,13)?
+}
+
+@timeout(secs: 240)
+test "native prime agreement requires the linked AND and OR instructions" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    replay_prime(13,14)?
+}
+
+@timeout(secs: 240)
+test "native prime trial and packed counts agree with independent bounds" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    replay_prime(14,15)?
+}
