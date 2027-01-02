@@ -17,7 +17,12 @@ test "verification phases preserve the local commands and split one distribution
     assert full.len() == 9 && full[1].contains("--dist") && full[5].contains("integration")
     assert fast.len() == 3 && fast[1] == full[2] && fast[2].contains("integration/verify_tests.blood")
     assert unit.len() == 6 && unit[1] == full[2] && unit[2] == full[3] && unit[3] == full[4]
-    assert std.text.join(unit[4]," ") == "test kernel proof proofcli prover oath --engine native --timeout 240 --all-errors --json"
+    assert std.text.join(unit[4]," ") == "test kernel declarative native-math proofcli prover oath --engine native --timeout 240 --all-errors --json"
+    assert fast[2].contains("declarative/parser_tests.blood")
+    assert unit[2].contains("declarative")
+    for step in [full[2].clone(),full[5].clone(),unit[1].clone(),unit[4].clone()] {
+        assert step.contains("declarative") && step.contains("native-math") && !step.contains("proof")
+    }
     assert unit[5] == full[6] && unit[5].contains("pure")
     assert integration.len() == 2
     assert std.text.join(integration[1]," ") == "test integration --engine native --timeout 240 --all-errors --json"

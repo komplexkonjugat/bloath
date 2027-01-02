@@ -97,6 +97,51 @@ fn run(program: str, move args: Vec<str>) -> str needs { std.sys.Process } fails
     checked(cmd)?
 }
 
+// Blood resolves every member's dependencies before filtering a command.
+// Keep the compiler-dependent package and the pinned sources together in
+// a private staging directory. Never rewrite a developer's workspace.
+fn compiler_workspace(root: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(root,448)?
+    std.sys.Fs.make_dir_all("$root/pkg")?
+    let standard = if std.sys.Fs.exists("std/package.blood")? { "std" } else { "std/source" }
+    let _ = run("cp",["-R",standard,"$root/std"])?
+    let _ = run("cp",["-R","compiler","kernel","declarative","native-math","proof","proofcli",
+                      "prover","oath","integration","e2ev",root.clone()])?
+    let _ = run("cp",["-R","pkg/core","pkg/binfmt","pkg/diff","pkg/verify","$root/pkg"])?
+    std.sys.Fs.write_atomic("$root/workspace.blood",std.sys.Fs.read("integration/compiler-workspace.txt")?)?
+}
+
+fn compiler_command(root: str, move args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command("blood")
+    std.sys.in_dir(mut cmd,root)
+    cmd.args = move args
+    cmd.env = .Some(["$key=$value" for (key,value) in std.sys.Env.vars() if key != "BLOOD_DB"])
+    move cmd
+}
+
+// CI restores the pinned packages and installed binaries into a new checkout.
+// Lint and test the current sources, even when the binary came from that job.
+fn verify_compiler(move args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+{
+    std.sys.Fs.make_dir_all("build")?
+    let dir = "build/.verify-${std.sys.Process.pid()}"
+    compiler_workspace(dir)?
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    for path in ["examples","release-examples"] {
+        std.sys.Fs.symlink(std.sys.Fs.resolve(path)?,"$dir/$path")?
+    }
+    let fixtures = std.sys.Env.var("BLOATH_TEST_ROOT") ?? "."
+    for path in ["build","lean","docs",".github","LICENSE"] {
+        std.sys.Fs.symlink(std.sys.Fs.resolve("$fixtures/$path")?,"$dir/$path")?
+    }
+    let cmd = compiler_command(dir,move args)
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code { code: 0 } { 0u8 } else { 1u8 }
+}
+
 /// An existing checkout can contain edits outside the two patched files.
 /// Preserve local edits, but never label that build as the pinned compiler.
 fn require_same_package(path: str, expected: str) needs { std.sys.Process } fails { Error } {
@@ -137,11 +182,15 @@ fn prepare(stage: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fail
     let _ = run("tar", move args)?
     let _ = run("git", ["apply", "--directory=$stage", PATCH])?
     for path in notices { std.sys.Fs.rename("$stage/$path", "$stage/compiler/BLOOD-$path")? }
+    // At the checkout root, std/package.blood disables the stock sysroot
+    // even if std is not a workspace member. Only expose that layout in
+    // the dedicated compiler workspace.
     if existing == 0 {
         std.sys.Fs.make_dir_all("pkg")?
-        for path in packages { std.sys.Fs.rename("$stage/$path", path)? }
+        std.sys.Fs.make_dir_all("std")?
+        for path in packages { std.sys.Fs.rename("$stage/$path", if path == "std" { "std/source" } else { path })? }
     } else {
-        for path in packages { require_same_package(path, "$stage/$path")? }
+        for path in packages { require_same_package(if path == "std" { "std/source" } else { path }, "$stage/$path")? }
     }
     if path == tarball { std.sys.Fs.rename(tarball, ARCHIVE)? }
 }
@@ -810,7 +859,7 @@ fn build_lean() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio 
     std.sys.Stdio.write_out("Verified build/$archive\n")?
 }
 
-fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
         fail Error { message: "run this script from the Bloath repository root" }
     }
@@ -830,15 +879,20 @@ fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.
     std.sys.Fs.make_dir_all(dest)?
     prepare(stage)?
     let exe = "$dest/bloath"
+    let workspace = "$stage/workspace"
+    compiler_workspace(workspace)?
+    let bin = std.sys.Fs.resolve(dest)?
     std.sys.Stdio.write_out("Building bloath $profile…\n")?
-    let _ = run("blood", ["build", profile.clone(), "oath.main", "-o", exe.clone(), "--all-errors"])?
+    let _ = checked(compiler_command(workspace,["build",profile.clone(),"oath.main","-o","$bin/bloath","--all-errors"]))?
     if !run(exe,["--version"])?.starts_with("bloath $version ") {
         fail Error { message: "built executable does not report Bloath $version" }
     }
     std.sys.Stdio.write_out("Building bloath-e2ev $profile…\n")?
-    let _ = run("blood", ["build", profile.clone(), "e2ev.main", "-o", "$dest/bloath-e2ev", "--all-errors"])?
+    let _ = checked(compiler_command(workspace,["build",profile.clone(),"e2ev.main","-o","$bin/bloath-e2ev","--all-errors"]))?
     std.sys.Stdio.write_out("Sealing the standard library…\n")?
-    let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?
+    let seal = compiler_command(workspace,["build","--std-store","$bin/std-store-oath"])
+    seal.program = "$bin/bloath"
+    let _ = checked(seal)?
     std.sys.Fs.write_atomic("$dest/std-store.current", "std-store-oath\n")?
     // Install the untrusted library proofs beside the compiler. Replay of
     // linked pairs needs only the base digest compiled into the consumer.
@@ -874,11 +928,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
     let args = std.os.args()
     let dist = args.len() == 1 && args[0] == "--dist"
     let dist_lean = args.len() == 1 && args[0] == "--dist-lean"
-    if args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist && !dist_lean) {
+    let workspace = args.len() > 1 && args[0] == "--workspace" && args[1] is "lint" | "test"
+    if !workspace && (args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist && !dist_lean)) {
         std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist|--dist-lean]\n") ?? ()
         return 2
     }
     let message = try {
+        if workspace { return verify_compiler([args[i].clone() for i in 1..args.len()])? }
         if dist_lean { build_lean()? }
         else { build(if args.len() == 0 { "--dev" } else { "--release" }, dist)? }
         return 0
