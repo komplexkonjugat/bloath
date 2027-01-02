@@ -76,10 +76,9 @@ still needs the comparison above. See [offline safety Replay](OFFLINE.md#replay-
 The [lock reader](../oath/lock.blood) restores the saved source and proof
 inputs, recompiles the snapshot and recovers the signature. The lock
 checksum detects damage. Approval comes from the reviewed snapshot or a
-separately approved oath hash. When specifying a reference directly, use
-`--reference PATH --reference-fn FUNCTION --expect-oath HASH` and supply
-the agreed `--witness N` where needed. An explicit reference cannot silently
-override a different saved baseline.
+separately approved oath hash. Use `--witness N` when pinning the reference
+and `--expect-oath HASH` when checking the pinned candidate. A comparison
+with `--reference PATH` requires a candidate without a saved baseline.
 
 ### What the interval covers
 
@@ -102,11 +101,9 @@ does not reject inputs larger than one million. See
 An **oath manifest** (`.oath`) can select mathematical definitions instead
 of a reference implementation. The [tile oath manifest](../release-examples/border/frame.oath)
 names the domain and perimeter function, the target, the argument and
-result types and the admission witness. Inspect it with:
-
-```sh
-bloath oath release-examples/border/frame.oath --json
-```
+result types and the admission witness. Read the manifest alongside the
+[specification](../release-examples/border/spec.proof) and
+[bounds](../release-examples/border/bounds.proof).
 
 Check the definitions and their imports before approving the candidate
 oath hash. Review the following points whenever an implementation changes:
@@ -184,22 +181,20 @@ Choose the comparison that matches the required observation:
 
   This comparison includes entry rejection, failures and owner state. A
   narrower precondition on one side can therefore break equivalence.
-* **Direct reference interval.** Use `bloath equiv` with both source
-  operands, their function names, the approved reference oath hash and
-  the agreed admission witness. The proof must cover both computations on
-  the reference interval. For the tile example, with `approved` set by
-  the reviewer:
+* **Pinned reference.** The [comparison commands](../oath/author_cli.blood)
+  reopen the reference saved in `oath.lock` for the selected function.
+  For the [varint example](../release-examples/ecosystem/varint_len/),
+  set `approved` to the oath hash you reviewed independently. The
+  [attachment](../release-examples/ecosystem/varint_len/varint_len.proof)
+  relates the reference loop to the candidate's word operations.
 
   ```sh
-  bloath equiv "$d/edges.blood" tiles.edges "$d/frame.blood" tiles.frame \
-    --expect-oath "$approved" --witness 5 --out pair.okp
+  d=release-examples/ecosystem/varint_len
+  bloath prove "$d" example.pb_varint_len --mode u64 \
+    --expect-oath "$approved" --out pair.okp
+  bloath replay "$d" example.pb_varint_len pair.okp --mode u64 \
+    --expect-oath "$approved" --budget 0
   ```
-
-* **Common mathematical result.** The [comparison interface](../oath/equiv_cli.blood)
-  accepts `--oath FILE.oath` and optionally `--right-oath FILE.oath`.
-  Require one approved `--expect-oath HASH`, check both sides, then check
-  the equality on the common domain. `--left-proof` and `--right-proof`
-  select the two inputs. `--replay FILE.okp` checks a saved comparison.
 
 For an example with a different loop on each side of the comparison
 boundary, follow the [varint attachment](PROOFS.md#attaching-a-proof-to-a-blood-function).

@@ -291,13 +291,13 @@ permitted input. A local safety proof covers only the named checks.
 |---|---|
 | [Inline contract](BRIDGE.md) | Link the function, match the ordered clauses to the compiled branches, compare the complete reconstructed statements and check every definition and proof. |
 | [oath manifest](OATHS.md#review-the-oath) | Check the approved hash, definitions, implementation and admission. For [read-only inputs](SLICES.md), distinguish unconditional safety from the condition for an exact result. Reconstruct the actual linked helper when reusing its proof. |
-| [Substitution with oath manifests](OATHS.md#check-a-substitution) | Check both roots and the equality theorem in one ordered graph under the same oath hash. Confirm both admissions. |
-| [Blood reference](../oath/reference_replay.blood) | Match the word types and the written interval to the entry branches. Require a finite normal run on each side with a common return value for every permitted input. Evaluate both at admission. |
+| [Pinned substitution](OATHS.md#check-a-substitution) | Reopen the reference in `oath.lock`, match the approved oath hash and check the candidate against that reference. |
+| [Blood reference](../oath/reference_cli.blood) | Match the word types and the written interval to the entry branches. Require a finite normal run on each side with a common return value for every permitted input. Evaluate both at admission. |
 | [Local safety](../oath/safety.blood) | Reconstruct the entry bounds, transfers, incoming edges including loop backedges, and the condition at each selected instruction. Check the arithmetic proof terms and require all caller obligations to be discharged before editing. |
 | [Standalone Check](PROOFS.md) | Check the mathematical statements and certificate in an ordered module or graph. Source Replay additionally establishes the binding to the linked program. |
 
 To confirm a counterexample, `blood.eval` must reproduce the violation.
-A [direct counterexample](../oath/reference_replay.blood) also requires a
+A [pinned counterexample](../oath/pinned_counter.blood) also requires a
 proof of normal termination of the reference on **its entire interval**.
 The reference supplies the expected result at the proposed input.
 A trapping or nonterminating reference, a pin mismatch, an empty domain,
