@@ -1,4 +1,4 @@
-# Independent soundness proofs for Bloath 0.10.0
+# Independent soundness proofs for Bloath 2027.1.0
 
 The [Blood kernel](../kernel/core/) checks a proof graph. This directory
 defines the mathematics of the checks in Lean, proves theorems about
@@ -95,8 +95,7 @@ conditions. It does not imply the function returns the intended value.
 The subject of the core theorems is a flat **intuitionistic tree-sequent
 graph**. The pure-Blood `oath_kernel` contains 620 lines of code. The
 [design](../DESIGN.md#the-proof-kernel) describes its seven files.
-The Lean definitions and proofs are separate from that runtime. The
-0.10.0 Lean tree contains no files from the previous proof calculus.
+The Lean definitions and proofs are separate from that runtime.
 
 1. [Tree](OathKernel/Tree.lean) has two cases, `nil | fork l r`.
    A data variable denotes a tree. A unary predicate denotes a function
@@ -243,7 +242,7 @@ width, length and index. `load_step`, `store_step`, `store_frame` and
 array. An immutable slice cannot supply a writable owner.
 
 [Counting](Oath/BIR/Counting.lean) relates a bounded factor search to
-primality. The [native Blood proofs](../native-math/primes.proof) derive
+primality. The [native Blood proofs](../math/primes.proof) derive
 the inclusive count recurrence. A [packed sieve](../docs/PRIMES.md#what-each-bit-means)
 also needs an invariant relating each bit to the candidates already
 marked, together with arithmetic and storage safety for the linked loops.
@@ -417,7 +416,7 @@ types, proof bodies and transitive dependencies with `leanexport`.
 [The inventory reader](Inventory.lean) checks the selected names and
 fingerprints against [theorems.tsv](theorems.tsv).
 
-For 0.10.0, `nanoda` rechecked **3,629 theorem roots** and their
+For 2027.1.0, `nanoda` rechecked **3,629 theorem roots** and their
 dependencies, **35,283 declarations** in total. The permitted axioms
 were strictly **`{propext, Quot.sound}`**. **0%** of the roots depended
 on `Classical.choice`.

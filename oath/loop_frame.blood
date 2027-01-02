@@ -62,7 +62,7 @@ fn LoopFrame.correspondence(s: LoopFrame, p: Program, span: blood.TextSpan) -> O
     // trace reopens the envelope, checks the selected subject and computes
     // live slots, captures and simultaneous transfers on both loop edges.
     // Only after frame equality can a fresh source origin identify a cut.
-    let t = trace(p) ?? return .None
+    let t = trace(p,p.entry_only) ?? return .None
     if p.views || p.module.functions.len() != 1 || !s.matches(p.module) { return .None }
     let found: Option<(u64,u32)> = .None
     for i in 0..t.certificate.cuts.len() {

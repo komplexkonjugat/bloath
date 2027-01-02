@@ -1,44 +1,72 @@
 import sorting
 import slice
+import insertion
+import mergesort
+import sequences
 
-// Store the actual key, records and sortedness witness. The same lookup
-// consumes either implementation's index. No input scan or filter occurs
-// in lookup: it takes a slice of the sorted records at two binary ranks.
-def Index(T: Type) -> Type { Sigma(T -> Nat,fn(key) => Run(T,key)) }
-def index_of(T: Type, key: T -> Nat, rows: List<T>, h: Sorted(T,key,rows)) -> Index(T) {
-    pair(key,pair(rows,h))
-}
-def build_index(T: Type, records: List<T>, key: T -> Nat) -> Index(T) {
-    index_of(T,key,merge_sort(T,key,records),merge_sort_sorted(T,key,records))
-}
-def insertion_index(T: Type, records: List<T>, key: T -> Nat) -> Index(T) {
-    index_of(T,key,insertion_sort(T,key,records),insertion_sorted(T,key,records))
-}
-def lookup(T: Type, index: Index(T), target: Nat) -> List<T> {
-    equal_range(T,fst(index),fst(snd(index)),target)
+// Each stored row retains its key in the left field and its complete
+// payload in the right field. The other index field records the chain
+// check at construction. Index requires that it agrees and succeeded.
+fn index_of(slot,rows) = fork(rows,sequences.Sorted(slot,rows));
+pred Index(slot,i) = i == index_of(slot,left(i)) && right(i) == nil;
+fn build_index(slot,inner,outer,work,records) = index_of(slot,mergesort.merge_sort(slot,inner,outer,work,records));
+fn insertion_index(slot,inner,records) = index_of(slot,insertion.insertion_sort(slot,inner,records));
+
+// Only the two searches and the half-open slice read the rows here.
+fn lookup(slot,inner,i,target) = slice.equal_range(slot,inner,left(i),target);
+
+lemma sorted_index(slot,inner,rows) requires sorted: sequences.Sorted(slot,rows) == nil;
+ensures Index(slot,index_of(slot,rows)); {
+    have a: left(index_of(slot,rows)) == rows by compute;
+    have b: right(index_of(slot,rows)) == sequences.Sorted(slot,rows) by compute;
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by logic;
 }
 
-// Any implementation that preserves ordered buckets and provides the
-// chain proof is interchangeable. The result retains every payload.
-theorem lookup_stable(T: Type, records: List<T>, key: T -> Nat, rows: List<T>, target: Nat,
-                      sorted: Sorted(T,key,rows), stable: Stable(T,key,records,rows))
-    -> lookup(T,index_of(T,key,rows,sorted),target)
-        == filter(T,fn(x) => same(key(x),target),records) {
-    trans(range_bucket(T,key,rows,target,sorted),stable(target))
+lemma build_valid(slot,inner,outer,work,loop,records)
+ensures Index(slot,build_index(slot,inner,outer,work,records)); {
+    finish by sorted_index {rows:mergesort.merge_sort(slot,inner,outer,work,records)}
+        where { sorted by mergesort.merge_sort_sorted {xs:records}; };
 }
-theorem lookup_build_index(T: Type, records: List<T>, key: T -> Nat, target: Nat)
-    -> lookup(T,build_index(T,records,key),target)
-        == filter(T,fn(x) => same(key(x),target),records) {
-    lookup_stable(T,records,key,merge_sort(T,key,records),target,
-        merge_sort_sorted(T,key,records),merge_sort_stable(T,key,records))
+
+lemma insertion_valid(slot,inner,outer,records)
+ensures Index(slot,insertion_index(slot,inner,records)); {
+    finish by sorted_index {rows:insertion.insertion_sort(slot,inner,records)}
+        where { sorted by insertion.insertion_sorted {xs:records}; };
 }
-theorem lookup_insertion(T: Type, records: List<T>, key: T -> Nat, target: Nat)
-    -> lookup(T,insertion_index(T,records,key),target)
-        == filter(T,fn(x) => same(key(x),target),records) {
-    lookup_stable(T,records,key,insertion_sort(T,key,records),target,
-        insertion_sorted(T,key,records),insertion_stable(T,key,records))
+
+// Stability at this arbitrary target suffices. No comparison of whole
+// sorted lists is needed to recover an ordered bucket of the input.
+lemma lookup_stable(slot,inner,outer,work,records,rows,target)
+requires sorted: sequences.Sorted(slot,rows) == nil;
+requires stable: sequences.Stable(slot,target,records,rows);
+ensures lookup(slot,inner,index_of(slot,rows),target) == sequences.bucket(slot,target,records); {
+    have a: left(index_of(slot,rows)) == rows by compute;
+    rewrite a forward at lhs;
+    rewrite slice.range_bucket {xs:rows,q:target} forward at lhs;
+    finish by stable;
 }
-theorem index_substitution(T: Type, records: List<T>, key: T -> Nat, target: Nat)
-    -> lookup(T,insertion_index(T,records,key),target) == lookup(T,build_index(T,records,key),target) {
-    cong(fn(xs: List<T>) => equal_range(T,key,xs,target),sort_equivalent(T,key,records))
+
+lemma lookup_build_index(slot,inner,outer,work,loop,records,target)
+ensures lookup(slot,inner,build_index(slot,inner,outer,work,records),target) == sequences.bucket(slot,target,records); {
+    finish by lookup_stable {rows:mergesort.merge_sort(slot,inner,outer,work,records)} where {
+        sorted by mergesort.merge_sort_sorted {xs:records};
+        stable by mergesort.merge_sort_stable {xs:records,q:target};
+    };
+}
+
+lemma lookup_insertion(slot,inner,outer,work,records,target)
+ensures lookup(slot,inner,insertion_index(slot,inner,records),target) == sequences.bucket(slot,target,records); {
+    finish by lookup_stable {rows:insertion.insertion_sort(slot,inner,records)} where {
+        sorted by insertion.insertion_sorted {xs:records};
+        stable by insertion.insertion_stable {xs:records,q:target};
+    };
+}
+
+lemma index_substitution(slot,inner,outer,work,loop,records,target)
+ensures lookup(slot,inner,insertion_index(slot,inner,records),target) ==
+    lookup(slot,inner,build_index(slot,inner,outer,work,records),target); {
+    rewrite sorting.sort_equivalent {xs:records} forward at lhs;
+    finish by refl;
 }

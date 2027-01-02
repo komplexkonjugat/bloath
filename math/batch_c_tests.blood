@@ -57,7 +57,7 @@ priv fn sorting_sources(names: Vec<str>) -> oath.declarative.Sources needs { std
 {
     let sources = oath.declarative.Sources {}
     for name in names {
-        let text = std.sys.Fs.read_text("native-math/$name.proof")?
+        let text = std.sys.Fs.read_text("math/$name.proof")?
         sources.project.push(oath.declarative.Source { name: name.clone(), text })
     }
     move sources

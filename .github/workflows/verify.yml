@@ -93,9 +93,9 @@ jobs:
           persist-credentials: false
       - name: Read the release version
         run: |
-          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*)?)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}(\.[1-9][0-9]*)?$ ]]
           echo "OATH_ARCHIVE=bloath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-blood
         with:
@@ -273,7 +273,7 @@ jobs:
           # Native imports use one flat project directory plus the pinned math catalog.
           dir=build/border-laws
           mkdir "$dir"
-          cp native-math/border/{areas,edges,frame}.proof native-math/oaths/{bounds,spec}.proof "$dir/"
+          cp math/border/{areas,edges,frame}.proof math/oaths/{bounds,spec}.proof "$dir/"
           for ext in oks okp okc; do
             build/bin/bloath prove "$dir/frame.proof" --budget 0 --out "$dir/frame.$ext" --json |
               jq -e '.targets | length == 1 and (.[0] | .name == "frame" and

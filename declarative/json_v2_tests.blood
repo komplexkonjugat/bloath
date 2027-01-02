@@ -4,7 +4,7 @@ test "native utilization holes and rigid misses show ranked hints and instantiat
     let r = utilization()
     r.file = .Some("busy.proof")
     for name in ["logic","addition","order"] {
-        r.sources.installed.push(Source { name: name.clone(), text: std.sys.Fs.read_text("native-math/$name.proof")? })
+        r.sources.installed.push(Source { name: name.clone(), text: std.sys.Fs.read_text("math/$name.proof")? })
     }
     let file = sample("import order
         lemma elapsed(slot,busy,total) requires h: order.Le(busy,total);

@@ -1,5 +1,21 @@
 namespace oath
 
+// Restrict the Library path to a single closed u64 recurrence. Both
+// signatures have already been checked by the typed comparison.
+priv fn pinned_shift(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
+    let bad = Problem { why: "expected a pinned u64 recurrence" }
+    if p.module.functions.len() != 1 || q.module.functions.len() != 1 ||
+       p.sources[0].params.len() != 1 || p.module.functions[0].function.blocks.len() <= 1 ||
+       q.module.functions[0].function.blocks.len() != 1 { fail bad }
+    let a = native_trace(p,true)?
+    let b = native_trace(q,true)?
+    if a.certificate.cuts.len() != 1 || b.inputs != 1 || b.values[0].width != 64 || b.result_width != 64 ||
+       spread_column(b) is .None { fail bad }
+    let d = oath.declarative.Dag.new()
+    let right = native_words(mut d,b)?
+    native_stride(p,q,a,b,move right,false,move d)?
+}
+
 // Discover the saturation column by following the shift operands.
 // The candidate itself has already been lowered, including every
 // arithmetic safety condition, without consulting this proof recipe.

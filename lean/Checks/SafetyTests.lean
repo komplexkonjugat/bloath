@@ -242,7 +242,7 @@ private def linked (root : System.FilePath) (lean blood : String) (ex : Sample) 
   IO.println s!"Checked linked {ex.name}: {guards}, visits {paths.map (·.visits)}"
 
 private def refused (blood name : String) : IO Unit := do
-  let args := #["prove","Checks/safety.blood",s!"demo.{name}","--safety","--json"]
+  let args := #["goals","Checks/safety.blood",s!"demo.{name}","--safety","--json"]
   let out ← IO.Process.output {cmd := blood,args}
   let report ← IO.ofExcept (Lean.Json.parse out.stdout)
   let verdict ← IO.ofExcept (report.getObjValAs? String "verdict")

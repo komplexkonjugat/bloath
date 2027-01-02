@@ -54,7 +54,7 @@ priv fn substitute(mut g: Dag, s: Subject, mut t: Transition, i: Row) fails { Re
     } else if i.op == 6 {
         let src = term(g, t.regs, i.x)?
         value = match i.tag {
-            1 if ty == I64 => "i64($src)",
+            1 | 9 if ty == I64 => "i64($src)",
             9 if ty == 64 => "u64($src)",
             2 if ty == 8 => "byte($src)",
             _ => fail stop(g, "transition cast")
@@ -63,7 +63,7 @@ priv fn substitute(mut g: Dag, s: Subject, mut t: Transition, i: Row) fails { Re
         let a = term(g, t.regs, i.x)?
         let b = term(g, t.regs, i.y)?
         let sign = match i.tag {
-            0 | 27 => "+", 1 => "-", 2 | 29 => "*", 9 => "&", 10 => "|",
+            0 | 27 => "+", 1 | 28 => "-", 2 | 29 => "*", 9 => "&", 10 => "|",
             21 => "==", 23 => "<", 24 => "<=", 30 => "/", 31 => "%", 32 => "<<",
             _ => fail stop(g, "transition arithmetic")
         }
@@ -77,7 +77,7 @@ priv fn substitute(mut g: Dag, s: Subject, mut t: Transition, i: Row) fails { Re
 }
 
 priv fn transition(mut g: Dag, s: Subject, pc: u64, slots: [str], expected: [str],
-                   exit: u64, result: str, yes: u64, no: u64) fails { Refusal } {
+                   exit: u64, result: str, yes: u64, no: u64, trap: u64 = 4) fails { Refusal } {
     let b = s.blocks[pc]
     let t = Transition { slots: slots.to_vec(), regs: Vec.filled(s.regs.len(), ""), effects: [] }
     // The byte initializer dominates the allocation across the length
@@ -98,7 +98,7 @@ priv fn transition(mut g: Dag, s: Subject, pc: u64, slots: [str], expected: [str
     }
     if exit is 1 | 3 {
         if term(g, t.regs, b.reg)? != result { fail stop(g, "transition result or guard") }
-    } else if exit == 4 && b.reg != (if pc == 22 { 3u64 } else { 4u64 }) {
+    } else if exit == 4 && b.reg != trap {
         fail stop(g, "unexpected contract failure")
     }
 }
@@ -118,6 +118,39 @@ priv fn square_difference(mut g: Dag, s: Subject) -> u64 fails { Refusal } {
     let out = "($square-(x*x))"
     transition(mut g, s, 0, ["x",""], [sum.clone(),"1=$sum",square,"(x*x)",out.clone()], 3, out, 0, 0)?
     k
+}
+
+// On 0 <= x <= limit, both squares fit in i64 and the unsigned
+// subtraction cannot underflow. The difference is 4*(x+1),
+// so the cast back and every operation in the postcondition are exact.
+// Outside this interval the short-circuit test must trap before the add.
+priv fn bounded_difference(mut g: Dag, s: Subject) -> u64 fails { Refusal } {
+    if s.args != [I64] || s.output != I64 || s.slots != [I64,I64,I64,1,I64] ||
+        s.blocks.len() != 12 || s.blocks[2].rows.len() != 3 { fail stop(g,"bounded square shape") }
+    let limit = s.blocks[2].rows[0].x
+    // The exclusive upper bound is also a positive signed imm32.
+    if limit >= mask(31) { fail stop(g,"square range") }
+    let state: Vec<str> = ["x","","","",""]
+    transition(mut g,s,0,state,[],1,"(i0<=x)",2,3)?
+    transition(mut g,s,2,state,[],1,"(x<=i$limit)",4,5)?
+    for pc in [3u64,5] { transition(mut g,s,pc,state,[],0,"",1,0)? }
+    transition(mut g,s,1,state,["3=u1:0"],0,"",6,0)?
+    transition(mut g,s,4,state,["3=u1:1"],0,"",6,0)?
+    transition(mut g,s,6,["x","","","flag",""],["take3"],1,"flag",7,10)?
+    transition(mut g,s,10,state,[],4,"",0,0)?
+    let sum = "(x+i2)"
+    let square = "($sum*$sum)"
+    let diff = "(u64($square)-u64((x*x)))"
+    transition(mut g,s,7,state,[sum.clone(),"1=$sum",square,"(x*x)",diff.clone(),"4=i64($diff)"],0,"",8,0)?
+    state[1] = sum
+    state[4] = "result"
+    transition(mut g,s,8,state,["take4","2=result","(x+i1)","(i4*(x+i1))"],1,
+        "(result==(i4*(x+i1)))",9,11)?
+    state[4] = ""
+    state[2] = "result"
+    transition(mut g,s,9,state,[],3,"result",0,0)?
+    transition(mut g,s,11,state,[],4,"",0,0,5)?
+    limit + 1
 }
 
 @derive(Copy)
@@ -155,7 +188,7 @@ priv fn packed_loop(mut g: Dag, s: Subject) -> PackedLoop fails { Refusal } {
         transition(mut g, s, 5, initial, ["take5"], 1, "(u64:$size==u64:$size)", 20,22)?
     }
     initial[5] = ""
-    transition(mut g, s, 22, initial, [], 4, "", 0,0)?
+    transition(mut g, s, 22, initial, [], 4, "", 0,0,3)?
     transition(mut g, s, 20, initial, ["1=repeat(u8:0,$size)","2=i1","3=i3"], 0, "", 6,0)?
     transition(mut g, s, 6, state, [], 1, "(p<=i64(n))", 8,9)?
     transition(mut g, s, 9, state, [], 0, "", 7,0)?

@@ -154,7 +154,7 @@ unfinished computation into success. [Bit reversal](../oath/native_progress_test
 compares a multi-argument loop with a state-based implementation and checks
 a recursive helper against an iterative implementation.
 
-For a reusable induction argument, [the doubling library](../native-math/oaths/induction.proof)
+For a reusable induction argument, [the doubling library](../math/oaths/induction.proof)
 checks both arithmetic guards at each update.
 
 ## Direct recursion
@@ -163,7 +163,7 @@ The walker identifies recursion through live callers. A return must resume
 the suspended caller at the instruction following the call and supply the
 right result. Sibling calls can therefore consume different arguments and
 return different values. In the mathematical library,
-[bisection](../native-math/oaths/bisection.proof)
+[bisection](../math/oaths/bisection.proof)
 allows each child call only at a checked smaller rank. A proof of these
 mathematical recurrences needs a separate link to the chosen Blood body.
 

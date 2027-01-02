@@ -1,43 +1,273 @@
 import loops
+import words
+import run
+import order
+import addition
 
-// Move one unit from the left counter to the right on each visit.
-// The client sees a totality statement, independent of how we prove it.
-def Counters -> Type { And(Nat,Nat) }
-def move_one(s: Counters, more: Counters -> Run) -> Run {
-    branch(lt(0,fst(s)),
-        guard(le(1,fst(s)),more(pair(sub(fst(s),1),Succ(snd(s))))),
-        returned(snd(s)))
-}
-def transfer(n: Nat, k: Nat) -> Run { visits(Counters,move_one,k,pair(n,0)) }
-def Balance(n: Nat, s: Counters) -> Type { fst(s)+snd(s) == n }
-def left(s: Counters) -> Nat { fst(s) }
-def Is(n: Nat, r: Nat) -> Type { r == n }
+// Only a taken back edge consults its continuation. Specialize that
+// continuation to the successor counters, keeping the guard explicit.
+fn Counters(a,b) = fork(a,b);
+fn left(s) = fst(s);
+fn Is(n) = loops.equal_to(n);
+pred Balance(n,s) = words.plus(left(s),right(s))==words.nat(n);
+fn move_one(s,more) = select(left(s),run.returned(right(s)),run.guard(run.bit(left(s)),more));
+fn next(s) = Counters(right(left(s)),words.inc(right(s)));
+fn resume(n,s,more) = select(left(s),nil,loops.problem(Is(n),more));
 
-theorem moving(n: Nat) -> Progress(Counters,Balance(n),left,Is(n),move_one) {
-    fn(s,more,h,resume) =>
-    let a = fst(s);
-    let b = snd(s);
-    let next: Counters = pair(sub(a,1),Succ(b));
-    visit_branch(Is(n),lt(0,a),guard(le(1,a),more(next)),returned(b),
-        fn(go) =>
-            let dec = restore(1,a,go);
-            let balance = trans(add_succ(sub(a,1),b),cong(fn(z: Nat) => z+b,dec),h);
-            let less = rewrite(dec,Le(Succ(sub(a,1))),le_refl(Succ(sub(a,1))));
-            visit_guard(Is(n),le(1,a),more(next),go,resume(next,balance,less)),
-        fn(stop) =>
-            let zero = le_antisym(a,0,not_lt(0,a,stop),refl);
-            pair(refl,trans(cong(fn(z: Nat) => z+b,symm(zero)),h)))
+lemma pair_left(slot,inner,outer,frame,a,b)
+ensures left(Counters(a,b)) == a; { finish by compute; }
+
+lemma pair_right(slot,inner,outer,frame,a,b)
+ensures right(Counters(a,b)) == b; { finish by compute; }
+
+lemma successor(slot,inner,outer,frame,a,b,label)
+ensures words.plus(fork(label,a),b) == words.plus(a,words.inc(b)); {
+    rewrite words.fork_sum {tag:label,x:a,y:b} forward at lhs;
+    rewrite words.sum_fork {tag:nil,x:a,y:b} forward at rhs;
+    finish by refl;
 }
-theorem transferred(n: Nat) -> Terminates(True,Is(n),transfer(n)) {
-    fn(_) => loop_total(Counters,Balance(n),left,Is(n),move_one,moving(n),pair(n,0),add_zero(n))
+
+lemma move_balance(slot,inner,outer,frame,a,b,label)
+ensures Balance(words.plus(fork(label,a),b),next(Counters(fork(label,a),b))); {
+    have u: next(Counters(fork(label,a),b)) == Counters(a,words.inc(b)) by compute;
+    rewrite u forward at lhs;
+    rewrite pair_left {b:words.inc(b)} forward at lhs;
+    rewrite pair_right {b:words.inc(b)} forward at lhs;
+    rewrite words.clean_sum {x:fork(label,a),y:b} forward at rhs;
+    rewrite successor forward at rhs;
+    finish by refl;
 }
-theorem admitted_transfer -> Live(True,transfer(5)) {
-    loop_live(True,Is(5),transfer(5),transferred(5),refl)
+
+lemma move_less(slot,inner,outer,frame,a,b,label)
+ensures order.Lt(left(next(Counters(fork(label,a),b))),left(Counters(fork(label,a),b))); {
+    have u: left(next(Counters(fork(label,a),b))) == a by compute;
+    rewrite u forward at lhs;
+    rewrite pair_left {a:fork(label,a)} forward at lhs;
+    rewrite order.drop_heads {b:a,x:nil,y:label} forward at lhs;
+    finish by order.le_refl;
 }
-theorem transfer_identity(n: Nat) -> EqualRuns(transfer(n),fn(_) => returned(n)) {
-    substitute(n,transfer(n),fn(_) => returned(n),transferred(n,refl),
-        constant_run(Is(n),returned(n),pair(refl,refl)))
+
+lemma post_value(slot,inner,outer,frame,n)
+ensures loops.Returns(Is(words.nat(n)),run.returned(n)); {
+    have a: run.value(run.returned(n)) == n by compute;
+    have l0: order.Le(n,words.nat(n)) by order.le_add {a:n,b:nil};
+    have r0: order.Le(words.nat(n),n) by order.drop_add {a:n,b:nil};
+    rewrite a forward at lhs;
+    rewrite loops.exact_post {n:words.nat(n),v:n} forward at lhs;
+    rewrite l0 forward at lhs;
+    rewrite r0 forward at lhs;
+    finish by compute;
 }
-theorem exhausted(n: Nat) -> And(Fails(normal(transfer(n,0))),Fails(excluded(transfer(n,0)))) {
-    pair(refl,refl)
+
+lemma progress(slot,inner,outer,frame,a,b,more)
+ensures loops.problem(Is(words.plus(a,b)),move_one(Counters(a,b),more)) == resume(words.plus(a,b),Counters(a,b),more); {
+    induction a {
+        nil => {
+            have e: move_one(Counters(nil,b),more) == run.returned(b) by compute;
+            have z: resume(words.plus(nil,b),Counters(nil,b),more) == nil by compute;
+            rewrite e forward at lhs;
+            rewrite z forward at rhs;
+            rewrite words.nil_sum {x:b} forward at lhs;
+            finish by post_value {n:b};
+        }
+        fork(tag,j) => {
+            have e: move_one(Counters(a,b),more) == more by compute;
+            rewrite e forward at lhs;
+            finish by compute;
+        }
+    }
 }
+
+lemma moving(slot,inner,outer,frame,n,a,b,more)
+requires balance: words.plus(a,b) == n;
+requires ok: resume(n,Counters(a,b),more) == nil;
+ensures loops.Returns(Is(n),move_one(Counters(a,b),more)); {
+    rewrite balance backward at lhs;
+    rewrite progress forward at lhs;
+    rewrite balance forward at lhs;
+    finish by ok;
+}
+
+// Forward execution stutters on a stopped state. After k back edges
+// the remaining counter and the conserved sum determine the result.
+// The last visit is a header test; zero fuel always faults.
+fn tick(s) = select(left(s),s,next(s));
+fn walk(slot,n,k) = fold(k,Counters(n,nil),cell,tick(right(right(cell))));
+
+lemma walk_next(slot,inner,label,n,k)
+ensures walk(slot,n,fork(label,k)) == tick(walk(slot,n,k)); {
+    have prev: right(right(fork(fork(label,k),fork(walk(slot,n,label),walk(slot,n,k))))) == walk(slot,n,k) by compute;
+    have expand: walk(slot,n,fork(label,k)) == tick(right(right(fork(fork(label,k),fork(walk(slot,n,label),walk(slot,
+        n,k)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma walk_zero(slot,inner,n)
+ensures walk(slot,n,nil) == Counters(n,nil); { finish by compute; }
+
+fn exit(s) = move_one(s,run.fault);
+fn transfer(slot,n,k) = select(k,run.fault,exit(walk(slot,n,right(k))));
+
+lemma tick_pair(slot,inner,outer,frame,a,b)
+ensures tick(Counters(a,b)) == Counters(right(a),select(a,b,words.inc(b))); {
+    induction a {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma tick_total(slot,inner,outer,frame,a,b)
+ensures words.plus(right(a),select(a,b,words.inc(b))) == words.plus(a,b); {
+    induction a {
+        nil => {
+            have p: right(nil) == nil by compute;
+            have q: select(nil,b,words.inc(b)) == b by compute;
+            rewrite p forward at lhs;
+            rewrite q forward at lhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have p: right(a) == j by compute;
+            have q: select(a,b,words.inc(b)) == words.inc(b) by compute;
+            rewrite p forward at lhs;
+            rewrite q forward at lhs;
+            rewrite successor {a:j,label:tag} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma advance_total(slot,inner,outer,frame,a,b)
+ensures words.plus(left(tick(Counters(a,b))),right(tick(Counters(a,b)))) == words.plus(a,b); {
+    rewrite tick_pair forward at lhs;
+    rewrite pair_left {a:right(a),b:select(a,b,words.inc(b))} forward at lhs;
+    rewrite pair_right {a:right(a),b:select(a,b,words.inc(b))} forward at lhs;
+    finish by tick_total;
+}
+
+lemma pair_state(slot,inner,outer,frame,n,k)
+ensures Counters(left(walk(slot,n,k)),right(walk(slot,n,k))) == walk(slot,n,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite walk_next {label:tag,k:j} forward at goal;
+            rewrite j_ih backward at goal;
+            rewrite tick_pair {a:left(walk(slot,n,j)),b:right(walk(slot,n,j))} forward at goal;
+            finish by compute;
+        }
+    }
+}
+
+lemma total(slot,inner,outer,frame,n,k)
+ensures Balance(n,walk(slot,n,k)); {
+    induction k {
+        nil => {
+            rewrite walk_zero forward at lhs;
+            rewrite pair_left {a:n,b:nil} forward at lhs;
+            rewrite pair_right {a:n,b:nil} forward at lhs;
+            finish by words.sum_nil {x:n};
+        }
+        fork(tag,j) => {
+            rewrite walk_next {label:tag,k:j} forward at lhs;
+            rewrite pair_state {k:j} backward at lhs;
+            rewrite advance_total {a:left(walk(slot,n,j)),b:right(walk(slot,n,j))} forward at lhs;
+            finish by j_ih;
+        }
+    }
+}
+
+lemma remaining(slot,inner,outer,frame,n,k)
+ensures left(walk(slot,n,k)) == order.le(n,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite walk_next {label:tag,k:j} forward at lhs;
+            rewrite pair_state {k:j} backward at lhs;
+            rewrite tick_pair {a:left(walk(slot,n,j)),b:right(walk(slot,n,j))} forward at lhs;
+            rewrite pair_left {a:right(left(walk(slot,n,j))),b:select(left(walk(slot,n,j)),right(walk(slot,n,j)),
+                words.inc(right(walk(slot,n,j))))} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma done(slot,inner,outer,frame,n)
+ensures left(walk(slot,n,n)) == nil; {
+    rewrite remaining {k:n} forward at lhs;
+    finish by order.le_refl {a:n};
+}
+
+lemma exit_at(slot,inner,outer,frame,n)
+ensures transfer(slot,n,words.inc(n)) == run.returned(right(walk(slot,n,n))); {
+    have a: transfer(slot,n,words.inc(n)) == exit(walk(slot,n,right(words.inc(n)))) by compute;
+    have b: right(words.inc(n)) == n by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite done forward at lhs;
+    finish by compute;
+}
+
+lemma transfer_result(slot,inner,outer,frame,n)
+ensures loops.Returns(Is(n),transfer(slot,n,words.inc(n))); {
+    have p: words.plus(left(walk(slot,n,n)),right(walk(slot,n,n))) == words.nat(n) by total {k:n};
+    have z: words.plus(left(walk(slot,n,n)),right(walk(slot,n,n))) == words.nat(right(walk(slot,n,n))) by {
+        rewrite done forward at lhs;
+        finish by words.nil_sum {x:right(walk(slot,n,n))};
+    };
+    have e: words.nat(right(walk(slot,n,n))) == words.nat(n) by {
+        rewrite z backward at lhs;
+        finish by p;
+    };
+    have a: order.Le(right(walk(slot,n,n)),n) by {
+        rewrite words.right_le {a:right(walk(slot,n,n)),b:n} backward at lhs;
+        rewrite e backward at lhs;
+        finish by order.le_add {a:right(walk(slot,n,n)),b:nil};
+    };
+    have b: order.Le(n,right(walk(slot,n,n))) by {
+        rewrite words.right_le {a:n,b:right(walk(slot,n,n))} backward at lhs;
+        rewrite e forward at lhs;
+        finish by order.le_add {a:n,b:nil};
+    };
+    rewrite exit_at forward at lhs;
+    have q: run.value(run.returned(right(walk(slot,n,n)))) == right(walk(slot,n,n)) by compute;
+    rewrite q forward at lhs;
+    rewrite loops.exact_post {v:right(walk(slot,n,n))} forward at lhs;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    finish by compute;
+}
+
+fn completed(slot,n) = loops.trace(words.inc(n),transfer(slot,n,words.inc(n)));
+
+lemma transferred(slot,inner,outer,frame,n)
+ensures loops.Terminates(run.yes,Is(n),completed(slot,n)); {
+    rewrite loops.observe {k:words.inc(n),t0:transfer(slot,n,words.inc(n))} forward at lhs;
+    have e: select(run.yes,nil,loops.problem(Is(n),transfer(slot,n,words.inc(n)))) == loops.problem(Is(n),
+        transfer(slot,n,words.inc(n))) by compute;
+    rewrite e forward at lhs;
+    finish by transfer_result;
+}
+
+let five = words.inc(words.inc(words.inc(words.two)));
+
+lemma admitted_transfer(slot,inner,outer,frame)
+ensures loops.Live(run.yes,completed(slot,five)); {
+    finish by loops.loop_live {d:run.yes,p:Is(five),r:completed(slot,five)} where { ok by transferred {n:five}; };
+}
+
+lemma transfer_identity(slot,inner,outer,frame,n)
+ensures loops.EqualRuns(completed(slot,n),loops.trace(nil,run.returned(n))); {
+    have a: loops.Finite(Is(n),completed(slot,n)) by {
+        rewrite loops.observe {k:words.inc(n),t0:transfer(slot,n,words.inc(n))} forward at lhs;
+        finish by transfer_result;
+    };
+    have b: loops.Finite(Is(n),loops.trace(nil,run.returned(n))) by loops.constant_run {p:Is(n),
+        t0:run.returned(n)} where { h by loops.returned; };
+    finish by loops.substitute {a:completed(slot,n),b:loops.trace(nil,run.returned(n))};
+}
+
+lemma exhausted(slot,inner,outer,frame,n)
+ensures run.normal(transfer(slot,n,nil)) == nil && run.excluded(transfer(slot,n,nil)) == nil; { finish by compute; }

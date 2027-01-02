@@ -186,9 +186,8 @@ test "both rotated prime_count_efficient latches and the byte spill agree" {
     assert (try packed_steps(mut g, changed, loop_info)).is_err()
 }
 
-@tag("pure")
-test "tiles.frame preserves all four checked signed operations" {
-    let bytes = fixture_hex([
+priv fn signed_frame_web() -> Vec<u8> {
+    fixture_hex([
         "4249520121167761736d33322d756e6b6e6f776e2d756e6b6e6f776e02000000000002056672616d65167761736d3332",
         "2d756e6b6e6f776e2d756e6b6e6f776e010081e1fdb9f1b0a1847ae686b8bb93d088913bd793bfdda3c4cfec4f9ad3af",
         "b98d8c9de0c6010200020700000000000000010001dc02b2010a00000000000000000000000000000000000000000200",
@@ -201,7 +200,11 @@ test "tiles.frame preserves all four checked signed operations" {
         "000000000000010b0000000000000000000000000000000000000000000001000901000001001174696c65733a74696c",
         "65732e6672616d65000100000000"
     ])
-    let s = decode_bir(bytes)?
+}
+
+@tag("pure")
+test "tiles.frame preserves all four checked signed operations" {
+    let s = decode_bir(signed_frame_web())?
     let g = new_dag()
     assert square_difference(mut g, s)? == 2
     for pc in [2u64,6,9,10] {

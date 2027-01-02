@@ -1,4 +1,4 @@
-# Bloath 0.10.0 design
+# Bloath 2027.1.0 design
 
 The consumer decides what must hold before opening a proof. For example, a
 reviewer may require the floor average for **every** pair `lo < hi`. A new

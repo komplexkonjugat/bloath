@@ -92,7 +92,7 @@ fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fails { 
 }
 
 fn BuildInputs.confirm(inputs: BuildInputs, pr: Project, dest: Option<std.sys.FileId> = .None)
-    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let disk = blood.drive_core.system_disk()
     let bad = Problem { why: "project inputs changed during build" }

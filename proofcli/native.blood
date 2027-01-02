@@ -1,11 +1,31 @@
-/// The legacy proof reader and the native parser have distinct module
-/// formats and independent catalogs. Never interpret one as the other.
+/// Offline proof imports use project siblings and a pinned library.
 namespace oath.math
 
-// sha256sum native-math/*.proof | sha256sum (bytewise filename order).
+fn valid_name(s: str) -> bool {
+    if s.len == 0 || s.len > 64 || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len {
+        if s.byte(i) != '_' && !std.text.is_ascii_alnum(s.byte(i)) { return false }
+    }
+    true
+}
+
+// Installed binaries live in PREFIX/bin, source builds in PROJECT/build/bin.
+priv fn library_root() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Process.self_path() ?? return .None
+    let flavor = std.path.host_flavor()
+    let bin = std.path.parent_in(flavor,exe) ?? return .None
+    let root = std.path.parent_in(flavor,bin) ?? return .None
+    if (std.path.file_name_in(flavor,root) ?? "") == "build" &&
+       !(std.sys.Fs.exists(std.path.join(root,"math")) ?? return .None) {
+        return (try std.path.parent_in(flavor,root)).ok()
+    }
+    .Some(root)
+}
+
+// sha256sum math/*.proof | sha256sum (bytewise filename order).
 // Bind every name as well as every byte. Even the source-tree fallback
 // must match the installed catalog before any rule can be suggested.
-priv const NATIVE_CATALOG: str = "0fa479bf2e73bf0a28301e83bf7f7f417546b61ff55bff10c9202971f2462360"
+priv const NATIVE_CATALOG: str = "49065cf2f2f24ef3cf8fe0d844337f1962418a9e06e698bdd949daa4c89a3ce0"
 
 priv fn catalog(dir: str) -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs } {
     let files = std.sys.Fs.list(dir) ?? return .None
@@ -17,9 +37,9 @@ priv fn catalog(dir: str) -> Option<Vec<oath.declarative.Source>> needs { std.sy
     for path in names {
         let name = path[..path.len-6].clone()
         if !valid_name(name) { return .None }
-        let bytes = std.sys.Fs.read_regular_bounded("$dir/$path",262144) ?? return .None
+        let bytes = std.sys.Fs.read_regular_bounded(std.path.join(dir,path),262144) ?? return .None
         let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
-        manifest.push("$hash  native-math/$path\n")
+        manifest.push("$hash  math/$path\n")
         let text = std.bytes.to_str(bytes.view_of()) ?? return .None
         modules.push(oath.declarative.Source { name, text })
     }
@@ -27,10 +47,10 @@ priv fn catalog(dir: str) -> Option<Vec<oath.declarative.Source>> needs { std.sy
     .Some(move modules)
 }
 
-pub fn native_catalog() -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs } {
-    if library_root() is .Some(legacy) && (try std.path.parent_in(std.path.host_flavor(),legacy)) is .Ok(root) &&
-       catalog("$root/native-math") is .Some(files) { return .Some(move files) }
-    catalog("native-math")
+pub fn native_catalog() -> Option<Vec<oath.declarative.Source>> needs { std.sys.Fs, std.sys.Process } {
+    if library_root() is .Some(root) &&
+       catalog(std.path.join(root,"math")) is .Some(files) { return .Some(move files) }
+    catalog("math")
 }
 
 pub struct NativeSources {
@@ -40,7 +60,7 @@ pub struct NativeSources {
 }
 
 pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
-    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+    needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic }
 {
     let dir = std.path.parent_in(std.path.host_flavor(),file) ?? "."
     let bad = oath.declarative.Diagnostic { at: oath.declarative.Position {}, code: "import",
@@ -71,7 +91,7 @@ pub fn native_sources(file: str, text: str, search: bool) -> NativeSources
         out.sources.project.push(oath.declarative.Source { name, text: src })
     }
     if installed {
-        bad.message = "missing or changed native-math catalog"
+        bad.message = "missing or changed math catalog"
         out.sources.installed = native_catalog() ?? fail bad
     }
     move out

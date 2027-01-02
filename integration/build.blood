@@ -82,7 +82,7 @@ fn compiler_workspace(root: str) needs { std.sys.Fs, std.sys.Process } fails { E
     std.sys.Fs.create_dir_mode(root,448)?
     std.sys.Fs.make_dir_all("$root/pkg")?
     let _ = run("cp",["-R",standard,"$root/std"])?
-    let _ = run("cp",["-R","compiler","kernel","declarative","native-math","proof","proofcli",
+    let _ = run("cp",["-R","compiler","kernel","declarative","math","proofcli",
                       "prover","oath","integration","e2ev",root.clone()])?
     let _ = run("cp",["-R","pkg/core","pkg/binfmt","pkg/diff","pkg/verify","$root/pkg"])?
     std.sys.Fs.write_atomic("$root/workspace.blood",std.sys.Fs.read("integration/compiler-workspace.txt")?)?
@@ -108,9 +108,6 @@ fn verify_compiler(move args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
     defer { std.sys.Fs.remove_tree(dir) ?? () }
     for path in ["examples","release-examples"] {
         std.sys.Fs.symlink(std.sys.Fs.resolve(path)?,"$dir/$path")?
-    }
-    if std.sys.Fs.exists("math")? {
-        std.sys.Fs.symlink(std.sys.Fs.resolve("math")?,"$dir/math")?
     }
     let fixtures = std.sys.Env.var("BLOATH_TEST_ROOT") ?? "."
     for path in ["build","lean","docs",".github","LICENSE"] {
@@ -188,7 +185,9 @@ fn version_from(source: str, metadata: str) -> Option<str> {
         }
         version = line[prefix.len..line.len-1].clone()
         let parts = version.split(".")
-        if parts.len() != 3 { return .None }
+        // The first release for a Blood pin omits the Bloath revision.
+        if parts.len() != 3 && parts.len() != 4 { return .None }
+        if parts.len() == 4 && parts[3] == "0" { return .None }
         for part in parts {
             let n = part.parse_u64() ?? return .None
             if part != "$n" { return .None }
@@ -269,9 +268,9 @@ fn copy_ecosystem(root: str, name: str) needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 fn package_sources(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for name in ROOTS { copy_source(root,"native-math/$name.proof")? }
-    for name in LIBRARY { copy_source(root,"native-math/$name.proof")? }
-    for name in GRAPHS { copy_source(root,"native-math/$name.proof")? }
+    for name in ROOTS { copy_source(root,"math/$name.proof")? }
+    for name in LIBRARY { copy_source(root,"math/$name.proof")? }
+    for name in GRAPHS { copy_source(root,"math/$name.proof")? }
     for file in ["package","midpoint","midpoint_tests","first","first_diff","first_diff_tests",
                  "binary_search","binary_search_tests","countdown","recede","remaining","restricted"] {
         copy_source(root,"examples/$file.blood")?
@@ -318,8 +317,8 @@ struct Example {
 
 fn distribution() -> Vec<Example> fails { Error } {
     let cases: Vec<Example> = []
-    for name in ROOTS { cases.push(Example { name: name.clone(), source: "native-math/$name.proof", target: name.clone() }) }
-    for name in GRAPHS { cases.push(Example { name: name.clone(), source: "native-math/$name.proof", target: name.clone() }) }
+    for name in ROOTS { cases.push(Example { name: name.clone(), source: "math/$name.proof", target: name.clone() }) }
+    for name in GRAPHS { cases.push(Example { name: name.clone(), source: "math/$name.proof", target: name.clone() }) }
     cases.push(Example { name: "double", source: "examples/oaths/double.proof", target: "double" })
     for name in LINKED {
         let scan = name == "first"

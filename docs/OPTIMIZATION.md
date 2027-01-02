@@ -1,4 +1,4 @@
-# Proof-directed optimization in Bloath 0.10.0
+# Proof-directed optimization in Bloath 2027.1.0
 
 Replacing a loop with a different algorithm is **proof-backed rewriting**.
 Removing a runtime check whose guard is proved wherever it executes is

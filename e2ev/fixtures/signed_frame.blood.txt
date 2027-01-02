@@ -1,0 +1,8 @@
+namespace tiles
+
+@oath
+@export("frame")
+pub fn frame(n: i64) -> i64 {
+    let side = n + 2
+    side * side - n * n
+}

@@ -1,25 +1,59 @@
 import product
+import addition
 
-// Small, reusable steps for the proof-producing polynomial normalizer.
-// The operations below are ordinary applications of add and mul.
-theorem agree(a: Nat, b: Nat, c: Nat, h: a == c, g: b == c) -> a == b {
-    trans(h,symm(g))
+lemma agree(a,b,c) requires h: a == c; requires g: b == c;
+ensures a == b; {
+    rewrite h forward at lhs;
+    finish by symm using [g];
 }
-theorem combine(f: Nat -> Nat -> Nat, a: Nat, b: Nat, x: Nat, y: Nat, z: Nat,
-                h: a == x, g: b == y, p: f(x,y) == z) -> f(a,b) == z {
-    rw(h,g,p)
+
+lemma combine(slot,inner,outer,f,a,b,x,y,z) requires h: a == x; requires g: b == y;
+requires p: product.apply(f,x,y) == z;
+ensures product.apply(f,a,b) == z; {
+    rewrite h forward at lhs;
+    rewrite g forward at lhs;
+    finish by p;
 }
-theorem collect_add(a: Nat, b: Nat, c: Nat, x: Nat, y: Nat, h: b+c == x, g: a+x == y)
-    -> (a+b)+c == y { rw(add_assoc(a,b,c),h,g) }
-theorem collect_mul(a: Nat, b: Nat, c: Nat, x: Nat, y: Nat, h: b*c == x, g: a*x == y)
-    -> (a*b)*c == y { rw(mul_assoc(a,b,c),h,g) }
-theorem insert_add(a: Nat, b: Nat, c: Nat, x: Nat, h: a+c == x)
-    -> a+(b+c) == b+x { rw(add_swap(a,b,c),h,refl) }
-theorem insert_mul(a: Nat, b: Nat, c: Nat, x: Nat, h: a*c == x)
-    -> a*(b*c) == b*x { rw(mul_swap(a,b,c),h,refl) }
-theorem distribute(a: Nat, b: Nat, c: Nat, x: Nat, y: Nat, z: Nat,
-                   h: a*c == x, g: b*c == y, p: x+y == z)
-    -> (a+b)*c == z { rw(add_mul(a,b,c),h,g,p) }
-theorem reverse_mul(a: Nat, b: Nat, x: Nat, h: b*a == x) -> a*b == x {
-    trans(mul_comm(a,b),h)
+
+lemma collect_add(slot,a,b,c,x,y) requires h: addition.add(b,c) == x; requires g: addition.add(a,x) == y;
+ensures addition.add(addition.add(a,b),c) == y; {
+    rewrite addition.add_assoc forward at lhs;
+    rewrite h forward at lhs;
+    finish by g;
+}
+
+lemma collect_mul(slot,inner,a,b,c,x,y)
+requires h: product.mul(slot,b,c) == x; requires g: product.mul(slot,a,x) == y;
+ensures product.mul(slot,product.mul(slot,a,b),c) == y; {
+    rewrite product.mul_assoc forward at lhs;
+    rewrite h forward at lhs;
+    finish by g;
+}
+
+lemma insert_add(slot,a,b,c,x) requires h: addition.add(a,c) == x;
+ensures addition.add(a,addition.add(b,c)) == addition.add(b,x); {
+    rewrite product.add_swap forward at lhs;
+    finish by congr using [h];
+}
+
+lemma insert_mul(slot,inner,a,b,c,x) requires h: product.mul(slot,a,c) == x;
+ensures product.mul(slot,a,product.mul(slot,b,c)) == product.mul(slot,b,x); {
+    rewrite product.mul_swap forward at lhs;
+    finish by congr using [h];
+}
+
+lemma distribute(slot,inner,a,b,c,x,y,z)
+requires h: product.mul(slot,a,c) == x; requires g: product.mul(slot,b,c) == y;
+requires p: addition.add(x,y) == z;
+ensures product.mul(slot,addition.add(a,b),c) == z; {
+    rewrite product.add_mul forward at lhs;
+    rewrite h forward at lhs;
+    rewrite g forward at lhs;
+    finish by p;
+}
+
+lemma reverse_mul(slot,inner,a,b,x) requires h: product.mul(slot,b,a) == x;
+ensures product.mul(slot,a,b) == x; {
+    rewrite product.mul_comm forward at lhs;
+    finish by h;
 }

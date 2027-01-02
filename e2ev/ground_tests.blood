@@ -77,7 +77,9 @@ priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
         t.add("original.bir",std.sys.Fs.read("$root/$example-so/0-original.bir")?)?
         t.add("edited.bir",std.sys.Fs.read("$root/$example-so/0-candidate.bir")?)?
     }
-    t.add("batch",if example == "prime" { "0.8.13\n0.11.2\n0.15.17\n" } else { "" })?
+    t.add("batch",match example {
+        "prime" => "0.8.13\n0.11.2\n0.15.17\n", "border" => "0.7.13\n", _ => ""
+    })?
     // The logical Option entry cannot itself be exported. Its only
     // available subject is the original, unedited host Library image.
     let release = if example == "packed_nibble" { "0-optimized.bir" } else { "0-release.bir" }
@@ -226,7 +228,7 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
         let ops = w.functions[w.entry].ops
         match example {
             "ilog" | "varint_len" | "value_size" => ops[1].at+1, "frame_samples" => ops[5].at+1,
-            "slots_of" => ops[3].at, "prime" => ops[8].at, "border" => ops[14].at,
+            "slots_of" => ops[3].at, "prime" => ops[8].at, "border" => ops[11].at+1,
             "is_gif" => ops[24].at+1, "packed_nibble" => ops[169].at, _ => ops[8].at+2
         }
     } else {
@@ -235,7 +237,7 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
         match example {
             "ilog" | "varint_len" => ops[8].at+3, "value_size" => ops[5].at+2,
             "frame_samples" => ops[32].at+2, "slots_of" => ops[44].at+2,
-            "prime" => ops[76].at+3, "border" => ops[39].at,
+            "prime" => ops[76].at+3, "border" => ops[38].at+4,
             "is_gif" => ops[50].at+3, "packed_nibble" => ops[71].at+2, _ => ops[41].at+3
         }
     }

@@ -1,6 +1,8 @@
 namespace oath.math
 
-test "native catalog binds all modules and installed edges stay in the installed closure" provide { std.sys.SystemFs } {
+test "native catalog binds all modules and installed edges stay in the installed closure" provide {
+    std.sys.SystemFs, std.sys.SystemProcess
+} {
     let modules = native_catalog() ?? fail std.Malformed { at: 1 }
     assert modules.len() == 62
     let count = 0u64
@@ -16,7 +18,9 @@ test "native catalog binds all modules and installed edges stay in the installed
     assert lib.units.len() == 4 && lib.units[2].installed
 }
 
-test "native utilization search ranks exact conclusions and one missing premise across the catalog" provide { std.sys.SystemFs } {
+test "native utilization search ranks exact conclusions and one missing premise across the catalog" provide {
+    std.sys.SystemFs, std.sys.SystemProcess
+} {
     let text = "import order
         lemma elapsed(slot,busy,total) ensures order.Le(busy,fork(nil,busy)); {
             have same: select(total,busy,busy) == busy by ?;

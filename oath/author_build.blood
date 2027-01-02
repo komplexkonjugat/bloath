@@ -9,7 +9,7 @@ struct NativeAttachment {
 // Capture the same in-memory proof closure used for checking. Test both
 // sibling priority and bytes again under the existing publication lock.
 fn BuildInputs.native_attachment(mut inputs: BuildInputs, selected: Option<str>)
-    -> Option<NativeAttachment> needs { std.sys.Fs } fails { Problem } {
+    -> Option<NativeAttachment> needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let path = selected ?? return .None
     let bad = Problem { why: "cannot read native attachment $path" }
     let text = native_text(path) ?? fail bad

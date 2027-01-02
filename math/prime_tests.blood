@@ -83,7 +83,7 @@ priv fn replay_prime(first: u64, end: u64)
     let exports = 0u64
     for i in 0..batch.len() {
         let spec = batch[i]
-        let text = std.sys.Fs.read_text("native-math/prime/${spec.name}.proof")?
+        let text = std.sys.Fs.read_text("math/prime/${spec.name}.proof")?
         let file = oath.declarative.Source { name: spec.name.clone(), text }
         sources.project.push(file.clone())
         let lib = sources.load(file)?

@@ -45,7 +45,7 @@ test "double closes all 3260 native goals and both encodings bind the reviewed s
         replay_exact(pin.view_of(),bytes.view_of(),format,118726)?
         let again = target(exe,".",["replay",src.clone(),file.clone(),"--budget","0"])?
         assert final_job(again)? == job && again.get("plan")? == proved.get("plan")?
-        let _ = target(exe,".",["replay","native-math/paths.proof",file.clone(),"--budget","0"],2)?
+        let _ = target(exe,".",["replay","math/paths.proof",file.clone(),"--budget","0"],2)?
     }
 }
 

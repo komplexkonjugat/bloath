@@ -1,4 +1,4 @@
-" Headerless declarative Bloath proofs, 0.10.0
+" Headerless declarative Bloath proofs
 if exists('b:current_syntax')
   finish
 endif

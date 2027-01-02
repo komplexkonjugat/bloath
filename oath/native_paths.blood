@@ -352,6 +352,10 @@ fn native_typed(p: Program, q: Program, pinned: bool = false) -> oath.declarativ
     }
     if pinned && (try signed_interval(p,q,true)) is .Ok(job) { return move job }
     if pinned && (try native_counts(p,q)) is .Ok(job) { return move job }
+    // A build uses the selected Library links, even for word recurrences.
+    // Keep the same checked shift obligation and bind both links and the
+    // reopened oath hash in NativeGoal.lower.
+    if pinned && (try pinned_shift(p,q)) is .Ok(job) { return move job }
     let b = Boundary {}
     let left = b.execute(p)?
     let right = b.execute(q)?

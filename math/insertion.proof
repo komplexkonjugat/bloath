@@ -1,65 +1,122 @@
 import merge
+import sequences
+import order
 
-// Insertion sort is a fold of a single-record insertion. The definition
-// uses no merge operation, run stack or auxiliary ordering oracle.
-def insert(T: Type, key: T -> Nat, x: T, xs: List<T>) -> List<T> {
-    induction xs {
-        Empty => single(T,x)
-        Link(y, ys, ih) =>
-            Choose(List<T>,le(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,ih))
+// Keep the full cell when stopping. On ties, the new record is older
+// in input order than every element of the already sorted suffix.
+fn insert(slot,x,xs) = fold(xs,sequences.single(x),t,
+    select(order.le(left(x),left(left(left(t)))),fork(x,left(t)),fork(left(left(t)),right(right(t)))));
+fn insertion_sort(slot,inner,xs) = fold(xs,nil,t,insert(slot,left(left(t)),right(right(t))));
+
+lemma insert_step(slot,inner,x,y,ys)
+ensures insert(slot,x,fork(y,ys)) == select(order.le(left(x),left(y)),
+    fork(x,fork(y,ys)),fork(y,insert(slot,x,ys))); {
+    have cell: left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys)))) == fork(y,ys) by compute;
+    have tail: right(right(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))) ==
+        insert(slot,x,ys) by compute;
+    have item: left(fork(y,ys)) == y by compute;
+    calc step {
+        from insert(slot,x,fork(y,ys));
+        == select(order.le(left(x),left(left(left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))))),
+            fork(x,left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))),
+            fork(left(left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))),
+                right(right(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))))) by compute;
+        == select(order.le(left(x),left(y)),fork(x,fork(y,ys)),fork(y,insert(slot,x,ys))) by {
+            rewrite cell forward at lhs;
+            finish by congr using [tail,item];
+        };
     }
-}
-def insertion_sort(T: Type, key: T -> Nat, xs: List<T>) -> List<T> {
-    induction xs { Empty => Empty(T) Link(x, _, ih) => insert(T,key,x,ih) }
+    finish by step;
 }
 
-theorem insert_front(T: Type, key: T -> Nat, x: T, y: T, ys: List<T>, h: Le(key(x),key(y)))
-    -> insert(T,key,x,Link(T,y,ys)) == Link(T,x,Link(T,y,ys)) {
-    choose_yes(List<T>,le(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,insert(T,key,x,ys)),h)
-}
-theorem insert_later(T: Type, key: T -> Nat, x: T, y: T, ys: List<T>, h: Fails(le(key(x),key(y))))
-    -> insert(T,key,x,Link(T,y,ys)) == Link(T,y,insert(T,key,x,ys)) {
-    choose_no(List<T>,le(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,insert(T,key,x,ys)),h)
+lemma sort_step(slot,inner,outer,x,xs)
+ensures insertion_sort(slot,inner,fork(x,xs)) == insert(slot,x,insertion_sort(slot,inner,xs)); {
+    have a: left(left(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs))))) ==
+        x by compute;
+    have b: right(right(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs))))) ==
+        insertion_sort(slot,inner,xs) by compute;
+    calc step {
+        from insertion_sort(slot,inner,fork(x,xs));
+        == insert(slot,left(left(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs))))),
+            right(right(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs)))))) by compute;
+        == insert(slot,x,insertion_sort(slot,inner,xs)) by {
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by refl;
+        };
+    }
+    finish by step;
 }
 
-// A local refinement: inserting one record has the same behavior as
-// merging a singleton. This lets both proofs share the run-level laws.
-theorem insert_single(T: Type, key: T -> Nat, x: T, xs: List<T>)
-    -> insert(T,key,x,xs) == merge(T,key,single(T,x),xs) {
+lemma insert_front(slot,inner,x,y,ys) requires h: order.Le(left(x),left(y));
+ensures insert(slot,x,fork(y,ys)) == fork(x,fork(y,ys)); {
+    rewrite insert_step forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma insert_later(slot,inner,x,y,ys) requires h: order.Lt(left(y),left(x));
+ensures insert(slot,x,fork(y,ys)) == fork(y,insert(slot,x,ys)); {
+    rewrite insert_step forward at lhs;
+    finish by order.fail_le {a:left(x),b:left(y),x:fork(x,fork(y,ys)),y:fork(y,insert(slot,x,ys))};
+}
+
+lemma insert_single(slot,inner,outer,x,xs)
+ensures insert(slot,x,xs) == merge.merge(slot,inner,sequences.single(x),xs); {
     induction xs {
-        Empty => refl
-        Link(y, ys, ih) => cases le(key(x),key(y)) {
-            True(h) => trans(insert_front(T,key,x,y,ys,h), symm(merge_left(T,key,x,Empty(T),y,ys,h)))
-            False(h) => trans(insert_later(T,key,x,y,ys,h), cong(Link(T,y),ih),
-                              symm(merge_right(T,key,x,Empty(T),y,ys,h)))
+        nil => {
+            rewrite merge.empty_right {xs:sequences.single(x)} forward at rhs;
+            finish by compute;
+        }
+        fork(y,ys) => {
+            rewrite insert_step forward at lhs;
+            rewrite merge.merge_step {xs:nil} forward at rhs;
+            rewrite merge.empty_left {ys:xs} forward at rhs;
+            finish by congr using [ys_ih];
         }
     }
 }
-theorem single_sorted(T: Type, key: T -> Nat, x: T) -> Sorted(T,key,single(T,x)) {
-    pair(refl,refl)
+
+lemma single_sorted(slot,inner,x)
+ensures sequences.Sorted(slot,sequences.single(x)) == nil; { finish by compute; }
+
+lemma insert_sorted(slot,inner,outer,x,xs) requires h: sequences.Sorted(slot,xs) == nil;
+ensures sequences.Sorted(slot,insert(slot,x,xs)) == nil; {
+    rewrite insert_single forward at lhs;
+    finish by merge.merge_sorted {xs:sequences.single(x),ys:xs} where { hx by single_sorted; };
 }
-theorem insert_sorted(T: Type, key: T -> Nat, x: T, xs: List<T>, h: Sorted(T,key,xs))
-    -> Sorted(T,key,insert(T,key,x,xs)) {
-    rw(insert_single(T,key,x,xs),merge_sorted(T,key,single(T,x),xs,single_sorted(T,key,x),h))
-}
-theorem insertion_sorted(T: Type, key: T -> Nat, xs: List<T>)
-    -> Sorted(T,key,insertion_sort(T,key,xs)) {
+
+lemma insertion_sorted(slot,inner,outer,xs)
+ensures sequences.Sorted(slot,insertion_sort(slot,inner,xs)) == nil; {
     induction xs {
-        Empty => refl
-        Link(x, ys, ih) => insert_sorted(T,key,x,insertion_sort(T,key,ys),ih)
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite sort_step {xs:k} forward at lhs;
+            finish by insert_sorted {xs:insertion_sort(slot,inner,k)};
+        }
     }
 }
-theorem insert_stable(T: Type, key: T -> Nat, x: T, xs: List<T>, ys: List<T>,
-                      h: Sorted(T,key,ys), stable: Stable(T,key,xs,ys))
-    -> Stable(T,key,Link(T,x,xs),insert(T,key,x,ys)) {
-    fn(q) => rw(insert_single(T,key,x,ys),
-        merge_bucket(T,key,single(T,x),ys,q,single_sorted(T,key,x),h),
-        stable(q),symm(filter_join(T,at_key(T,key,q),single(T,x),xs)))
+
+lemma insert_stable(slot,inner,outer,q,x,xs,ys)
+requires h: sequences.Sorted(slot,ys) == nil;
+requires stable: sequences.Stable(slot,q,xs,ys);
+ensures sequences.Stable(slot,q,fork(x,xs),insert(slot,x,ys)); {
+    have cell: sequences.join(sequences.single(x),xs) == fork(x,xs) by compute;
+    rewrite insert_single {xs:ys} forward at lhs;
+    rewrite merge.merge_bucket {xs:sequences.single(x)} forward at lhs where { hx by single_sorted; };
+    rewrite stable forward at lhs;
+    rewrite sequences.filter_join {p:fork(fork(nil,fork(nil,nil)),q),xs:sequences.single(x),ys:xs} backward at lhs;
+    finish by congr using [cell];
 }
-theorem insertion_stable(T: Type, key: T -> Nat, xs: List<T>)
-    -> Stable(T,key,xs,insertion_sort(T,key,xs)) {
+
+lemma insertion_stable(slot,inner,outer,q,xs)
+ensures sequences.Stable(slot,q,xs,insertion_sort(slot,inner,xs)); {
     induction xs {
-        Empty => fn(_) => refl
-        Link(x, ys, ih) => insert_stable(T,key,x,ys,insertion_sort(T,key,ys),insertion_sorted(T,key,ys),ih)
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite sort_step {xs:k} forward at lhs;
+            finish by insert_stable {xs:k,ys:insertion_sort(slot,inner,k)}
+                where { h by insertion_sorted {xs:k}; };
+        }
     }
 }

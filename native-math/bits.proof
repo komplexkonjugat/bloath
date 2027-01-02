@@ -1,5 +1,0 @@
-import addition
-
-// Appending the low digit to a unary natural gives 2x or 2x+1.
-fn bit0(x) = addition.add(x,addition.add(x,nil));
-fn bit1(x) = fork(nil,bit0(x));

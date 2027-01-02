@@ -1,4 +1,4 @@
-# Offline Check and Replay with Bloath 0.10.0
+# Offline Check and Replay with Bloath 2027.1.0
 
 Keep the consumer's inputs separately from the producer's delivery. A
 certificate can be perfectly valid for a different program or promise.
@@ -22,7 +22,7 @@ standalone Check alone cannot identify the intended source.
 For the project CLI, keep `bin/bloath`, its matching `bin/std-store-oath`
 and the other files in the Blood distribution together. The distribution
 also includes the pure-Blood `bin/bloath-e2ev`. An independent Lean build
-provides `oath-replay`. Use the 0.10.0 versions of both tools for these
+provides `oath-replay`. Use the 2027.1.0 versions of both tools for these
 commands.
 
 For a source checkout, prepare the dependencies **before disconnecting**.
@@ -252,14 +252,14 @@ span check and still return a different word.
 
 ## Check the native library exports
 
-The [example tests](../native-math/example_libs_tests.blood)
+The [example tests](../math/example_libs_tests.blood)
 write to `OATH_NATIVE_MATH_OUT` when it names an existing directory.
 Force the test to run so a cached test result cannot skip the writes.
 
 ```sh
 mkdir library
 OATH_NATIVE_MATH_OUT="$PWD/library" BLOOD_NO_VERDICT_CACHE=1 \
-  blood test native-math/example_libs_tests.blood --engine native --show-output
+  blood test math/example_libs_tests.blood --engine native --show-output
 ```
 
 There are six exported names: `slices_replace`, `slices_interval`,

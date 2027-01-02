@@ -214,7 +214,7 @@ test "build rechecks project and proof inputs after compilation before replacing
     let dir = temp.path()
     std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE.replace("priv fn","pub fn"))?
     std.sys.Fs.write_atomic("$dir/reverse.proof","import logic\nattach entry { finish by exits; }\n")?
-    std.sys.Fs.write_atomic("$dir/logic.proof",std.sys.Fs.read("native-math/logic.proof")?)?
+    std.sys.Fs.write_atomic("$dir/logic.proof",std.sys.Fs.read("math/logic.proof")?)?
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"shelf\", entry: \"shelf.main\" }")?
     std.sys.Fs.write_atomic("$dir/main.blood","namespace shelf
         fn main() -> u8 { modular.bit_reverse(3,8).to_u8() }")?

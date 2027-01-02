@@ -1,38 +1,71 @@
-// The operator is notation for an ordinary declaration.
-def add(n: Nat, m: Nat) -> Nat {
+// A number counts the right edges down to nil. Add n successors to m.
+// Thus add(n,nil) is the unary representative, even for a non-unary input.
+// In fold laws, the leading parameter reserves binder slot zero so that
+// specializing a law preserves the slot of the fold in the receiving term.
+fn add(n,m) = fold(n,m,t,fork(nil,right(right(t))));
+
+lemma zero_add(slot,n) ensures add(nil,n) == n; { finish by compute; }
+
+// Adding zero to the representation leaves its value unchanged, even
+// with an arbitrary suffix b following the zero.
+lemma add_zero(slot,n,b) ensures add(add(n,nil),b) == add(n,b); {
     induction n {
-        Zero => m
-        Succ(k, ih) => Succ(ih)
+        nil => { finish by compute; }
+        fork(head,tail) => {
+            calc step {
+                from add(add(n,nil),b);
+                == fork(nil,add(add(tail,nil),b)) by compute;
+                == fork(nil,add(tail,b)) by congr using [tail_ih];
+                == add(n,b) by compute;
+            }
+            finish by step;
+        }
     }
 }
-infix + = add
 
-theorem zero_add(n: Nat) -> 0 + n == n { refl }
-
-theorem add_zero(n: Nat) -> n + 0 == n {
-    induction n {
-        Zero => refl
-        Succ(k, ih) => cong(Succ, ih)
-    }
-}
-
-theorem add_assoc(a: Nat, b: Nat, c: Nat) -> (a + b) + c == a + (b + c) {
+lemma add_assoc(slot,a,b,c) ensures add(add(a,b),c) == add(a,add(b,c)); {
     induction a {
-        Zero => refl
-        Succ(k, ih) => cong(Succ, ih)
+        nil => { finish by compute; }
+        fork(head,k) => {
+            calc step {
+                from add(add(a,b),c);
+                == fork(nil,add(add(k,b),c)) by compute;
+                == fork(nil,add(k,add(b,c))) by congr using [k_ih];
+                == add(a,add(b,c)) by compute;
+            }
+            finish by step;
+        }
     }
 }
 
-theorem add_succ(a: Nat, b: Nat) -> a + Succ(b) == Succ(a + b) {
+lemma add_succ(slot,a,b) ensures add(a,fork(nil,b)) == fork(nil,add(a,b)); {
     induction a {
-        Zero => refl
-        Succ(k, ih) => cong(Succ, ih)
+        nil => { finish by compute; }
+        fork(head,k) => {
+            calc step {
+                from add(a,fork(nil,b));
+                == fork(nil,add(k,fork(nil,b))) by compute;
+                == fork(nil,fork(nil,add(k,b))) by congr using [k_ih];
+                == fork(nil,add(a,b)) by compute;
+            }
+            finish by step;
+        }
     }
 }
 
-theorem add_comm(a: Nat, b: Nat) -> a + b == b + a {
+// Commutativity with a shared suffix. Set c to nil for unary sums.
+lemma add_comm(slot,a,b,c) ensures add(a,add(b,c)) == add(b,add(a,c)); {
     induction a {
-        Zero => symm(add_zero(b))
-        Succ(k, ih) => trans(cong(Succ, ih), symm(add_succ(b, k)))
+        nil => {
+            rewrite zero_add {n:c} forward at rhs;
+            finish by compute;
+        }
+        fork(head,k) => {
+            have inc: add(a,c) == fork(nil,add(k,c)) by compute;
+            rewrite inc forward at rhs;
+            rewrite add_succ {a:b,b:add(k,c)} forward at rhs;
+            rewrite k_ih backward at rhs;
+            finish by compute;
+        }
     }
 }

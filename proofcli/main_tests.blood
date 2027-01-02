@@ -6,7 +6,7 @@ lemma small_word() ensures 2u8 * 100 / 4 == 50; { finish by word; }"
 const OTHER_LAWS: str = "lemma other_value(x) ensures fork(nil,x) == fork(nil,x); { finish by refl; }"
 
 priv fn invoke(args: [str]) -> (u8,str,str)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed }
 {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
@@ -20,7 +20,7 @@ priv fn json_field(text: str, key: str) -> std.json.Value fails { std.NotFound }
 }
 
 test "native proof help advertises standalone commands without retired syntax" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Stdio.Capture
 } {
     for line in ["bloath proof check FILE.proof", "bloath proof goals FILE.proof",
                  "bloath proof replay STATEMENTS.oks", "--budget 0", "--json", "oath_kernel"] {
@@ -38,7 +38,7 @@ test "native proof help advertises standalone commands without retired syntax" p
 }
 
 test "native check emits replayable statements and both certificate formats" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Stdio.Capture
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-proofcli-check")?
     let dir = temp.path()
@@ -71,6 +71,8 @@ test "native check emits replayable statements and both certificate formats" pro
 
     let (code_r,text_r,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","0","--json"])?
     assert code_r == 0 && json_field(text_r,"verdict")?.as_str() == .Some("REPLAYED")
+    assert json_field(text_r,"checker")?.as_str() == .Some(CHECKER)
+    assert json_field(text_r,"axioms")? == std.json.Value.parse("[]")?
     let (code_rp,text_rp,_) = invoke(["proof","replay",oks.clone(),okp.clone(),"--budget","0"])?
     assert code_rp == 0 && text_rp.contains("REPLAYED")
     let (code_g,text_g,_) = invoke(["proof","goals",src.clone(),"--json"])?
@@ -78,7 +80,7 @@ test "native check emits replayable statements and both certificate formats" pro
 }
 
 test "native replay refuses bit flips, mismatched statements, truncation and tiny budgets" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Stdio.Capture
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-proofcli-replay")?
     let dir = temp.path()
@@ -126,7 +128,7 @@ test "native replay refuses bit flips, mismatched statements, truncation and tin
 }
 
 test "native check refuses open goals, false claims and bad syntax and rejects retired flags" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Stdio.Capture
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-proofcli-negative")?
     let dir = temp.path()
@@ -170,7 +172,7 @@ test "native check refuses open goals, false claims and bad syntax and rejects r
 }
 
 test "native budget flags reject duplicates and unsupported check bounds" provide {
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Stdio.Capture
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-proofcli-budget")?
     let dir = temp.path()

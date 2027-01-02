@@ -188,7 +188,7 @@ fn Baseline.native_pair(b: Baseline, mut tool: Compiler, dir: str, move candidat
 // Only the reopened lock may supply the baseline's attachment. Capture
 // the source closure before the temporary files disappear.
 fn Baseline.attachment_source(b: Baseline) -> Option<NativeAttachment>
-    needs { std.sys.Fs } fails { oath.declarative.Diagnostic }
+    needs { std.sys.Fs, std.sys.Process } fails { oath.declarative.Diagnostic }
 {
     let path = b.attachment ?? return .None
     let text = native_text(path)?

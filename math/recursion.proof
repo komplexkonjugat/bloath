@@ -1,88 +1,302 @@
 import loops
+import words
+import iteration
+import order
+import product
+import run
 
-// A recursive callee can return a value of R, or fail. Only the outer
-// entry can exclude an input. An unsuccessful payload is never consumed.
-def Outcome(R: Type) -> Type { And(Bool,R) }
-def yield_value(R: Type, r: R) -> Outcome(R) { pair(True,r) }
-def abort(R: Type, z: R) -> Outcome(R) { pair(False,z) }
-def select(R: Type, c: Bool, yes: Outcome(R), no: Outcome(R)) -> Outcome(R) {
-    Choose(Outcome(R),c,yes,no)
+// The payload may be any tree. An abort carries the caller supplied
+// fallback; neither bind nor invoke can return a successful value by
+// observing the fallback. Only the outer entry produces a Run.
+fn Outcome(flag,payload) = fork(flag,payload);
+fn yield_value(v) = Outcome(run.yes,v);
+fn abort(z) = Outcome(nil,z);
+fn select(c,y,n) = run.branch(c,y,n);
+fn require(z,c,r) = select(c,r,abort(z));
+fn call(f,v) = product.apply(f,v,nil);
+fn bind(z,t0,next0) = require(z,left(t0),call(next0,right(t0)));
+fn invoke(t0,next0) = run.guard(left(t0),call(next0,right(t0)));
+fn error(p,t0) = iteration.all(iteration.flag_issue(left(t0)),run.neg(call(p,right(t0))));
+pred Delivers(p,t0) = error(p,t0)==nil;
+
+lemma success(slot,inner,outer,frame,depth,p,t0)
+requires h: Delivers(p,t0);
+ensures left(t0) == run.yes; {
+    have bad: iteration.flag_issue(left(t0)) == nil by iteration.first_ok {a:iteration.flag_issue(left(t0)),
+        b:run.neg(call(p,right(t0)))};
+    finish by iteration.flag_ok {b:left(t0)};
 }
-def require(R: Type, z: R, c: Bool, next: Outcome(R)) -> Outcome(R) {
-    select(R,c,next,abort(R,z))
+
+lemma holds(slot,inner,outer,frame,depth,p,t0)
+requires h: Delivers(p,t0);
+ensures run.neg(call(p,right(t0))) == nil; {
+    finish by iteration.second_ok {a:iteration.flag_issue(left(t0)),b:run.neg(call(p,right(t0)))};
 }
-def bind(R: Type, z: R, t: Outcome(R), next: R -> Outcome(R)) -> Outcome(R) {
-    require(R,z,fst(t),next(snd(t)))
+
+lemma yield_ok(slot,inner,outer,frame,depth,p,v)
+requires h: run.neg(call(p,v)) == nil;
+ensures Delivers(p,yield_value(v)); {
+    have e: right(yield_value(v)) == v by compute;
+    rewrite e forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
 }
-def invoke(R: Type, t: Outcome(R), next: R -> Run) -> Run {
-    guard(fst(t),next(snd(t)))
-}
-def Body(R: Type) -> Type { Nat -> (Nat -> Outcome(R)) -> Outcome(R) }
-def recur(R: Type, z: R, body: Body(R), depth: Nat) -> Nat -> Outcome(R) {
-    induction depth {
-        Zero => fn(_) => abort(R,z)
-        Succ(_,more) => fn(x) => body(x,more)
+
+lemma abort_bind(slot,inner,outer,frame,depth,z,v,next0)
+ensures bind(z,abort(v),next0) == abort(z); { finish by compute; }
+
+lemma abort_invoke(slot,inner,outer,frame,depth,v,next0)
+ensures invoke(abort(v),next0) == run.fault; { finish by compute; }
+
+lemma select_error(slot,inner,outer,frame,depth,p,c,y,n)
+ensures error(p,select(c,y,n)) == select(c,error(p,y),error(p,n)); {
+    induction c {
+        nil => {
+            have e: select(nil,y,n) == n by compute;
+            rewrite e forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have e: select(c,y,n) == y by compute;
+            rewrite e forward at lhs;
+            finish by compute;
+        }
     }
 }
-// Share one closed body across all calls in the entry and its helpers.
-def with_depth(R: Type, z: R, body: Body(R), depth: Nat, entry: (Nat -> Outcome(R)) -> Run) -> Run {
-    entry(recur(R,z,body,depth))
+
+lemma select_ok(slot,inner,outer,frame,depth,p,c,y,n)
+requires yes: select(c,error(p,y),nil) == nil;
+requires no: select(c,nil,error(p,n)) == nil;
+ensures Delivers(p,select(c,y,n)); {
+    rewrite select_error forward at lhs;
+    finish by run.decide {a:error(p,y),b:error(p,n),z:nil};
 }
 
-def Delivers(R: Type, P: R -> Type, t: Outcome(R)) -> Type { And(Holds(fst(t)),P(snd(t))) }
-theorem select_ok(R: Type, P: R -> Type, c: Bool, yes: Outcome(R), no: Outcome(R),
-                  y: Holds(c) -> Delivers(R,P,yes), n: Fails(c) -> Delivers(R,P,no)) ->
-    Delivers(R,P,select(R,c,yes,no)) {
-    cases c { True(h) => rw(h,y(h)) False(h) => rw(h,n(h)) }
-}
-theorem require_ok(R: Type, z: R, P: R -> Type, c: Bool, t: Outcome(R),
-                   h: Holds(c), ok: Delivers(R,P,t)) ->
-    Delivers(R,P,require(R,z,c,t)) { rw(h,ok) }
-theorem bind_ok(R: Type, z: R, P: R -> Type, Q: R -> Type, t: Outcome(R), next: R -> Outcome(R),
-                h: Delivers(R,P,t), go: forall(v: R) -> P(v) -> Delivers(R,Q,next(v))) ->
-    Delivers(R,Q,bind(R,z,t,next)) {
-    require_ok(R,z,Q,fst(t),next(snd(t)),fst(h),go(snd(t),snd(h)))
-}
-theorem invoke_ok(R: Type, P: R -> Type, Q: Nat -> Type, t: Outcome(R), next: R -> Run,
-                  h: Delivers(R,P,t), go: forall(v: R) -> P(v) -> Returns(Q,next(v))) ->
-    Returns(Q,invoke(R,t,next)) {
-    visit_guard(Q,fst(t),next(snd(t)),fst(h),go(snd(t),snd(h)))
-}
-theorem bind_value(R: Type, z: R, Q: R -> Type, t: Outcome(R), next: R -> Outcome(R), v: R,
-                   h: Delivers(R,fn(r) => r == v,t), go: Delivers(R,Q,next(v))) ->
-    Delivers(R,Q,bind(R,z,t,next)) {
-    bind_ok(R,z,fn(r) => r == v,Q,t,next,h,fn(r,e) => rw(e,go))
-}
-theorem invoke_value(R: Type, Q: Nat -> Type, t: Outcome(R), next: R -> Run, v: R,
-                     h: Delivers(R,fn(r) => r == v,t), go: Returns(Q,next(v))) ->
-    Returns(Q,invoke(R,t,next)) {
-    invoke_ok(R,fn(r) => r == v,Q,t,next,h,fn(r,e) => rw(e,go))
+lemma require_ok(slot,inner,outer,frame,depth,z,p,c,t0)
+requires h: c == run.yes;
+requires ok: Delivers(p,t0);
+ensures Delivers(p,require(z,c,t0)); {
+    have e: require(z,c,t0) == t0 by {
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    rewrite e forward at lhs;
+    finish by ok;
 }
 
-// The producer chooses a single natural measure V and a private relation
-// P between arguments and results. Each sibling may use the same smaller
-// depth independently; there is no bound on total steps in this theorem.
-def Smaller(R: Type, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type,
-            n: Nat, more: Nat -> Outcome(R)) -> Type {
-    forall(m: Nat) -> I(m) -> Lt(V(m),V(n)) -> Delivers(R,P(m),more(m))
+lemma active(slot,inner,outer,frame,depth,p,t0,b)
+requires h: Delivers(p,t0);
+requires go: select(run.neg(call(p,right(t0))),nil,b) == nil;
+ensures b == nil; {
+    have u: select(run.neg(call(p,right(t0))),nil,b) == b by {
+        rewrite holds forward at lhs;
+        finish by compute;
+    };
+    rewrite u backward at lhs;
+    finish by go;
 }
-def Descends(R: Type, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type, body: Body(R)) -> Type {
-    forall(n: Nat, more: Nat -> Outcome(R)) -> I(n) -> Smaller(R,I,V,P,n,more) ->
-        Delivers(R,P(n),body(n,more))
+
+lemma bind_ok(slot,inner,outer,frame,depth,z,p,q,t0,next0)
+requires h: Delivers(p,t0);
+requires go: select(run.neg(call(p,right(t0))),nil,error(q,call(next0,right(t0)))) == nil;
+ensures Delivers(q,bind(z,t0,next0)); {
+    have ok: Delivers(q,call(next0,right(t0))) by active {b:error(q,call(next0,right(t0)))};
+    finish by require_ok {p:q,c:left(t0),t0:call(next0,right(t0))} where { h by success; };
 }
-theorem rec_bound(R: Type, z: R, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type, body: Body(R),
-                  ok: Descends(R,I,V,P,body), k: Nat) ->
-    forall(n: Nat) -> I(n) -> Le(V(n),k) -> Delivers(R,P(n),recur(R,z,body,Succ(k),n)) {
+
+lemma invoke_ok(slot,inner,outer,frame,depth,p,q,t0,next0)
+requires h: Delivers(p,t0);
+requires go: select(run.neg(call(p,right(t0))),nil,loops.problem(q,call(next0,right(t0)))) == nil;
+ensures loops.Returns(q,invoke(t0,next0)); {
+    have ok: loops.Returns(q,call(next0,right(t0))) by active {b:loops.problem(q,call(next0,right(t0)))};
+    finish by loops.visit_guard {p:q,c:left(t0),t0:call(next0,right(t0))} where { h by success; };
+}
+
+lemma bind_value(slot,inner,outer,frame,depth,z,q,t0,next0,v)
+requires h: left(t0) == run.yes;
+requires eq: right(t0) == v;
+requires go: Delivers(q,call(next0,v));
+ensures Delivers(q,bind(z,t0,next0)); {
+    rewrite eq forward at lhs;
+    finish by require_ok {p:q,c:left(t0),t0:call(next0,v)};
+}
+
+lemma invoke_value(slot,inner,outer,frame,depth,q,t0,next0,v)
+requires h: left(t0) == run.yes;
+requires eq: right(t0) == v;
+requires go: loops.Returns(q,call(next0,v));
+ensures loops.Returns(q,invoke(t0,next0)); {
+    rewrite eq forward at lhs;
+    finish by loops.visit_guard {p:q,c:left(t0),t0:call(next0,v)};
+}
+
+// A body receives the whole previous continuation. All sibling calls
+// read the same table. Its empty initial value aborts at every argument.
+// The entry is supplied exactly one shared table and its fallback.
+fn at_depth(z,more,n) = select(more,call(right(more),n),abort(z));
+fn Body(z,body,n,more) = at_depth(z,iteration.Step(body,more),n);
+fn recur(slot,inner,z,body,k,n) = at_depth(z,loops.chain(slot,inner,body,k),n);
+fn with_depth(slot,inner,z,body,k,outermost) = product.apply(outermost,z,loops.chain(slot,inner,body,k));
+
+lemma empty_depth(slot,inner,outer,frame,depth,z,body,n)
+ensures recur(slot,inner,z,body,nil,n) == abort(z); { finish by compute; }
+
+lemma unroll(slot,inner,outer,frame,depth,z,body,k,n,label)
+ensures recur(slot,inner,z,body,fork(label,k),n) == Body(z,body,n,loops.chain(slot,inner,body,k)); {
+    rewrite loops.chain_next {fuel:k} forward at lhs;
+    finish by refl;
+}
+
+// Each entry has its own argument, invariant test and rank. The
+// relation chooses a separate postcondition for each argument. At
+// level k every invariant argument of rank below k must deliver.
+fn failure(z,rel,more,e,k) = select(left(right(e)),nil,select(order.lt(right(right(e)),k),nil,error(call(rel,left(e)),
+    at_depth(z,more,left(e)))));
+fn Smaller(slot,inner,outer,z,states,rel,more,k) = fold(states,nil,cell,iteration.all(failure(z,rel,more,
+    left(left(cell)),k),right(right(cell))));
+
+lemma Smaller_next(slot,inner,outer,frame,label,z,states,rel,more,k)
+ensures Smaller(slot,inner,outer,z,fork(label,states),rel,more,k) == iteration.all(failure(z,rel,more,label,k),
+    Smaller(slot,inner,outer,z,states,rel,more,k)); {
+    have prev: right(right(fork(fork(label,states),fork(Smaller(slot,inner,outer,z,label,rel,more,k),Smaller(slot,
+        inner,outer,z,states,rel,more,k))))) == Smaller(slot,inner,outer,z,states,rel,more,k) by compute;
+    have hd: left(left(fork(fork(label,states),fork(Smaller(slot,inner,outer,z,label,rel,more,k),Smaller(slot,inner,
+        outer,z,states,rel,more,k))))) == label by compute;
+    have expand: Smaller(slot,inner,outer,z,fork(label,states),rel,more,k) == iteration.all(failure(z,rel,more,
+        left(left(fork(fork(label,states),fork(Smaller(slot,inner,outer,z,label,rel,more,k),Smaller(slot,inner,outer,
+        z,states,rel,more,k))))),k),right(right(fork(fork(label,states),fork(Smaller(slot,inner,outer,z,label,rel,
+        more,k),Smaller(slot,inner,outer,z,states,rel,more,k)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite hd forward at lhs;
+    finish by refl;
+}
+
+lemma Smaller_zero(slot,inner,outer,frame,z,rel,more,k)
+ensures Smaller(slot,inner,outer,z,nil,rel,more,k) == nil; { finish by compute; }
+
+fn checked(slot,inner,outer,z,states,rel,body,k) = Smaller(slot,inner,outer,z,states,rel,loops.chain(slot,inner,body,
+    k),k);
+fn Descends(slot,inner,outer,frame,z,states,rel,body,k) = fold(k,nil,cell,iteration.extend(right(right(cell)),
+    checked(slot,inner,outer,z,states,rel,body,right(left(cell))),checked(slot,inner,outer,z,states,rel,body,
+    fork(left(left(cell)),right(left(cell))))));
+
+lemma Descends_next(slot,inner,outer,frame,depth,label,z,states,rel,body,k)
+ensures Descends(slot,inner,outer,frame,z,states,rel,body,fork(label,k)) == iteration.extend(Descends(slot,inner,
+    outer,frame,z,states,rel,body,k),checked(slot,inner,outer,z,states,rel,body,k),checked(slot,inner,outer,z,states,
+    rel,body,fork(label,k))); {
+    have idx: right(left(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,z,states,rel,body,label),
+        Descends(slot,inner,outer,frame,z,states,rel,body,k))))) == k by compute;
+    have prev: right(right(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,z,states,rel,body,label),
+        Descends(slot,inner,outer,frame,z,states,rel,body,k))))) == Descends(slot,inner,outer,frame,z,states,rel,body,
+        k) by compute;
+    have hd: left(left(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,z,states,rel,body,label),Descends(slot,
+        inner,outer,frame,z,states,rel,body,k))))) == label by compute;
+    have expand: Descends(slot,inner,outer,frame,z,states,rel,body,fork(label,k))
+        == iteration.extend(right(right(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,z,states,rel,body,
+        label),Descends(slot,inner,outer,frame,z,states,rel,body,k))))),checked(slot,inner,outer,z,states,rel,body,
+        right(left(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,z,states,rel,body,label),Descends(slot,
+        inner,outer,frame,z,states,rel,body,k)))))),checked(slot,inner,outer,z,states,rel,body,
+        fork(left(left(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,z,states,rel,body,label),Descends(slot,
+        inner,outer,frame,z,states,rel,body,k))))),right(left(fork(fork(label,k),fork(Descends(slot,inner,outer,frame,
+        z,states,rel,body,label),Descends(slot,inner,outer,frame,z,states,rel,body,k)))))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite hd forward at lhs;
+    finish by refl;
+}
+
+lemma Descends_zero(slot,inner,outer,frame,depth,z,states,rel,body)
+ensures Descends(slot,inner,outer,frame,z,states,rel,body,nil) == nil; { finish by compute; }
+
+lemma none_smaller(slot,inner,outer,frame,depth,z,states,rel,more)
+ensures Smaller(slot,inner,outer,z,states,rel,more,nil) == nil; {
+    induction states {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite Smaller_next {label:tag,states:j,k:nil} forward at lhs;
+            rewrite j_ih forward at lhs;
+            have u: order.lt(right(right(tag)),nil) == words.inc(right(right(tag))) by compute;
+            rewrite u forward at lhs;
+            have a: select(words.inc(right(right(tag))),nil,error(call(rel,left(tag)),at_depth(z,more,left(tag))))
+                == nil by compute;
+            rewrite a forward at lhs;
+            rewrite order.constant_select {x:left(right(tag)),y:nil} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma all_depths(slot,inner,outer,frame,depth,z,states,rel,body,k)
+ensures select(Descends(slot,inner,outer,frame,z,states,rel,body,k),nil,checked(slot,inner,outer,z,states,rel,body,
+    k)) == nil; {
     induction k {
-        Zero => fn(n,h,b) => ok(n,recur(R,z,body,0),h,
-            fn(m,_,lt) => void(Delivers(R,P(m),recur(R,z,body,0,m)),
-                le_trans(Succ(V(m)),V(n),0,lt,b)))
-        Succ(i,ih) => fn(n,h,b) => ok(n,recur(R,z,body,Succ(i)),h,
-            fn(m,hm,lt) => ih(m,hm,le_trans(Succ(V(m)),V(n),Succ(i),lt,b)))
+        nil => {
+            rewrite none_smaller {more:loops.chain(slot,inner,body,nil)} forward at lhs;
+            finish by order.constant_select {x:Descends(slot,inner,outer,frame,z,states,rel,body,nil),y:nil};
+        }
+        fork(tag,j) => {
+            rewrite Descends_next {label:tag,k:j} forward at lhs;
+            rewrite iteration.extend_guard {a:Descends(slot,inner,outer,frame,z,states,rel,body,j),b:checked(slot,
+                inner,outer,z,states,rel,body,j),c:checked(slot,inner,outer,z,states,rel,body,k)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
     }
 }
-theorem rec_total(R: Type, z: R, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type, body: Body(R),
-                  ok: Descends(R,I,V,P,body), n: Nat, h: I(n)) ->
-    Sigma(Nat,fn(k) => Delivers(R,P(n),recur(R,z,body,k,n))) {
-    pair(Succ(V(n)),rec_bound(R,z,I,V,P,body,ok,V(n),n,h,le_refl(V(n))))
+
+lemma ready(slot,inner,outer,frame,depth,z,states,rel,body,k)
+requires ok: Descends(slot,inner,outer,frame,z,states,rel,body,k) == nil;
+ensures checked(slot,inner,outer,z,states,rel,body,k) == nil; {
+    have e: select(Descends(slot,inner,outer,frame,z,states,rel,body,k),nil,checked(slot,inner,outer,z,states,rel,
+        body,k)) == checked(slot,inner,outer,z,states,rel,body,k) by {
+        rewrite ok forward at lhs;
+        finish by compute;
+    };
+    rewrite e backward at lhs;
+    finish by all_depths;
+}
+
+lemma check_arg(slot,inner,outer,frame,depth,z,rel,more,k,n,inv,m)
+requires member: inv == nil;
+requires fit: order.Le(m,k);
+ensures failure(z,rel,more,loops.entry(n,inv,m),words.inc(k)) == error(call(rel,n),at_depth(z,more,n)); {
+    have a: left(loops.entry(n,inv,m)) == n by compute;
+    have b: left(right(loops.entry(n,inv,m))) == nil by {
+        rewrite member forward at lhs;
+        finish by compute;
+    };
+    have c: right(right(loops.entry(n,inv,m))) == m by compute;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    rewrite a forward at lhs;
+    rewrite words.drop {x:m,y:k} forward at lhs;
+    rewrite fit forward at lhs;
+    finish by compute;
+}
+
+lemma rec_bound(slot,inner,outer,frame,depth,z,states,rel,body,k,n,inv,m)
+requires ok: Descends(slot,inner,outer,frame,z,fork(loops.entry(n,inv,m),states),rel,body,words.inc(k)) == nil;
+requires active: inv == nil;
+requires fit: order.Le(m,k);
+ensures Delivers(call(rel,n),recur(slot,inner,z,body,words.inc(k),n)); {
+    have a: checked(slot,inner,outer,z,fork(loops.entry(n,inv,m),states),rel,body,words.inc(k)) == nil
+        by ready {states:fork(loops.entry(n,inv,m),states),k:words.inc(k)};
+    have b: iteration.all(failure(z,rel,loops.chain(slot,inner,body,words.inc(k)),loops.entry(n,inv,m),words.inc(k)),
+        Smaller(slot,inner,outer,z,states,rel,loops.chain(slot,inner,body,words.inc(k)),words.inc(k))) == nil by {
+        rewrite Smaller_next {label:loops.entry(n,inv,m),more:loops.chain(slot,inner,body,words.inc(k)),
+            k:words.inc(k)} backward at lhs;
+        finish by a;
+    };
+    rewrite check_arg {more:loops.chain(slot,inner,body,words.inc(k))} backward at lhs;
+    finish by iteration.first_ok {a:failure(z,rel,loops.chain(slot,inner,body,words.inc(k)),loops.entry(n,inv,m),
+        words.inc(k)),b:Smaller(slot,inner,outer,z,states,rel,loops.chain(slot,inner,body,words.inc(k)),words.inc(k))};
+}
+
+lemma rec_total(slot,inner,outer,frame,depth,z,states,rel,body,n,inv,m)
+requires ok: Descends(slot,inner,outer,frame,z,fork(loops.entry(n,inv,m),states),rel,body,words.inc(m)) == nil;
+requires active: inv == nil;
+ensures exists(k,Delivers(call(rel,n),recur(slot,inner,z,body,k,n))); {
+    witness words.inc(m) by rec_bound {k:m} where { fit by order.le_refl {a:m}; };
 }

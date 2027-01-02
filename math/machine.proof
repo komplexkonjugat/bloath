@@ -1,28 +1,82 @@
-import bridge
-import digits
-import euclidean
-import polynomial
+import run
+import logic
+import capacity
+import order
 
-// Nat represents precisely the nonnegative part of a signed word.
-def I64NatBool(n: Nat) -> Bool { le(n,capacity(63)) }
-def I64Nat(n: Nat) -> Type { Le(n,capacity(63)) }
-theorem i64_bound(n: Nat, h: Lt(n,pow2(63))) -> I64Nat(n) { bound_fits(63,n,h) }
-theorem i64_below(n: Nat, m: Nat, h: Le(n,m), b: I64Nat(m)) -> I64Nat(n) {
-    le_trans(n,m,capacity(63),h,b)
+// 2^6 - 1 = 63 magnitude bits in the nonnegative signed range.
+let six = fork(nil,fork(nil,fork(nil,fork(nil,fork(nil,run.yes)))));
+fn width(slot) = capacity.capacity(slot,six);
+fn I64NatBool(slot,n) = run.neg(order.le(n,capacity.capacity(slot,width(slot))));
+pred I64Nat(slot,n) = order.Le(n,capacity.capacity(slot,width(slot)));
+
+lemma i64_bound(slot,inner,n) requires h: order.Lt(n,capacity.pow2(slot,width(slot)));
+ensures I64Nat(slot,n); {
+    rewrite order.drop_heads {a:n,b:capacity.capacity(slot,width(slot)),x:nil,y:nil} backward at lhs;
+    rewrite capacity.capacity_power {h:width(slot)} backward at lhs;
+    finish by h;
 }
 
-// Conditional correctness deliberately says nothing about a run outside
-// the approved domain. Admission is required separately for a real input.
-def OnDomain(d: Bool, P: Nat -> Type, t: Run) -> Type {
-    Holds(d) -> And(Holds(normal(t)),P(value(t)))
+lemma i64_below(slot,inner,n,m) requires h: order.Le(n,m); requires b: I64Nat(slot,m);
+ensures I64Nat(slot,n); { finish by order.le_trans {a:n,b:m,c:capacity.capacity(slot,width(slot))}; }
+
+// Both checks become inactive outside d. Admission still needs d.
+fn outcome(P,t) = fork(run.normal(t),run.post(P,run.value(t)));
+let accepted = fork(run.yes,run.yes);
+pred OnDomain(d,P,t) = select(d,accepted,outcome(P,t)) == accepted;
+
+lemma on_live(slot,d,P,t) requires ok: OnDomain(d,P,t); requires h: logic.Holds(d);
+ensures run.Admitted(d,t); {
+    have good: outcome(P,t) == accepted by {
+        calc flags {
+            from outcome(P,t);
+            == select(run.yes,accepted,outcome(P,t)) by compute;
+            == select(d,accepted,outcome(P,t)) by congr using [h];
+            == accepted by ok;
+        }
+        finish by flags;
+    };
+    finish by congr using [h,good];
 }
-theorem on_live(d: Bool, P: Nat -> Type, t: Run, ok: OnDomain(d,P,t), h: Holds(d))
-    -> Admitted(d,t) { pair(h,fst(ok(h))) }
-theorem on_guard(d: Bool, P: Nat -> Type, c: Bool, t: Run, h: Holds(d) -> Holds(c), ok: OnDomain(d,P,t))
-    -> OnDomain(d,P,guard(c,t)) {
-    fn(valid) => rw(h(valid),ok(valid))
+
+lemma demand(slot,d,P,c,t)
+ensures select(d,accepted,outcome(P,run.guard(c,t))) ==
+    select(d,accepted,outcome(P,run.guard(select(d,run.yes,c),t))); {
+    induction d {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have active: select(d,run.yes,c) == c by compute;
+            rewrite active forward at rhs;
+            finish by refl;
+        }
+    }
 }
-theorem on_return(d: Bool, P: Nat -> Type, n: Nat, ok: Holds(d) -> P(n))
-    -> OnDomain(d,P,returned(n)) {
-    fn(valid) => pair(refl,ok(valid))
+
+lemma on_guard(slot,d,P,c,t)
+requires h: select(d,run.yes,c) == run.yes; requires ok: OnDomain(d,P,t);
+ensures OnDomain(d,P,run.guard(c,t)); {
+    rewrite demand forward at lhs;
+    rewrite h forward at lhs;
+    have branch: run.guard(run.yes,t) == t by compute;
+    rewrite branch forward at lhs;
+    finish by ok;
+}
+
+lemma return_check(slot,d,P,n)
+ensures select(d,accepted,outcome(P,run.returned(n))) ==
+    fork(run.yes,select(d,run.yes,run.post(P,n))); {
+    induction d {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have value: run.value(run.returned(n)) == n by compute;
+            rewrite value forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma on_return(slot,d,P,n) requires ok: select(d,run.yes,run.post(P,n)) == run.yes;
+ensures OnDomain(d,P,run.returned(n)); {
+    rewrite return_check forward at lhs;
+    rewrite ok forward at lhs;
+    finish by refl;
 }
