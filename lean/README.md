@@ -416,7 +416,7 @@ types, proof bodies and transitive dependencies with `leanexport`.
 [The inventory reader](Inventory.lean) checks the selected names and
 fingerprints against [theorems.tsv](theorems.tsv).
 
-For 0.10.0, `nanoda` rechecked **3,629 theorem roots** and their
+For 2027.1.0, `nanoda` rechecked **3,629 theorem roots** and their
 dependencies, **35,283 declarations** in total. The permitted axioms
 were strictly **`{propext, Quot.sound}`**. **0%** of the roots depended
 on `Classical.choice`.
