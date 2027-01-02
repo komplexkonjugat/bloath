@@ -86,18 +86,20 @@ test "utilization focus and explanation distinguish nested facts from induction 
         let focused = std.json.Value.parse(s.json_v2())?
         let exit = if status == "proved" { 0u64 } else { 2u64 }
         assert focused.get("exit")?.as_u64() == .Some(exit)
-        let explanation = s.explain_v2(id) ?? fail std.Malformed { at: 1 }
-        let step = std.json.Value.parse(explanation)?.get("step")?
+        let explanation = std.json.Value.parse(s.json_v2(Display { op: "explain" }))?
+        let goals = explanation.get("targets")?.at(0)?.get("goals")?
+        let step = goals.at(goals.len()-1)?
+        assert step.get("id")?.as_str() == .Some(id.clone())
         assert step.get("result")?.get("status")?.as_str() == .Some(status.clone())
         // Recreate the old ambiguous lookup directly in a public snapshot.
         s.goals[0].id = id.clone()
         s.rules[0].owner = id.clone()
         assert std.json.Value.parse(s.json_v2())?.get("exit")?.as_u64() == .Some(2)
-        assert s.explain_v2(id) is .None
+        assert s.unique_goal(id) is .None
     }
 }
 
-test "utilization v2 distinguishes local witnesses, limits, blocked goals and checked jobs" {
+test "utilization JSON distinguishes local witnesses, limits, blocked goals and checked jobs" {
     let r = utilization()
     let file = sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {
         have wrong: 64 <= (8 + 1) * 7 by word;
@@ -132,12 +134,13 @@ test "utilization v2 distinguishes local witnesses, limits, blocked goals and ch
     assert job.get("total")? == proof.get("bill")? && target.get("jobs")?.len() == 1
     assert (proof.get("bill")?.get("ticks")?.as_u64() ?? 0) > 0
     assert (g.get("search")?.get("ticks")?.as_u64() ?? 0) > 0
-    let t = s.explain_v2(s.goals[5].id) ?? fail std.Malformed { at: 1 }
-    let rule = std.json.Value.parse(t)?.get("rules")?.at(0)?
+    r.focus = .Some(s.goals[5].id.clone())
+    let slice = check(file,r)?
+    let detail = std.json.Value.parse(slice.json_v2(Display { op: "explain" }))?
+    let rule = detail.get("targets")?.at(0)?.get("rules")?.at(0)?
     assert rule.get("certificate")? == proof.get("certificate")?
     assert rule.get("rows")?.at(0)?.at(3)? == proof.get("bill")?.get("rows")?
-    r.focus = .Some(s.goals[5].id.clone())
-    let focus = std.json.Value.parse(check(file,r)?.json_v2())?
+    let focus = std.json.Value.parse(slice.json_v2())?
     let picked = focus.get("targets")?.at(0)?
     assert focus.get("exit")?.as_u64() == .Some(0) && picked.get("verdict")?.is_null()
     assert picked.get("goals")?.len() == 1 && picked.get("goals")?.at(0)? == g
@@ -147,7 +150,7 @@ test "utilization v2 distinguishes local witnesses, limits, blocked goals and ch
     assert open.get("targets")?.at(0)?.get("verdict")?.is_null()
 }
 
-test "utilization v2 names statements independently of methods and binds the final evidence" {
+test "utilization JSON names statements independently of methods and binds the final evidence" {
     let r = utilization()
     r.format = .OKC1
     let file = "lemma idle(p: Tree) ensures left(p) == left(p); { finish by refl; }"
@@ -171,7 +174,7 @@ test "utilization v2 names statements independently of methods and binds the fin
     assert changed.goals[0].bill is .None && changed.goals[0].certificate is .None
 }
 
-test "utilization v2 witness tags are closed and preserve the original word text" {
+test "utilization JSON witness tags are closed and preserve the original word text" {
     let values: Vec<(str,str)> = [("elapsed","18446744073709551615")]
     let witnesses: Vec<Witness> = [
         .ClosedExpression { lhs: "64", rhs: "63" },
