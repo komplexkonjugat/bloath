@@ -151,11 +151,15 @@ ensures invoke(slot,f,a,b,p) == invoke(slot,g,a,b,q); {
     finish by refl;
 }
 
+// Compare flags as decisions, including the exact true constructor.
+// A one-cell spine with a nonempty tag cannot certify normal return.
+fn mismatch(x,y) = iteration.all(order.le(x,y),order.le(y,x));
+fn flag(x,y) = iteration.all(mismatch(x,y),mismatch(iteration.flag_issue(x),iteration.flag_issue(y)));
+fn data(x,y) = iteration.all(flag(run.excluded(x),run.excluded(y)),mismatch(run.value(x),run.value(y)));
+fn different(x,y) = iteration.all(flag(run.normal(x),run.normal(y)),data(x,y));
+
 // Agreement is observed at actual states. Each level checks that the
 // previous agreement implies agreement after one more unfolding.
-fn mismatch(x,y) = iteration.all(order.le(x,y),order.le(y,x));
-fn different(x,y) = iteration.all(mismatch(run.normal(x),run.normal(y)),
-    iteration.all(mismatch(run.excluded(x),run.excluded(y)),mismatch(run.value(x),run.value(y))));
 fn resume_at(more,s) = select(more,run.fault,product.apply(right(more),s,nil));
 fn visits(slot,inner,s,k,a) = resume_at(iteration.visits(slot,inner,s,k),a);
 fn check(slot,inner,s,t,k,a) = different(visits(slot,inner,s,k,a),visits(slot,inner,t,k,a));
@@ -209,4 +213,45 @@ ensures EqualRuns(trace(k,x),trace(k,y)); {
     rewrite eq backward at goal;
     rewrite a forward at goal;
     finish by congr using [ok];
+}
+lemma transfer(slot,x,y) requires h: flag(x,y) == nil; requires a: x == run.yes;
+ensures y == run.yes; {
+    have same: mismatch(iteration.flag_issue(x),iteration.flag_issue(y)) == nil by iteration.second_ok
+        {a:mismatch(x,y),b:mismatch(iteration.flag_issue(x),iteration.flag_issue(y))};
+    have b: iteration.flag_issue(x) == nil by { rewrite a forward at lhs; finish by compute; };
+    have le: order.Le(iteration.flag_issue(y),iteration.flag_issue(x)) by iteration.second_ok
+        {a:order.le(iteration.flag_issue(x),iteration.flag_issue(y)),b:order.le(iteration.flag_issue(y),iteration.flag_issue(x))};
+    have e: order.le(iteration.flag_issue(y),iteration.flag_issue(x)) == iteration.flag_issue(y) by {
+        rewrite b forward at lhs;
+        finish by compute;
+    };
+    finish by iteration.flag_ok {b:y} where { h by { rewrite e backward at lhs; finish by le; }; };
+}
+lemma values(slot,x,y) requires h: mismatch(x,y) == nil;
+ensures nat(x) == nat(y); {
+    finish by order.le_antisym {a:x,b:y} where {
+        ab by iteration.first_ok {a:order.le(x,y),b:order.le(y,x)};
+        ba by iteration.second_ok {a:order.le(x,y),b:order.le(y,x)};
+    };
+}
+lemma equal(slot,k,x,y) requires h: different(x,y) == nil; requires live: run.normal(x) == run.yes;
+ensures EqualRuns(trace(k,x),trace(k,y)); {
+    have ok: run.normal(y) == run.yes by transfer {x:run.normal(x),y:run.normal(y)} where {
+        h by iteration.first_ok {a:flag(run.normal(x),run.normal(y)),b:data(x,y)};
+    };
+    have obs: data(x,y) == nil by iteration.second_ok {a:flag(run.normal(x),run.normal(y)),b:data(x,y)};
+    have val: nat(run.value(x)) == nat(run.value(y)) by values {x:run.value(x),y:run.value(y)} where {
+        h by iteration.second_ok {a:flag(run.excluded(x),run.excluded(y)),b:mismatch(run.value(x),run.value(y))};
+    };
+    have a: right(trace(k,x)) == x by compute;
+    have b: right(trace(k,y)) == y by compute;
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by congr using [live,ok,val];
+}
+lemma exchange_visits(slot,inner,outer,frame,depth,s,t,k,a)
+requires h: Aligned(slot,inner,outer,s,t,k,a) == nil;
+requires live: run.normal(visits(slot,inner,s,k,a)) == run.yes;
+ensures EqualRuns(trace(k,visits(slot,inner,s,k,a)),trace(k,visits(slot,inner,t,k,a))); {
+    finish by equal {x:visits(slot,inner,s,k,a),y:visits(slot,inner,t,k,a)} where { h by visit_eq; };
 }
