@@ -25,11 +25,10 @@ fn BuildInputs.native_attachment(mut inputs: BuildInputs, selected: Option<str>)
 }
 
 fn NativeGoal.authorize_native(g: NativeGoal, attachment: Option<NativeAttachment>) fails { Problem } {
-    let job = g.lower()?
-    let src = attachment ?? NativeAttachment { path: job.name.clone(), text: "attach entry { finish by exits; }",
+    let src = attachment ?? NativeAttachment { path: g.program().target, text: "attach entry { finish by exits; }",
         sources: oath.declarative.Sources {} }
     let checked = try {
-        oath.declarative.Linked.check(move job,src.text,.OKC1,oath_kernel.WORK_CAP,.Some(src.path.clone()),.None,src.sources)?
+        g.check(src.text,.OKC1,oath_kernel.WORK_CAP,.Some(src.path.clone()),src.sources)?
     } catch {
         oath.declarative.Diagnostic { at, code, message } =>
             fail Problem { why: "${src.path}:${at.line}:${at.column}: $code: $message" }

@@ -119,7 +119,8 @@ fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } 
 }
 
 pub fn NativeGoal.check(g: NativeGoal, proof: str, format: oath.declarative.Format,
-                        budget: u64 = oath_kernel.WORK_CAP) -> oath.declarative.Snapshot
+                        budget: u64 = oath_kernel.WORK_CAP, file: Option<str> = .None,
+                        sources: oath.declarative.Sources = oath.declarative.Sources {}) -> oath.declarative.Snapshot
     fails { oath.declarative.Diagnostic }
 {
     let job = match try g.lower() {
@@ -127,7 +128,7 @@ pub fn NativeGoal.check(g: NativeGoal, proof: str, format: oath.declarative.Form
         .Err(p) => fail oath.declarative.Diagnostic { at: oath.declarative.Position {},
             code: "reconstruct", message: p.why.clone() }
     }
-    oath.declarative.Linked.check(move job,proof,format,budget)?
+    oath.declarative.Linked.check(move job,proof,format,budget,file,.None,sources)?
 }
 
 pub fn NativeGoal.replay(g: NativeGoal, artifact: oath.declarative.Artifact, format: oath.declarative.Format,
