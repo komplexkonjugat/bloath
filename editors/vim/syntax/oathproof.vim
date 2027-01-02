@@ -14,7 +14,7 @@ syn keyword oathproofHeader prelude import nextgroup=oathproofModule skipwhite
 syn keyword oathproofDecl let fn pred lemma nextgroup=oathproofDeclName skipwhite
 syn keyword oathproofAttach attach nextgroup=oathproofRole skipwhite
 syn keyword oathproofContract requires ensures
-syn keyword oathproofStep have calc from at rewrite forward backward split case cases
+syn keyword oathproofStep have calc from at rewrite forward backward split cases
 syn keyword oathproofStep induction witness summarize as finish enumerate in by using where within
 syn keyword oathproofMethod refl compute congr symm trans exact assumption logic auto reduce
 syn keyword oathproofMethod decide word bv simp normalize obvious
