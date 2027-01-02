@@ -123,6 +123,9 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
         t.fields.push((f.name.text.clone(),c.lib.units[scope.unit].file.describe(f.value)))
     }
     let name = c.method_name(scope,m) ?? return t.reject("match.rigid","unknown prelude field or premise")
+    if name == "auto" && c.request.deterministic && !c.lib.units[scope.unit].installed {
+        return t.reject("method.limit","automatic discovery is disabled at budget zero")
+    }
     let selected: Vec<Reference> = []
     if m.using is .Some(names) {
         for label in names {
@@ -130,6 +133,11 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
             t.inputs.push(label.text.clone())
             selected.push(move r)
         }
+    }
+    // On a linked recurrence the prelude spelling denotes the checked
+    // BIR rule, with the same fields as the unqualified method.
+    if m.name.text == "shift_count" && c.linked is .Some(ob) && ob.fragment is .Shift && ob.summary == .Some(t.claim) {
+        return c.link_method(scope,mut t,m,selected,ob)
     }
     if c.lib.resolve(scope.unit,name) is .Some((owner,label)) {
         for i in 0..c.laws.len() {
@@ -358,7 +366,7 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
         // The premise sent to the kernel stays exactly the checked plug.
         if (try c.lib.typed(law.unit,mut c.d,env,premise.value,.Some(.Bool))) is .Ok(value) {
             let lowered = c.d.holds(value)
-            if c.d.vars[lowered.to_u64()] == 0 { sub.observed = c.d.observe(value) }
+            if !c.request.deterministic && c.d.vars[lowered.to_u64()] == 0 { sub.observed = c.d.observe(value) }
         }
         let override: Option<u64> = .None
         for o in m.overrides { if o.name.text == label { override = .Some(o.reason); sub.at = o.name.at } }

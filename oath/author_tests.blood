@@ -1,5 +1,50 @@
 namespace oath
 
+test "native budget zero consumes current bit reversal evidence and rejects stale jobs, grants and unused holes" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-reversal")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/reverse.blood"
+    std.sys.Fs.write_atomic(file,REVERSE)?
+    let g = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
+    let a = g.attachment(g.describe("check",.None)?,file,.None)?
+    let src = oath.declarative.Sources {}
+    let r = author_request(["check",file,"--cache","$dir/cache","--json-version","2"]) ?? fail std.Malformed { at: 1 }
+    let initial = r.verify(a,src)?
+    let .Proved(art) = initial.verdict else { fail std.Malformed { at: 2 } }
+    let cert = oath_kernel.decode_cert(art.evidence.view_of()) ?? fail std.Malformed { at: 3 }
+    assert cert.mask == 0
+    r.deterministic = true
+    let replayed = r.verify(a,src)?
+    assert replayed.verdict == initial.verdict && replayed.search == 0 && replayed.bill is .Some(b) && b.ticks > 0
+    let bad = a.clone()
+    bad.lock = "changed"
+    let miss = try { let _ = r.verify(bad,src)?; false } catch {
+        oath.declarative.Diagnostic { code } => code == "cache.miss"
+        _ => ?
+    }
+    assert miss
+    bad.authored = true
+    bad.source.text = "attach entry { have spare: n == n by ?; finish by exits; }"
+    let open = bad.replay(src,art.evidence.clone(),.OKC1)?
+    assert open.verdict == .Unknown && open.goals[0].status == .Hole && open.goals[0].probes == 0
+    let files = std.sys.Fs.list("$dir/cache")?
+    assert files.len() == 1
+    let forged = art.evidence.clone()
+    forged[13] = 1
+    let sum = std.crypto.sha256(forged.view_of()[..forged.len()-32])
+    let end = forged.len()-32
+    for i in 0..32u64 { forged[end+i] = sum[i] }
+    std.sys.Fs.write_atomic("$dir/cache/${files[0].name}",forged.view_of())?
+    let refused = try { let _ = r.verify(a,src)?; false } catch {
+        oath.declarative.Diagnostic { code } => code == "replay.refused"
+        _ => ?
+    }
+    assert refused
+}
+
 test "native ICE witness follows an actual varint back edge and keeps local failures distinct" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

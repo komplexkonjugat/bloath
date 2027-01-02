@@ -8,6 +8,8 @@ struct AuthorInput {
     display: oath.declarative.Display
     name: str
     fragment: Option<oath.declarative.Fragment> = .None
+    authored: bool = true
+    lock: str = ""
 }
 
 fn author_error(code: str, message: str) -> oath.declarative.Diagnostic {
@@ -103,30 +105,35 @@ fn NativeGoal.attachment(g: NativeGoal, view: oath.declarative.Display, file: st
     }
     display.skeleton = .Some(skeleton.clone())
     let body = if text is .Some(t) { t.clone() }
-        else if view.op is "check" | "prove" && job.obligation.fragment is .Typed {
+        else if view.op is "check" | "prove" | "replay" && job.obligation.fragment is .Typed {
             "attach ${job.role.name} { finish by exits; }"
         } else { move skeleton }
     let source = oath.declarative.Source { name: file.clone(), text: body }
     AuthorInput { source, goal: .Some(g.clone()), name: job.name.clone(), display,
-                  fragment: .Some(move job.obligation.fragment) }
+                  authored: text is .Some, fragment: .Some(move job.obligation.fragment) }
 }
 
-fn AuthorInput.check(a: AuthorInput, sources: oath.declarative.Sources, focus: Option<str>, format: oath.declarative.Format)
+fn AuthorInput.law_subject(a: AuthorInput) -> oath_kernel.Subject {
+    oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str(a.name),
+        original: std.bytes.of_str(a.name), linked: [], edits: [], candidate: [], released: [],
+        domain: [], observation: std.bytes.of_str("closed declarations"), external_policy: [] }
+}
+
+fn AuthorInput.check(a: AuthorInput, sources: oath.declarative.Sources, focus: Option<str>, format: oath.declarative.Format,
+                     deterministic: bool = false)
     -> oath.declarative.Snapshot fails { Problem, oath.declarative.Diagnostic }
 {
     let src = a.source
     let file = Option.Some(src.name.clone())
     if a.goal is .Some(g) {
         let job = g.lower()?
-        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources)?
+        let snapshot = oath.declarative.Linked.check(move job,src.text,format,oath_kernel.WORK_CAP,file,focus,sources,deterministic)?
         g.triage(mut snapshot,src.name)
         return snapshot
     }
-    let subject = oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str(a.name),
-        original: std.bytes.of_str(a.name), linked: [], edits: [], candidate: [], released: [],
-        domain: [], observation: std.bytes.of_str("closed declarations"), external_policy: [] }
+    let subject = a.law_subject()
     let req = oath.declarative.Request { expected: subject.clone(), actual: subject, format, file,
-        sources: sources.clone(), focus: focus.clone() }
+        sources: sources.clone(), focus: focus.clone(), deterministic }
     oath.declarative.check(oath.declarative.Source { name: a.name.clone(), text: src.text.clone() },req)?
 }
 
@@ -221,7 +228,12 @@ priv fn AuthorRequest.link(r: AuthorRequest, mut tool: Compiler, dir: str, path:
     else if r.mode is "typed" | "u64" { fail bad }
     else { .Contract(move candidate) }
     let view = goal.describe(r.op,pin)?
-    goal.attachment(view,proof ?? file.clone(),text)?
+    if r.expected is .Some && r.expected != view.pin {
+        fail author_error("reconstruct","the selected pin differs from --expect-oath")
+    }
+    let result = goal.attachment(view,proof ?? file.clone(),text)?
+    result.lock = lock.checksum.clone()
+    result
 }
 
 fn AuthorRequest.input(r: AuthorRequest) -> AuthorInput
@@ -232,7 +244,7 @@ fn AuthorRequest.input(r: AuthorRequest) -> AuthorInput
         let text = native_text(path)?
         let script = oath.declarative.parse(text)?
         if script.attachments.len() == 0 {
-            if r.function != "" || r.reference is .Some || r.mode != "" || r.op == "scaffold" {
+            if r.function != "" || r.reference is .Some || r.mode != "" || r.op == "scaffold" || r.expected is .Some {
                 fail author_error("role","this file declares laws, without a program attachment")
             }
             let leaf = std.path.file_name_in(std.path.host_flavor(),path) ?? fail author_error("input","missing file name")

@@ -26,6 +26,8 @@ pub struct Request {
     pub format: Format = .OKP1
     pub budget: u64 = oath_kernel.WORK_CAP
     pub focus: Option<str> = .None
+    // Search policy is independent of the positive kernel reservation.
+    pub deterministic: bool = false
     /// CLI locations are independent of the consumer's declaration identity.
     pub file: Option<str> = .None
 }
@@ -223,7 +225,7 @@ fn Checker.task(mut c: Checker, name: str, at: Position, need: str, value: Value
     let t = Task { name: name.clone(), at, need: need.clone(), claim, start: c.s.ticks }
     if claim != value.value { t.guard = value.defined }
     if claim == INVALID { t.error = .Some(type_error(at,"expected a proposition")) }
-    else if c.d.vars[claim.to_u64()] == 0 && c.d.rels[claim.to_u64()] == 0 {
+    else if !c.request.deterministic && c.d.vars[claim.to_u64()] == 0 && c.d.rels[claim.to_u64()] == 0 {
         t.observed = c.d.observe(value)
     }
     move t
@@ -241,7 +243,7 @@ fn Checker.goal(mut c: Checker, scope: Scope, name: str, id: u64) -> Task {
 
 fn Checker.authored(mut c: Checker, scope: Scope, name: str, at: Position, need: str, v: Value) -> Task {
     let t = c.task(name,at,need,v)
-    if c.request.file is .Some && scope.unit+1 == c.lib.units.len() && t.claim != INVALID &&
+    if !c.request.deterministic && c.request.file is .Some && scope.unit+1 == c.lib.units.len() && t.claim != INVALID &&
        c.d.rels[t.claim.to_u64()] == 0 && (c.d.vars[t.claim.to_u64()] != 0 || c.d.vars[scope.ctx.to_u64()] != 0) {
         t.observed = c.d.examples(scope,v)
     }
