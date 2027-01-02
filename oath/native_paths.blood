@@ -330,6 +330,14 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
     out
 }
 
+priv fn Boundary.exit_classes(b: Boundary) -> Vec<str> {
+    let names: Vec<str> = []
+    if b.paths.any(|p| p is .Normal) { names.push("Normal") }
+    if b.paths.any(|p| p is .Fail) { names.push("Fail") }
+    if b.paths.any(|p| p is .Trap) { names.push("Trap") }
+    names
+}
+
 fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
     let a_types = typed_signatures(p)?
     let b_types = typed_signatures(q)?
@@ -355,8 +363,11 @@ fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Probl
     let rhs = b.d.add(.Fork(o,c.exit))
     let root = b.d.add(.Equal(lhs,rhs))
     let goal = oath.declarative.Obligation { root, fragment: .Typed }
-    native_link(p,q,.Reference,"typed inputs satisfying their declared invariants",
+    let exits = b.exit_classes()
+    let job = native_link(p,q,.Reference,"typed inputs satisfying their declared invariants",
         "equal exits and owner state, valid outputs; only an outer requires rejection may trap",move b.d,move goal)?
+    job.exits = move exits
+    job
 }
 
 fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
@@ -369,6 +380,9 @@ fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
     let safe = b.d.add(.Select(observations[entry].safe,z,o))
     let root = b.d.add(.Equal(safe,o))
     let goal = oath.declarative.Obligation { root, fragment: .Typed }
-    native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",
+    let exits = b.exit_classes()
+    let job = native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",
         "admitted executions terminate without traps and satisfy contracts and invariants",move b.d,move goal)?
+    job.exits = move exits
+    job
 }

@@ -254,6 +254,8 @@ pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
         target.verdict = .Some(if ok { "PROVED" } else { "UNKNOWN" })
     }
     target.stages.push(("replay",if ok { "ok" } else { "open" },if focus { "local" } else { "strict" }))
+    let inspect = view.op is "diagnose" | "goals" | "scaffold" | "search" | "explain"
+    if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
     std.json.encode(SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
         focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(), exit: if ok { 0 } else { 2 } })
 }

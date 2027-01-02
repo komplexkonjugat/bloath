@@ -640,6 +640,7 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    if author_command(args) is .Some(code) { return code }
     if args.len() > 0 && args[0] == "guide" { return guide_command(args) }
     if args.len() > 0 && args[0] == "diagnose" { return diagnose_command(args) }
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
@@ -661,7 +662,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     // Keep Blood's normal command parsing, workers, diagnostics and runtime.
     if args.len() == 0 || !(args[0] is "prove" | "replay" | "goals" | "refute") {
         if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-            std.sys.Stdio.write_out("$BUILD_USAGE\n$USAGE$OPT_USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\nFor other Blood commands, see blood --help.\n") ?? return 2
+            std.sys.Stdio.write_out("$BUILD_USAGE\n$AUTHOR_USAGE\n$USAGE$OPT_USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\nFor other Blood commands, see blood --help.\n") ?? return 2
             return 0
         }
         return blood.drive.cli_entry(args)

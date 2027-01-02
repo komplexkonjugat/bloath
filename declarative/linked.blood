@@ -17,6 +17,7 @@ pub struct Linked {
     pub dag: Dag
     pub role: Role
     pub obligation: Obligation
+    pub exits: Vec<str> = []
 }
 
 pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
