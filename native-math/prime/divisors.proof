@@ -1,0 +1,856 @@
+import addition
+import bounds
+import counting
+import euclidean
+import iteration
+import loops
+import machine
+import order
+import primes
+import product
+import run
+import words
+
+// Trial division tests each d from two through the inclusive square
+// boundary. A nil result means no hit. A hit stores d itself, so the
+// cofactor can be recovered independently by division.
+fn Counts(c,t0) = fork(c,t0);
+fn Trial(c,t0,d) = fork(c,Counts(t0,d));
+fn continue_at(k,c,t0) = loops.resume_at(k,Counts(c,t0));
+pred Active(slot,inner,outer,frame,n,c,t0,k,x) = counting.Tally(slot,inner,outer,frame,n,t0,c)&&order.Le(t0,
+    n)&&loops.Returns(counting.Answer(slot,inner,outer,frame,n),continue_at(k,x,words.inc(t0)));
+fn nonzero(slot,t0,d) = run.bit(product.remainder(slot,t0,d));
+fn test(slot,t0,d) = select(order.le(product.mul(slot,d,d),t0),product.remainder(slot,t0,d),words.one);
+fn probe(k) = words.inc(words.inc(words.nat(k)));
+fn attempt(slot,t0,i,r) = select(r,select(test(slot,t0,probe(i)),probe(i),r),r);
+fn trying(slot,inner,t0,k) = fold(k,nil,cell,attempt(slot,t0,right(fst(cell)),right(right(cell))));
+
+lemma trying_next(slot,inner,outer,label,t0,k)
+ensures trying(slot,inner,t0,fork(label,k)) == attempt(slot,t0,k,trying(slot,inner,t0,k)); {
+    have idx: right(fst(fork(fork(label,k),fork(trying(slot,inner,t0,label),trying(slot,inner,t0,k))))) == k by compute;
+    have prev: right(right(fork(fork(label,k),fork(trying(slot,inner,t0,label),trying(slot,inner,t0,k)))))
+        == trying(slot,inner,t0,k) by compute;
+    have expand: trying(slot,inner,t0,fork(label,k)) == attempt(slot,t0,right(fst(fork(fork(label,k),fork(trying(slot,
+        inner,t0,label),trying(slot,inner,t0,k))))),right(right(fork(fork(label,k),fork(trying(slot,inner,t0,label),
+        trying(slot,inner,t0,k)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma trying_zero(slot,inner,outer,t0)
+ensures trying(slot,inner,t0,nil) == nil; { finish by compute; }
+
+lemma sel0(x,y)
+ensures select(nil,x,y) == x; { finish by compute; }
+
+pred Clear(slot,inner,t0,d) = trying(slot,inner,t0,right(right(d)))==nil;
+pred Tested(slot,inner,t0,d) = order.Le(words.two,d)&&bounds.Cursor(slot,d)&&Clear(slot,inner,t0,d);
+pred testing(slot,inner,outer,frame,n,k,s,x) = Active(slot,inner,outer,frame,n,fst(s),fst(right(s)),k,x)&&Tested(slot,
+    inner,fst(right(s)),right(right(s)));
+fn remaining(n,s) = bounds.left(n,right(right(s)));
+
+lemma lower(slot,inner,outer,frame,depth,k)
+ensures order.Le(words.two,probe(k)); {
+    rewrite words.drop {x:words.one,y:words.inc(words.nat(k))} forward at lhs;
+    rewrite words.drop {x:nil,y:words.nat(k)} forward at lhs;
+    finish by words.zero_le {x:words.nat(k)};
+}
+
+lemma start_test(slot,inner,outer,frame,depth,t0)
+ensures Tested(slot,inner,t0,words.two); {
+    have height: bounds.Cursor(slot,words.two) by {
+        have x1: order.Lt(nil,bounds.scale(slot,bounds.eight)) by words.pos_mul {a:bounds.five,b:bounds.eight};
+        have x2: order.Lt(nil,bounds.scale(slot,bounds.scale(slot,bounds.eight))) by words.pos_mul {a:bounds.five,
+            b:bounds.scale(slot,bounds.eight)};
+        have x3: order.Lt(nil,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.eight))))
+            by words.pos_mul {a:bounds.five,b:bounds.scale(slot,bounds.scale(slot,bounds.eight))};
+        have x4: order.Lt(nil,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.eight))))) by words.pos_mul {a:bounds.five,b:bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.eight)))};
+        have x5: order.Lt(nil,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.scale(slot,bounds.eight)))))) by words.pos_mul {a:bounds.five,b:bounds.scale(slot,
+            bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.eight))))};
+        have x6: order.Lt(nil,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.scale(slot,bounds.scale(slot,bounds.eight))))))) by words.pos_mul {a:bounds.five,
+            b:bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.eight)))))};
+        have x7: order.Lt(nil,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.eight))))))))
+            by words.pos_mul {a:bounds.five,b:bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,bounds.scale(slot,
+            bounds.scale(slot,bounds.scale(slot,bounds.eight))))))};
+        have lo: order.Le(words.one,bounds.limit(slot)) by words.pos_mul {a:bounds.sixteen,b:bounds.bytes(slot)};
+        rewrite words.drop {x:words.one,y:bounds.limit(slot)} forward at lhs;
+        finish by lo;
+    };
+    have lo: order.Le(words.two,words.two) by compute;
+    have ready: Clear(slot,inner,t0,words.two) by compute;
+    finish by congr using [lo,height,ready];
+}
+
+lemma pair_spine(slot,inner,outer,frame,depth,t0,d)
+ensures product.divmod(slot,t0,words.nat(d)) == product.divmod(slot,t0,d); {
+    induction t0 {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite product.walk_next {x:tag,n:j,d:words.nat(d),p:fork(nil,nil)} forward at lhs;
+            rewrite product.walk_next {x:tag,n:j,p:fork(nil,nil)} forward at rhs;
+            rewrite j_ih forward at lhs;
+            rewrite words.right_le {a:words.inc(words.inc(product.remainder(slot,j,d))),b:d} forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma canonical_rem(slot,inner,outer,frame,depth,t0,d)
+ensures product.remainder(slot,t0,words.nat(d)) == product.remainder(slot,t0,d); {
+    rewrite pair_spine forward at lhs;
+    finish by refl;
+}
+
+lemma branch_test(slot,inner,outer,frame,depth,g,r,x)
+ensures select(select(g,r,words.one),x,nil) == select(g,select(run.bit(r),x,nil),nil); {
+    induction g {
+        nil => {
+            induction r {
+                nil => { finish by compute; }
+                fork(a,b) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma no_hit(slot,inner,outer,frame,depth,g,r,x)
+requires miss: run.bit(r) == words.one;
+ensures select(select(g,r,words.one),x,nil) == nil; {
+    rewrite branch_test forward at lhs;
+    rewrite miss forward at lhs;
+    have e: select(words.one,x,nil) == nil by compute;
+    rewrite e forward at lhs;
+    finish by order.constant_select {x:g,y:nil};
+}
+
+lemma next_test(slot,inner,outer,frame,depth,t0,d)
+requires h: Tested(slot,inner,t0,d);
+requires small: bounds.Small(slot,d);
+requires miss: nonzero(slot,t0,d) == words.one;
+ensures Tested(slot,inner,t0,words.inc(d)); {
+    have u: order.Le(words.two,words.inc(d)) by order.raise {a:words.two,b:d};
+    have v: bounds.Cursor(slot,words.inc(d)) by bounds.next_cursor {i:d};
+    have prev: trying(slot,inner,t0,right(right(d))) == nil by logic;
+    have unpack: right(d) == fork(fst(right(d)),right(right(d))) by {
+        have a: d == fork(fst(d),right(d)) by product.positive_cell {n:d} where { pos by order.weaken {a:words.one,
+            b:d}; };
+        have p: order.Lt(nil,right(d)) by {
+            rewrite order.drop_heads {a:words.one,b:right(d),x:nil,y:fst(d)} backward at lhs;
+            rewrite a backward at lhs;
+            finish by logic;
+        };
+        finish by product.positive_cell {n:right(d)};
+    };
+    have step_ok: trying(slot,inner,t0,right(d)) == nil by {
+        rewrite unpack forward at lhs;
+        rewrite trying_next {label:fst(right(d)),k:right(right(d))} forward at lhs;
+        rewrite prev forward at lhs;
+        have eq: probe(right(right(d))) == words.nat(d) by primes.two_cells;
+        rewrite eq forward at lhs;
+        rewrite canonical_rem forward at lhs;
+        rewrite sel0 {x:select(select(order.le(product.mul(slot,words.nat(d),words.nat(d)),t0),product.remainder(slot,
+            t0,d),words.one),words.nat(d),nil),y:nil} forward at lhs;
+        finish by no_hit {g:order.le(product.mul(slot,words.nat(d),words.nat(d)),t0),r:product.remainder(slot,t0,d),
+            x:words.nat(d)};
+    };
+    have tail: right(words.inc(d)) == d by compute;
+    rewrite tail forward at goal;
+    finish by auto;
+}
+
+lemma bit_select(slot,inner,outer,frame,depth,x)
+ensures select(run.bit(x),x,nil) == nil; {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma bit_nil(slot,inner,outer,frame,depth,x)
+requires h: run.bit(x) == nil;
+ensures x == nil; {
+    calc eq { from x; == select(nil,x,nil) by compute; == select(run.bit(x),x,nil) by congr using [h]; == nil
+        by bit_select; }
+    finish by eq;
+}
+
+lemma found(slot,inner,outer,frame,depth,t0,d)
+requires lo: order.Le(words.two,d);
+requires go: order.Le(product.mul(slot,d,d),t0);
+requires hit: nonzero(slot,t0,d) == nil;
+ensures primes.Composite(slot,t0,d,product.quotient(slot,t0,d)); {
+    have z: product.remainder(slot,t0,d) == nil by { finish by bit_nil {x:product.remainder(slot,t0,d)}; };
+    finish by primes.exact_factor {t:t0};
+}
+
+// Only a successful trial supplies a factor. Check its lower bound,
+// square and remainder together before exposing the stored divisor.
+fn review(slot,t0,d) = select(d,words.one,fork(order.le(words.two,d),test(slot,t0,d)));
+
+lemma review_choice(slot,inner,outer,frame,depth,r,t0,x,y)
+ensures review(slot,t0,select(r,x,y)) == select(r,review(slot,t0,x),review(slot,t0,y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,review(slot,t0,x),review(slot,t0,y)) == review(slot,t0,x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,review(slot,t0,x),review(slot,t0,y)) == review(slot,t0,y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma sound(slot,inner,outer,frame,depth,t0,k)
+ensures review(slot,t0,trying(slot,inner,t0,k)) == words.one; {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite trying_next {label:tag,k:j} forward at lhs;
+            rewrite review_choice {r:trying(slot,inner,t0,j),x:select(test(slot,t0,probe(j)),probe(j),trying(slot,
+                inner,t0,j)),y:trying(slot,inner,t0,j)} forward at lhs;
+            rewrite review_choice {r:test(slot,t0,probe(j)),x:probe(j),y:trying(slot,inner,t0,j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            have take: review(slot,t0,probe(j)) == fork(nil,test(slot,t0,probe(j))) by {
+                rewrite lower {k:j} forward at lhs;
+                finish by compute;
+            };
+            rewrite take forward at lhs;
+            rewrite primes.clear_choice {c:test(slot,t0,probe(j))} forward at lhs;
+            finish by order.constant_select {x:trying(slot,inner,t0,j),y:words.one};
+        }
+    }
+}
+
+lemma opposite(slot,inner,outer,frame,depth,x)
+ensures run.neg(x) == run.neg(run.bit(x)); {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma positive_bit(slot,inner,outer,frame,depth,x)
+requires h: run.bit(x) == words.one;
+ensures run.neg(x) == nil; {
+    rewrite opposite forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma witness_factor(slot,inner,outer,frame,depth,t0,d)
+requires checked: review(slot,t0,d) == words.one;
+requires hit: run.bit(d) == words.one;
+ensures primes.Composite(slot,t0,d,product.quotient(slot,t0,d)); {
+    have p: order.Lt(nil,d) by order.positive {r:d} where { nonempty by positive_bit {x:d}; };
+    have pair: fork(order.le(words.two,d),test(slot,t0,d)) == words.one by {
+        have u: d == fork(fst(d),right(d)) by product.positive_cell {n:d};
+        have cut: review(slot,t0,d) == fork(order.le(words.two,d),test(slot,t0,d)) by {
+            rewrite u forward at goal;
+            finish by compute;
+        };
+        rewrite cut backward at lhs;
+        finish by checked;
+    };
+    have lo: order.Le(words.two,d) by congr using [pair];
+    have rest: test(slot,t0,d) == nil by {
+        have e: right(fork(order.le(words.two,d),test(slot,t0,d))) == test(slot,t0,d) by compute;
+        rewrite e backward at lhs;
+        rewrite pair forward at lhs;
+        finish by compute;
+    };
+    have go: order.Le(product.mul(slot,d,d),t0) by iteration.first_ok {a:order.le(product.mul(slot,d,d),t0),
+        b:product.remainder(slot,t0,d)};
+    have zero: product.remainder(slot,t0,d) == nil by iteration.second_ok {a:order.le(product.mul(slot,d,d),t0),
+        b:product.remainder(slot,t0,d)};
+    finish by primes.exact_factor {t:t0};
+}
+
+fn factor(slot,inner,t0) = trying(slot,inner,t0,right(t0));
+fn hit(slot,inner,t0) = run.bit(factor(slot,inner,t0));
+fn composite(slot,inner,outer,t0) = primes.composite(slot,inner,outer,words.nat(t0));
+fn any_trial(slot,inner,t0,k) = run.bit(trying(slot,inner,t0,k));
+
+lemma hit_sound(slot,inner,outer,frame,depth,t0,k)
+requires yes: any_trial(slot,inner,t0,k) == words.one;
+ensures composite(slot,inner,outer,t0) == words.one; {
+    have f: primes.Composite(slot,t0,trying(slot,inner,t0,k),product.quotient(slot,t0,trying(slot,inner,t0,k)))
+        by witness_factor {d:trying(slot,inner,t0,k)} where { checked by sound; };
+    finish by primes.composite_true {t:words.nat(t0),d:trying(slot,inner,t0,k),q:product.quotient(slot,t0,trying(slot,
+        inner,t0,k))} where { h by {
+        rewrite words.clean {n:t0} forward at goal;
+        finish by f;
+    }; };
+}
+
+// A successful test persists under extension. Index the inclusive
+// interval 2 through k + 1 by the predecessor of the divisor minus one.
+lemma first_attempt(slot,inner,outer,frame,depth,r,g,i)
+ensures run.bit(select(r,select(g,probe(i),r),r)) == select(g,words.one,run.bit(r)); {
+    induction r {
+        nil => {
+            induction g {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction g {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma any_next(slot,inner,outer,frame,depth,label,t0,k)
+ensures any_trial(slot,inner,t0,fork(label,k)) == select(test(slot,t0,probe(k)),words.one,any_trial(slot,inner,t0,k)); {
+    rewrite trying_next forward at lhs;
+    finish by first_attempt {r:trying(slot,inner,t0,k),g:test(slot,t0,probe(k)),i:k};
+}
+
+lemma extends(slot,inner,outer,frame,depth,t0,k,extra)
+ensures select(any_trial(slot,inner,t0,addition.add(extra,k)),any_trial(slot,inner,t0,k),nil) == nil; {
+    induction extra {
+        nil => {
+            rewrite addition.zero_add {n:k} forward at lhs;
+            finish by primes.clear {c:any_trial(slot,inner,t0,k)};
+        }
+        fork(tag,j) => {
+            have e: addition.add(extra,k) == words.inc(addition.add(j,k)) by compute;
+            rewrite e forward at lhs;
+            rewrite any_next {label:nil,k:addition.add(j,k)} forward at lhs;
+            rewrite primes.mark_guard {c:test(slot,t0,probe(addition.add(j,k))),a:any_trial(slot,inner,t0,
+                addition.add(j,k)),b:any_trial(slot,inner,t0,k)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by order.constant_select {x:test(slot,t0,probe(addition.add(j,k))),y:nil};
+        }
+    }
+}
+
+lemma spine(slot,inner,outer,frame,depth,t0,k)
+ensures any_trial(slot,inner,t0,words.nat(k)) == any_trial(slot,inner,t0,k); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have e: words.nat(k) == words.inc(words.nat(j)) by compute;
+            rewrite e forward at lhs;
+            rewrite any_next {label:nil,k:words.nat(j)} forward at lhs;
+            rewrite any_next {label:tag,k:j} forward at rhs;
+            rewrite words.clean {n:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma includes(slot,inner,outer,frame,depth,t0,i,extra)
+requires h: test(slot,t0,probe(i)) == nil;
+ensures any_trial(slot,inner,t0,addition.add(extra,words.inc(i))) == words.one; {
+    have base: any_trial(slot,inner,t0,words.inc(i)) == words.one by {
+        rewrite any_next {label:nil,k:i} forward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    have p: run.neg(any_trial(slot,inner,t0,addition.add(extra,words.inc(i)))) == nil by {
+        calc guard { from run.neg(any_trial(slot,inner,t0,addition.add(extra,words.inc(i))));
+    == select(any_trial(slot,inner,t0,addition.add(extra,words.inc(i))),any_trial(slot,inner,t0,words.inc(i)),nil)
+        by congr using [base];
+    == nil by extends {k:words.inc(i)};
+}
+        finish by guard;
+    };
+    finish by primes.positive_bit {r:trying(slot,inner,t0,addition.add(extra,words.inc(i)))};
+}
+
+lemma pass(slot,inner,outer,frame,depth,t0,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+ensures test(slot,t0,d) == nil; {
+    have low: order.Le(product.mul(slot,d,d),t0) by {
+        rewrite words.right_le {a:product.mul(slot,d,d),b:t0} backward at lhs;
+        finish by primes.factor_square {t:words.nat(t0)};
+    };
+    have z: product.remainder(slot,t0,d) == nil by {
+        rewrite euclidean.divmod_spine {n:t0} backward at lhs;
+        finish by primes.factor_exact {t:words.nat(t0)};
+    };
+    rewrite low forward at lhs;
+    rewrite z forward at lhs;
+    finish by compute;
+}
+
+lemma member(slot,inner,outer,frame,depth,t0,k,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+requires hi: order.Le(d,words.inc(k));
+ensures any_trial(slot,inner,t0,k) == words.one; {
+    have two: probe(right(right(d))) == words.nat(d) by primes.two_cells;
+    have yes: test(slot,t0,probe(words.nat(right(right(d))))) == nil by {
+        rewrite words.clean {n:right(right(d))} forward at lhs;
+        rewrite two forward at lhs;
+        rewrite words.mul_left {a:d,b:words.nat(d)} forward at lhs;
+        rewrite words.mul_clean {a:d,b:d} forward at lhs;
+        rewrite canonical_rem forward at lhs;
+        finish by pass;
+    };
+    rewrite spine backward at lhs;
+    rewrite primes.span {a:d} forward at lhs;
+    finish by includes {i:words.nat(right(right(d))),extra:order.le(k,right(d))};
+}
+
+fn a_factor(slot,inner,outer,t0) = primes.first_factor(slot,inner,outer,words.nat(t0));
+fn b_factor(slot,inner,outer,t0) = primes.cofactor(slot,inner,outer,words.nat(t0),a_factor(slot,inner,outer,t0));
+fn small_factor(slot,inner,outer,t0) = primes.lesser(a_factor(slot,inner,outer,t0),b_factor(slot,inner,outer,t0));
+fn large_factor(slot,inner,outer,t0) = primes.greater(a_factor(slot,inner,outer,t0),b_factor(slot,inner,outer,t0));
+
+lemma project_factor(slot,inner,outer,frame,depth,t0,d,q)
+requires f: primes.Composite(slot,words.nat(t0),d,q);
+ensures primes.Composite(slot,t0,d,q); {
+    have eq: product.mul(slot,d,q) == words.nat(words.nat(t0)) by logic;
+    have e: words.nat(words.nat(t0)) == words.nat(t0) by words.clean {n:t0};
+    have u: product.mul(slot,d,q) == words.nat(t0) by {
+        rewrite eq forward at lhs;
+        finish by e;
+    };
+    finish by auto;
+}
+
+lemma factors(slot,inner,outer,frame,depth,t0)
+requires h: composite(slot,inner,outer,t0) == words.one;
+ensures primes.Composite(slot,t0,small_factor(slot,inner,outer,t0),large_factor(slot,inner,outer,t0)); {
+    have eq: primes.Composite(slot,words.nat(t0),small_factor(slot,inner,outer,t0),large_factor(slot,inner,outer,
+        t0)) by primes.sorted_factors {t:words.nat(t0)};
+    finish by project_factor {d:small_factor(slot,inner,outer,t0),q:large_factor(slot,inner,outer,t0)} where { f
+        by eq; };
+}
+
+lemma high(slot,inner,outer,frame,depth,t0,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+ensures order.Le(words.two,q); { finish by order.le_trans {a:words.two,b:d,c:q}; }
+
+lemma range_ok(slot,inner,outer,frame,depth,t0,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+ensures order.Le(d,words.inc(right(t0))); { finish by primes.in_range {t:t0,a:d,b:q} where { hb by high; }; }
+
+lemma hit_complete(slot,inner,outer,frame,depth,t0)
+requires h: composite(slot,inner,outer,t0) == words.one;
+ensures hit(slot,inner,t0) == words.one; {
+    have f: primes.Composite(slot,t0,small_factor(slot,inner,outer,t0),large_factor(slot,inner,outer,t0)) by factors;
+    finish by member {k:right(t0),d:small_factor(slot,inner,outer,t0),q:large_factor(slot,inner,outer,t0)}
+        where { hi by range_ok {d:small_factor(slot,inner,outer,t0),q:large_factor(slot,inner,outer,t0)}; };
+}
+
+// Guard both directions with the same known hit, 2 times 2. This
+// turns the two implications into an equality of decision bits.
+lemma hit_choice(slot,inner,outer,frame,depth,r,x,y)
+ensures hit(slot,inner,select(r,x,y)) == select(r,hit(slot,inner,x),hit(slot,inner,y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,hit(slot,inner,x),hit(slot,inner,y)) == hit(slot,inner,x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,hit(slot,inner,x),hit(slot,inner,y)) == hit(slot,inner,y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma composite_choice(slot,inner,outer,frame,depth,r,x,y)
+ensures composite(slot,inner,outer,select(r,x,y)) == select(r,composite(slot,inner,outer,x),composite(slot,inner,
+    outer,y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,composite(slot,inner,outer,x),composite(slot,inner,outer,y)) == composite(slot,inner,
+                outer,x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,composite(slot,inner,outer,x),composite(slot,inner,outer,y)) == composite(slot,inner,
+                outer,y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma on_bit(slot,inner,outer,frame,depth,r)
+ensures select(run.bit(r),words.one,run.bit(r)) == words.one; {
+    induction r {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma entail(slot,inner,outer,frame,depth,x,y)
+ensures select(run.bit(x),nil,run.bit(y)) == select(select(run.bit(x),words.one,run.bit(y)),nil,run.bit(x)); {
+    induction x {
+        nil => {
+            induction y {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction y {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma swap(slot,inner,outer,frame,depth,x,y)
+ensures select(run.bit(x),nil,run.bit(y)) == select(run.bit(y),nil,run.bit(x)); {
+    induction x {
+        nil => {
+            induction y {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+        fork(tag,j) => {
+            induction y {
+                nil => { finish by compute; }
+                fork(u,v) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma entails(slot,inner,outer,frame,depth,x,y)
+requires a: select(run.bit(x),words.one,run.bit(y)) == words.one;
+ensures select(run.bit(x),nil,run.bit(y)) == run.bit(x); {
+    rewrite entail forward at lhs;
+    rewrite a forward at lhs;
+    finish by compute;
+}
+
+lemma equal_bits(slot,inner,outer,frame,depth,x,y)
+requires a: select(run.bit(x),words.one,run.bit(y)) == words.one;
+requires b: select(run.bit(y),words.one,run.bit(x)) == words.one;
+ensures run.bit(x) == run.bit(y); {
+    rewrite entails backward at lhs;
+    rewrite swap forward at lhs;
+    finish by entails {x:y,y:x};
+}
+
+lemma four_hit(slot,inner,outer,frame,depth)
+ensures hit(slot,inner,bounds.four) == words.one; {
+    finish by member {t0:bounds.four,k:right(bounds.four),d:words.two,q:words.two};
+}
+
+lemma four_composite(slot,inner,outer,frame,depth)
+ensures composite(slot,inner,outer,bounds.four) == words.one; {
+    finish by hit_sound {t0:bounds.four,k:right(bounds.four)} where { yes by four_hit; };
+}
+
+lemma hit_implies(slot,inner,outer,frame,depth,t0)
+ensures select(hit(slot,inner,t0),words.one,composite(slot,inner,outer,t0)) == words.one; {
+    have p: hit(slot,inner,select(hit(slot,inner,t0),bounds.four,t0)) == words.one by {
+        rewrite hit_choice {r:hit(slot,inner,t0),x:bounds.four,y:t0} forward at lhs;
+        rewrite four_hit forward at lhs;
+        finish by on_bit {r:factor(slot,inner,t0)};
+    };
+    have u: composite(slot,inner,outer,bounds.four) == words.one by four_composite;
+    calc eq { from select(hit(slot,inner,t0),words.one,composite(slot,inner,outer,t0));
+    == select(hit(slot,inner,t0),composite(slot,inner,outer,bounds.four),composite(slot,inner,outer,t0))
+        by congr using [u];
+    == composite(slot,inner,outer,select(hit(slot,inner,t0),bounds.four,t0))
+        by { rewrite composite_choice {r:hit(slot,inner,t0),x:bounds.four,y:t0} forward at rhs; finish by refl; };
+    == words.one by hit_sound {t0:select(hit(slot,inner,t0),bounds.four,t0),k:right(select(hit(slot,inner,t0),
+        bounds.four,t0))};
+}
+    finish by eq;
+}
+
+lemma composite_implies(slot,inner,outer,frame,depth,t0)
+ensures select(composite(slot,inner,outer,t0),words.one,hit(slot,inner,t0)) == words.one; {
+    have p: composite(slot,inner,outer,select(composite(slot,inner,outer,t0),bounds.four,t0)) == words.one by {
+        rewrite composite_choice {r:composite(slot,inner,outer,t0),x:bounds.four,y:t0} forward at lhs;
+        rewrite four_composite forward at lhs;
+        finish by on_bit {r:a_factor(slot,inner,outer,t0)};
+    };
+    have u: hit(slot,inner,bounds.four) == words.one by four_hit;
+    calc eq { from select(composite(slot,inner,outer,t0),words.one,hit(slot,inner,t0));
+    == select(composite(slot,inner,outer,t0),hit(slot,inner,bounds.four),hit(slot,inner,t0)) by congr using [u];
+    == hit(slot,inner,select(composite(slot,inner,outer,t0),bounds.four,t0))
+        by { rewrite hit_choice {r:composite(slot,inner,outer,t0),x:bounds.four,y:t0} forward at rhs; finish by refl; };
+    == words.one by hit_complete {t0:select(composite(slot,inner,outer,t0),bounds.four,t0)};
+}
+    finish by eq;
+}
+
+lemma decision(slot,inner,outer,frame,depth,t0)
+ensures hit(slot,inner,t0) == composite(slot,inner,outer,t0); {
+    finish by equal_bits {x:factor(slot,inner,t0),y:a_factor(slot,inner,outer,t0)} where { a by hit_implies; b
+        by composite_implies; };
+}
+
+fn prefix(slot,inner,t0,p) = any_trial(slot,inner,t0,right(right(p)));
+
+lemma earlier(slot,inner,outer,frame,depth,t0,p,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+requires lt: order.Lt(d,p);
+ensures prefix(slot,inner,t0,p) == words.one; {
+    have u: order.Le(d,right(p)) by bounds.below_tail {n:d,t0:p};
+    finish by member {k:right(right(p))} where { hi by order.le_trans {a:d,b:right(p),
+        c:words.inc(right(right(p)))} where { bc by primes.range_end {t:right(p)}; }; };
+}
+
+lemma before_square(slot,inner,outer,frame,depth,t0,p,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+requires stop: order.Lt(t0,product.mul(slot,p,p));
+ensures order.Lt(d,p); {
+    finish by primes.factor_passed {t:words.nat(t0)} where { stop by words.clean_lt {a:t0,b:product.mul(slot,p,p)}; };
+}
+
+lemma stopped_hit(slot,inner,outer,frame,depth,t0,p)
+requires stop: order.Lt(t0,product.mul(slot,p,p));
+requires yes: composite(slot,inner,outer,t0) == words.one;
+ensures prefix(slot,inner,t0,p) == words.one; {
+    have f: primes.Composite(slot,t0,small_factor(slot,inner,outer,t0),large_factor(slot,inner,outer,t0)) by factors;
+    finish by earlier {d:small_factor(slot,inner,outer,t0),q:large_factor(slot,inner,outer,t0)} where { lt
+        by before_square {d:small_factor(slot,inner,outer,t0),q:large_factor(slot,inner,outer,t0)}; };
+}
+
+lemma cut_choice(slot,inner,outer,frame,depth,r,x,y,a,b)
+ensures order.lt(select(r,x,y),product.mul(slot,select(r,a,b),select(r,a,b))) == select(r,order.lt(x,product.mul(slot,
+    a,a)),order.lt(y,product.mul(slot,b,b))); {
+    induction r {
+        nil => {
+            have arm0: select(r,a,b) == a by compute;
+            rewrite arm0 forward at lhs;
+            have arm1: select(r,x,y) == x by compute;
+            rewrite arm1 forward at lhs;
+            have arm: select(r,order.lt(x,product.mul(slot,a,a)),order.lt(y,product.mul(slot,b,b))) == order.lt(x,
+                product.mul(slot,a,a)) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,a,b) == b by compute;
+            rewrite arm0 forward at lhs;
+            have arm1: select(r,x,y) == y by compute;
+            rewrite arm1 forward at lhs;
+            have arm: select(r,order.lt(x,product.mul(slot,a,a)),order.lt(y,product.mul(slot,b,b))) == order.lt(y,
+                product.mul(slot,b,b)) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma prefix_choice(slot,inner,outer,frame,depth,r,x,y,a,b)
+ensures prefix(slot,inner,select(r,x,y),select(r,a,b)) == select(r,prefix(slot,inner,x,a),prefix(slot,inner,y,b)); {
+    induction r {
+        nil => {
+            have arm0: select(r,a,b) == a by compute;
+            rewrite arm0 forward at lhs;
+            have arm1: select(r,x,y) == x by compute;
+            rewrite arm1 forward at lhs;
+            have arm: select(r,prefix(slot,inner,x,a),prefix(slot,inner,y,b)) == prefix(slot,inner,x,a) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,a,b) == b by compute;
+            rewrite arm0 forward at lhs;
+            have arm1: select(r,x,y) == y by compute;
+            rewrite arm1 forward at lhs;
+            have arm: select(r,prefix(slot,inner,x,a),prefix(slot,inner,y,b)) == prefix(slot,inner,y,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma prefix_positive(slot,inner,outer,frame,depth,t0,p)
+ensures select(prefix(slot,inner,t0,p),words.one,composite(slot,inner,outer,t0)) == words.one; {
+    have start: prefix(slot,inner,bounds.four,bounds.three) == words.one by member {t0:bounds.four,
+        k:right(right(bounds.three)),d:words.two,q:words.two};
+    have yes: prefix(slot,inner,select(prefix(slot,inner,t0,p),bounds.four,t0),select(prefix(slot,inner,t0,p),
+        bounds.three,p)) == words.one by {
+        rewrite prefix_choice {r:prefix(slot,inner,t0,p),x:bounds.four,y:t0,a:bounds.three,b:p} forward at lhs;
+        rewrite start forward at lhs;
+        finish by on_bit {r:trying(slot,inner,t0,right(right(p)))};
+    };
+    have u: composite(slot,inner,outer,bounds.four) == words.one by four_composite;
+    calc value {
+        from select(prefix(slot,inner,t0,p),words.one,composite(slot,inner,outer,t0));
+        == select(prefix(slot,inner,t0,p),composite(slot,inner,outer,bounds.four),composite(slot,inner,outer,t0))
+            by congr using [u];
+        == composite(slot,inner,outer,select(prefix(slot,inner,t0,p),bounds.four,t0)) by {
+        rewrite composite_choice {r:prefix(slot,inner,t0,p),x:bounds.four,y:t0} forward at rhs;
+        finish by refl;
+    };
+        == words.one by hit_sound {t0:select(prefix(slot,inner,t0,p),bounds.four,t0),k:right(right(select(prefix(slot,
+            inner,t0,p),bounds.three,p)))};
+    }
+    finish by value;
+}
+
+lemma prefix_complete(slot,inner,outer,frame,depth,t0,p)
+requires stop: order.Lt(t0,product.mul(slot,p,p));
+ensures select(composite(slot,inner,outer,t0),words.one,prefix(slot,inner,t0,p)) == words.one; {
+    have u: prefix(slot,inner,bounds.four,bounds.three) == words.one by member {t0:bounds.four,
+        k:right(right(bounds.three)),d:words.two,q:words.two};
+    have yes: composite(slot,inner,outer,select(composite(slot,inner,outer,t0),bounds.four,t0)) == words.one by {
+        rewrite composite_choice {r:composite(slot,inner,outer,t0),x:bounds.four,y:t0} forward at lhs;
+        rewrite four_composite forward at lhs;
+        finish by on_bit {r:a_factor(slot,inner,outer,t0)};
+    };
+    have lim: order.Lt(select(composite(slot,inner,outer,t0),bounds.four,t0),product.mul(slot,select(composite(slot,
+        inner,outer,t0),bounds.three,p),select(composite(slot,inner,outer,t0),bounds.three,p))) by {
+        rewrite cut_choice {r:composite(slot,inner,outer,t0),x:bounds.four,y:t0,a:bounds.three,b:p} forward at lhs;
+        have small: order.lt(bounds.four,product.mul(slot,bounds.three,bounds.three)) == nil by compute;
+        rewrite small forward at lhs;
+        rewrite stop forward at lhs;
+        finish by order.constant_select {x:composite(slot,inner,outer,t0),y:nil};
+    };
+    calc value {
+        from select(composite(slot,inner,outer,t0),words.one,prefix(slot,inner,t0,p));
+        == select(composite(slot,inner,outer,t0),prefix(slot,inner,bounds.four,bounds.three),prefix(slot,inner,t0,
+            p)) by congr using [u];
+        == prefix(slot,inner,select(composite(slot,inner,outer,t0),bounds.four,t0),select(composite(slot,inner,outer,
+            t0),bounds.three,p)) by {
+        rewrite prefix_choice {r:composite(slot,inner,outer,t0),x:bounds.four,y:t0,a:bounds.three,b:p} forward at rhs;
+        finish by refl;
+    };
+        == words.one by stopped_hit {t0:select(composite(slot,inner,outer,t0),bounds.four,t0),p:select(composite(slot,
+            inner,outer,t0),bounds.three,p)};
+    }
+    finish by value;
+}
+
+lemma prefix_exact(slot,inner,outer,frame,depth,t0,p)
+requires stop: order.Lt(t0,product.mul(slot,p,p));
+ensures prefix(slot,inner,t0,p) == composite(slot,inner,outer,t0); {
+    finish by equal_bits {x:trying(slot,inner,t0,right(right(p))),y:a_factor(slot,inner,outer,t0)} where { a
+        by prefix_positive; b by prefix_complete; };
+}
+
+// The two exits recheck the square. Between them only a nonzero
+// remainder can advance d; the guard on d excludes division by zero.
+fn decide_count(slot,c,t0,d,k) = run.guard(machine.I64NatBool(slot,product.mul(slot,d,d)),select(order.lt(t0,
+    product.mul(slot,d,d)),counting.bump(slot,t0,c,k),counting.tick(slot,t0,c,k)));
+
+lemma returned_bump(slot,inner,outer,frame,depth,n,t0,c,k)
+requires h: counting.Again(slot,inner,outer,frame,n,t0,k,words.inc(c)) && loops.Returns(counting.Answer(slot,inner,
+    outer,frame,n),counting.bump(slot,t0,c,k));
+ensures loops.Returns(counting.Answer(slot,inner,outer,frame,n),counting.bump(slot,t0,c,k)); { finish by logic; }
+
+lemma returned_tick(slot,inner,outer,frame,depth,n,t0,c,k)
+requires h: counting.Again(slot,inner,outer,frame,n,t0,k,c) && loops.Returns(counting.Answer(slot,inner,outer,frame,
+    n),counting.tick(slot,t0,c,k));
+ensures loops.Returns(counting.Answer(slot,inner,outer,frame,n),counting.tick(slot,t0,c,k)); { finish by logic; }
+
+lemma past_square(slot,inner,outer,frame,depth,n,c,t0,d,k)
+requires cap: bounds.Small(slot,n);
+requires h: Active(slot,inner,outer,frame,n,c,t0,k,words.inc(c));
+requires ready: Tested(slot,inner,t0,d);
+requires stop: order.Lt(t0,product.mul(slot,d,d));
+ensures loops.Returns(counting.Answer(slot,inner,outer,frame,n),decide_count(slot,c,t0,d,k)); {
+    have s: machine.I64Nat(slot,product.mul(slot,d,d)) by bounds.square_ok {i:d};
+    rewrite counting.guard {x:product.mul(slot,d,d),r:select(order.lt(t0,product.mul(slot,d,d)),counting.bump(slot,t0,
+        c,k),counting.tick(slot,t0,c,k))} forward at lhs;
+    have prev: trying(slot,inner,t0,right(right(d))) == nil by logic;
+    have none: composite(slot,inner,outer,t0) == nil by {
+        rewrite prefix_exact {p:d} backward at lhs;
+        rewrite prev forward at lhs;
+        finish by compute;
+    };
+    have lo: order.Le(words.two,words.nat(t0)) by {
+        rewrite words.right_le {a:words.two,b:t0} forward at lhs;
+        finish by logic;
+    };
+    have yes: counting.Prime(slot,inner,outer,t0) by auto;
+    rewrite stop forward at lhs;
+    rewrite sel0 {x:counting.bump(slot,t0,c,k),y:counting.tick(slot,t0,c,k)} forward at lhs;
+    finish by returned_bump where { h by counting.add_prime; };
+}
+
+lemma early_exit(slot,inner,outer,frame,depth,n,c,t0,d,k)
+requires cap: bounds.Small(slot,n);
+requires h: Active(slot,inner,outer,frame,n,c,t0,k,c);
+requires ready: Tested(slot,inner,t0,d);
+requires go: order.Le(product.mul(slot,d,d),t0);
+requires hit: nonzero(slot,t0,d) == nil;
+ensures loops.Returns(counting.Answer(slot,inner,outer,frame,n),decide_count(slot,c,t0,d,k)); {
+    have s: machine.I64Nat(slot,product.mul(slot,d,d)) by bounds.square_ok {i:d};
+    rewrite counting.guard {x:product.mul(slot,d,d),r:select(order.lt(t0,product.mul(slot,d,d)),counting.bump(slot,t0,
+        c,k),counting.tick(slot,t0,c,k))} forward at lhs;
+    have f: primes.Composite(slot,t0,d,product.quotient(slot,t0,d)) by found;
+    rewrite order.fail_lt {a:t0,b:product.mul(slot,d,d),x:counting.bump(slot,t0,c,k),y:counting.tick(slot,t0,c,
+        k)} forward at lhs;
+    finish by returned_tick where { h by counting.skip_value {q:product.quotient(slot,t0,d)}; };
+}
+
+fn trial_step(slot,c,t0,d,k,more) = run.guard(machine.I64NatBool(slot,product.mul(slot,d,d)),
+    select(order.le(product.mul(slot,d,d),t0),run.guard(run.neg(order.lt(nil,d)),select(nonzero(slot,t0,d),
+    decide_count(slot,c,t0,d,k),run.guard(machine.I64NatBool(slot,words.inc(d)),loops.resume_at(more,Trial(c,t0,
+    words.inc(d)))))),decide_count(slot,c,t0,d,k)));
+
+lemma progress_join(slot,inner,outer,frame,depth,n,t0,d,r)
+requires ready: Tested(slot,inner,t0,words.inc(d));
+requires rank: order.Lt(bounds.left(n,words.inc(d)),bounds.left(n,d));
+requires ok: loops.Returns(counting.Answer(slot,inner,outer,frame,n),r);
+ensures Tested(slot,inner,t0,words.inc(d)) && order.Lt(bounds.left(n,words.inc(d)),bounds.left(n,d))
+    && loops.Returns(counting.Answer(slot,inner,outer,frame,n),r); { finish by logic; }
+
+lemma trial_progress(slot,inner,outer,frame,depth,n,c,t0,d,k,more,x)
+requires cap: bounds.Small(slot,n);
+requires h: Active(slot,inner,outer,frame,n,c,t0,k,x);
+requires ready: Tested(slot,inner,t0,d);
+requires go: order.Le(product.mul(slot,d,d),t0);
+requires miss: nonzero(slot,t0,d) == words.one;
+requires again: loops.Returns(counting.Answer(slot,inner,outer,frame,n),loops.resume_at(more,Trial(c,t0,words.inc(d))));
+ensures Tested(slot,inner,t0,words.inc(d)) && order.Lt(bounds.left(n,words.inc(d)),bounds.left(n,d))
+    && loops.Returns(counting.Answer(slot,inner,outer,frame,n),trial_step(slot,c,t0,d,k,more)); {
+    have u: order.Le(d,t0) by order.le_trans {a:d,b:product.mul(slot,d,d),c:t0} where { ab by primes.square_lower; };
+    have low: order.Le(d,n) by order.le_trans {a:d,b:t0,c:n};
+    have small: bounds.Small(slot,d) by bounds.smaller {i:d};
+    have keep: Tested(slot,inner,t0,words.inc(d)) by next_test;
+    have rank: order.Lt(bounds.left(n,words.inc(d)),bounds.left(n,d)) by bounds.decreases {i:d,j:words.inc(d)}
+        where { step by bounds.next_lt {i:d}; };
+    have a: machine.I64Nat(slot,product.mul(slot,d,d)) by bounds.square_ok {i:d};
+    have b: machine.I64Nat(slot,words.inc(d)) by bounds.increment_ok {i:d};
+    have nz: order.Lt(nil,d) by order.weaken {a:words.one,b:d};
+    have run_step: trial_step(slot,c,t0,d,k,more) == loops.resume_at(more,Trial(c,t0,words.inc(d))) by {
+        rewrite counting.guard {x:words.inc(d),r:loops.resume_at(more,Trial(c,t0,words.inc(d)))} forward at lhs;
+        rewrite counting.guard {x:product.mul(slot,d,d),r:select(order.le(product.mul(slot,d,d),t0),
+            run.guard(run.neg(order.lt(nil,d)),select(nonzero(slot,t0,d),decide_count(slot,c,t0,d,k),
+            loops.resume_at(more,Trial(c,t0,words.inc(d))))),decide_count(slot,c,t0,d,k))} forward at lhs;
+        rewrite go forward at lhs;
+        rewrite nz forward at lhs;
+        rewrite miss forward at lhs;
+        finish by compute;
+    };
+    rewrite run_step forward at goal;
+    finish by progress_join {r:loops.resume_at(more,Trial(c,t0,words.inc(d)))};
+}
