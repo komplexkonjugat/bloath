@@ -8,6 +8,8 @@ import unsigned
 import machine
 import loops
 import run
+import sequences
+import capacity
 
 fn State(i,total) = fork(i,total);
 pred Inv(x,s) = order.Le(left(s),x) && right(s) == words.plus(left(s),left(s));
@@ -137,11 +139,91 @@ ensures step(slot,x,visits(k),more) == more && next(visits(k)) == visits(words.i
     finish by compute;
 }
 
-fn execute(slot,x,k) = run.guard(machine.I64NatBool(slot,x),
-    guarded(slot,visits(k),step(slot,x,visits(k),run.fault)));
+// Replay the two guards on every update, including the first one.
+// The exit test uses the state after those updates and a final visit.
+let passed = run.returned(nil);
+fn check_at(limit,s,t) = run.guard(run.neg(order.le(left(s),limit)),run.guard(run.neg(order.le(right(s),limit)),t));
+fn prefix(slot,inner,limit,k) = fold(k,passed,t,check_at(limit,visits(left(t)),right(right(t))));
+fn checks(slot,inner,k) = prefix(slot,inner,capacity.capacity(slot,machine.width(slot)),k);
+fn outside(slot,k) = order.le(k,spec.million(slot));
+lemma extend_checks(slot,inner,outer,limit,x,k) ensures prefix(slot,inner,limit,fork(x,k)) ==
+    check_at(limit,visits(fork(x,k)),prefix(slot,inner,limit,k)); {
+    have a: left(fork(fork(x,k),fork(prefix(slot,inner,limit,x),prefix(slot,inner,limit,k)))) == fork(x,k) by compute;
+    have b: right(right(fork(fork(x,k),fork(prefix(slot,inner,limit,x),prefix(slot,inner,limit,k))))) ==
+        prefix(slot,inner,limit,k) by compute;
+    calc step_checks {
+        from prefix(slot,inner,limit,fork(x,k));
+        == check_at(limit,visits(left(fork(fork(x,k),fork(prefix(slot,inner,limit,x),prefix(slot,inner,limit,k))))),
+            right(right(fork(fork(x,k),fork(prefix(slot,inner,limit,x),prefix(slot,inner,limit,k)))))) by compute;
+        == check_at(limit,visits(fork(x,k)),prefix(slot,inner,limit,k)) by congr using [a,b];
+    }
+    finish by step_checks;
+}
+lemma guard_active(slot,inner,c,k,t)
+ensures select(c,guarded(slot,visits(k),t),passed) ==
+    select(c,guarded(slot,visits(select(c,k,nil)),t),passed); {
+    induction c {
+        nil => {
+            have ok: select(nil,k,nil) == k by compute;
+            rewrite ok forward at rhs;
+            finish by refl;
+        }
+        fork(u,v) => { finish by compute; }
+    }
+}
+lemma check_one(slot,inner,k,t)
+ensures select(outside(slot,k),guarded(slot,visits(k),t),passed) == select(outside(slot,k),t,passed); {
+    have h: divide.small(slot,divide.active(slot,k)) by divide.domain {n:k};
+    have ok: Inv(divide.active(slot,k),visits(divide.active(slot,k))) by
+        reached {x:divide.active(slot,k),k:divide.active(slot,k)}
+            where { bound by order.le_refl {a:divide.active(slot,k)}; };
+    rewrite guard_active {c:outside(slot,k)} forward at lhs;
+    rewrite safe {x:divide.active(slot,k),s:visits(divide.active(slot,k))} forward at lhs;
+    finish by refl;
+}
+lemma tail(c) ensures select(c,right(c),nil) == nil; {
+    induction c {
+        nil => { finish by compute; }
+        fork(u,v) => { finish by compute; }
+    }
+}
+lemma short(slot,inner,x,k) ensures select(outside(slot,fork(x,k)),outside(slot,k),nil) == nil; {
+    have a: right(fork(x,k)) == k by compute;
+    have b: outside(slot,k) == right(outside(slot,fork(x,k))) by {
+        rewrite order.drop_tail {a:fork(x,k),b:spec.million(slot)} backward at rhs;
+        rewrite a forward at rhs;
+        finish by refl;
+    };
+    rewrite b forward at lhs;
+    finish by tail {c:outside(slot,fork(x,k))};
+}
+lemma all_checks(slot,inner,outer,k)
+ensures select(outside(slot,k),checks(slot,inner,k),passed) == passed; {
+    induction k {
+        nil => {
+            have first: checks(slot,inner,nil) == passed by compute;
+            rewrite first forward at lhs;
+            finish by order.constant_select {x:outside(slot,nil),y:passed};
+        }
+        fork(x,r) => {
+            rewrite extend_checks {limit:capacity.capacity(slot,machine.width(slot)),k:r} forward at lhs;
+            rewrite check_one {t:checks(slot,inner,r)} forward at lhs;
+            finish by sequences.propagate {d:outside(slot,k),t:outside(slot,r),u:checks(slot,inner,r),v:passed}
+                where { lower by short {k:r}; };
+        }
+    }
+}
+lemma passed_checks(slot,inner,outer,x) requires h: divide.small(slot,x);
+ensures checks(slot,inner,x) == passed; {
+    rewrite all_checks {k:x} backward at rhs;
+    rewrite bounds.admitted forward at rhs;
+    finish by compute;
+}
+fn execute(slot,inner,x,k) = run.guard(machine.I64NatBool(slot,x),
+    run.guard(run.normal(checks(slot,inner,k)),step(slot,x,visits(k),run.fault)));
 lemma finish_loop(slot,inner,outer,frame,x) requires h: divide.small(slot,x);
 ensures loops.Terminates(spec.D(slot,x),loops.equal_to(spec.S(slot,x)),
-    loops.trace(words.inc(x),execute(slot,x,x))); {
+    loops.trace(words.inc(x),execute(slot,inner,x,x))); {
     have inv: Inv(x,visits(x)) by reached {k:x} where { bound by order.le_refl {a:x}; };
     have done: order.Le(x,left(visits(x))) by {
         have a: left(position(x)) == words.nat(x) by compute;
@@ -150,9 +232,9 @@ ensures loops.Terminates(spec.D(slot,x),loops.equal_to(spec.S(slot,x)),
         rewrite words.right_le {a:x,b:x} forward at lhs;
         finish by order.le_refl {a:x};
     };
-    finish by divide.terminate {n:x,k:words.inc(x),t:execute(slot,x,x)} where {
+    finish by divide.terminate {n:x,k:words.inc(x),t:execute(slot,inner,x,x)} where {
         eq by {
-            rewrite safe {s:visits(x),t:step(slot,x,visits(x),run.fault)} forward at lhs;
+            rewrite passed_checks forward at lhs;
             rewrite stop {s:visits(x),more:run.fault} forward at lhs;
             rewrite bounds.input_ok forward at lhs;
             finish by compute;
