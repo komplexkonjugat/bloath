@@ -27,8 +27,8 @@ pub enum NativeGoal {
     First(Program)
 }
 
-fn native_trace(p: Program) -> Trace fails { Problem } {
-    let t = trace(p)?
+fn native_trace(p: Program, library: bool = false) -> Trace fails { Problem } {
+    let t = trace(p,library)?
     let cert = t.certificate
     if cert.subject != p.key || t.views || (cert.owned && !t.flags()) || cert.recursion is .Some ||
        cert.cuts.len() > 1 || cert.steps.len() != cert.cuts.len() || t.result_signed ||
