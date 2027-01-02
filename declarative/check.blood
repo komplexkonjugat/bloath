@@ -181,6 +181,12 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
             }
         }
         scope.sites = role.sites.clone()
+        if c.linked is .Some(ob) {
+            for (name,condition) in ob.conditions {
+                if scope.lookup(name) is .Some { fail problem(a.role.at,"name","duplicate entry condition") }
+                c.extend(mut scope,name,name,condition)
+            }
+        }
         for h in role.premises {
             if scope.lookup(h.name) is .Some { fail problem(a.role.at,"name","duplicate role hypothesis") }
             let v = c.d.expression(scope.env,h.text,.Some(.Bool))?

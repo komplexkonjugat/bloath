@@ -139,6 +139,6 @@ pub fn NativeGoal.replay(g: NativeGoal, artifact: oath.declarative.Artifact, for
                          budget: u64 = oath_kernel.WORK_CAP) -> oath.declarative.StrictVerdict {
     let l = g.lower() ?? return .Unknown
     let statement = l.statement() ?? return .Unknown
-    if !statement.replay(l.subject,budget,artifact,format) { return .Unknown }
+    if !statement.replay_linked(l.subject,budget,artifact,format) { return .Unknown }
     .Proved(artifact.clone())
 }

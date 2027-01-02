@@ -6,6 +6,9 @@ pub enum Fragment { Scan(u64), Scalar, Shift(Shift), Midpoint(u64), Typed }
 
 pub struct Obligation {
     pub root: u32
+    // Recovered entry conditions, in order. Discharge every one in the
+    // public sequent, even if the attachment did not use it.
+    pub conditions: Vec<(str,u32)> = []
     pub summary: Option<u32> = .None
     pub thresholds: Option<Thresholds> = .None
     pub fragment: Fragment
@@ -27,6 +30,10 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
     if role.name != "entry" || role.premises.len() != 0 || role.params.len() > 8 { return .None }
     let claim = l.obligation.root
     if claim.to_u64() >= l.dag.nodes.len() { return .None }
+    let conditions = l.obligation.conditions
+    for i in 0..conditions.len() {
+        claim = l.dag.add(.Implies(conditions[conditions.len()-1-i].1,claim))
+    }
     for j in 0..role.params.len() {
         claim = l.dag.add(.All(claim,(role.params.len()-1-j).to_u16()))
     }
@@ -48,6 +55,35 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
     .Some(move plan.statement)
 }
 
+// A law used by an attachment adds a closed proof graph. The planner
+// emits domain, observation and identity first, before any grant rows.
+// Match every local row in this consumer prefix, including all binders.
+// The job encoder checks dictionary reuse and strictly earlier grant
+// sources; Statement.job rejects external grants anywhere in the graph.
+pub fn Statement.linked(s: Statement, bytes: [u8]) -> bool {
+    let expected = s.encode() ?? return false
+    if expected.view_of() == bytes { return true }
+    if s.modules.len() != 1 || s.modules[0].frames.len() != 1 { return false }
+    let root = s.modules[0].frames[0]
+    let graph = decode_statement(bytes) ?? return false
+    if graph.expected != s.expected || root.grants.len() != 0 { return false }
+    let last = graph.modules[graph.modules.len()-1]
+    let actual = last.frames[last.frames.len()-1]
+    if actual.domain != root.domain || actual.observation != root.observation ||
+       actual.subject != root.subject || actual.nodes.len() < root.nodes.len() ||
+       actual.grants.len() == 0 { return false }
+    for i in 0..root.nodes.len() {
+        if actual.nodes[i].row != root.nodes[i].row { return false }
+    }
+    true
+}
+
+pub fn Statement.replay_linked(s: Statement, actual: oath_kernel.Subject, budget: u64,
+                               artifact: Artifact, format: Format) -> bool {
+    let bytes = artifact.statements.view_of()
+    s.linked(bytes) && replay_pinned(bytes,actual,budget,artifact.evidence.view_of(),format)
+}
+
 pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64, file: Option<str> = .None,
                     focus: Option<str> = .None, sources: Sources = Sources {}, deterministic: bool = false,
                     search_limit: u64 = oath_kernel.WORK_CAP)
@@ -58,7 +94,7 @@ pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64, file
                        file: file.clone(), focus: focus.clone(), sources: sources.clone(), deterministic, search_limit }
     let result = check_in(source,r,move l.dag,.Some(move l.obligation))?
     result.mode = move l.mode
-    if result.verdict is .Proved(a) && !statement.replay(l.subject,budget,a,format) {
+    if result.verdict is .Proved(a) && !statement.replay_linked(l.subject,budget,a,format) {
         result.verdict = .Unknown
         result.bill = .None
     }

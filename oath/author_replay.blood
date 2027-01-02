@@ -40,8 +40,10 @@ fn AuthorInput.replay(a: AuthorInput, sources: oath.declarative.Sources, move by
     let actual = if a.goal is .Some(g) {
         let job = g.lower()?
         let consumer = job.statement() ?? fail bad
-        statements = consumer.encode() ?? fail bad
-        if snapshot.verdict is .Proved(closed) && statements != closed.statements { fail bad }
+        if snapshot.verdict is .Proved(closed) {
+            if !consumer.linked(closed.statements.view_of()) { fail bad }
+            statements = closed.statements.clone()
+        } else { statements = consumer.encode() ?? fail bad }
         if !a.authored {
             snapshot.mode = move job.mode
             snapshot.revision = sha(statements.view_of())
