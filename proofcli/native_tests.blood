@@ -40,6 +40,14 @@ test "native utilization search ranks exact conclusions and one missing premise 
     local.text = local.text.replace("import order","").replace("order.Le(busy,fork(nil,busy))","busy == busy")
     let next = oath.declarative.check(local,req)?
     let more = next.discover(next.goals[0].id,local,req.sources)?
-    assert more.any(|m| m.name == "order.constant_select" && m.requires_import == .Some("order") &&
-        m.patch.edits.len() == 2 && m.patch.rev == next.revision && m.cost_preview.modules == 3)
+    let hit = for m in more { if m.name == "order.constant_select" { break m } } else { fail std.Malformed { at: 1 } }
+    assert hit.requires_import == .Some("order") && hit.patch.edits.len() == 2 &&
+        hit.patch.rev == next.revision && hit.cost_preview.modules == 3
+    for (a,b,insert) in hit.patch.edits { local.text = "${local.text[..a]}$insert${local.text[b..]}" }
+    let applied = oath.declarative.check(local,req)?
+    assert applied.goals[applied.goals.len()-2].status == .Proved
+    local.text = "import order\nlemma elapsed(busy) ensures order.Le(busy,busy); { finish by ?; }"
+    let unbound = oath.declarative.check(local,req)?
+    let id = unbound.goals[unbound.goals.len()-1].id
+    assert !unbound.discover(id,local,req.sources)?.any(|h| h.method.contains("slot: nil"))
 }

@@ -107,7 +107,13 @@ priv fn suggest_lemma(g: Goal, rev: str, lib: Library, env: Vec<Binding>, root: 
             let _ = lib.typed(unit,mut d,bindings,i,.Some(sort)) ?? return .None
             f.describe(i)
         } else if binding(env,key) is .Some(b) && b.data.sort == sort { key.clone() }
-        else if sort == .Tree && key is "slot" | "inner" { "nil" }
+        else if sort == .Tree && key is "slot" | "inner" {
+            // A spare parameter can affect the literal binder chosen in a
+            // fold or quantifier. Do not invent a slot in such a claim.
+            let _ = lib.typed(unit,mut d,bindings,root,.Some(.Bool)) ?? return .None
+            if d.nodes.any(|n| n.op is 6 | 13 | 14) { return .None }
+            "nil"
+        }
         else { return .None }
         fields.push("$key: $text")
         values.insert(key.clone(),text)
