@@ -24,7 +24,7 @@ fn Boundary.invoke(mut b: Boundary, p: Program, move frame: Frame, callee: u32, 
         let param = f.params[i]
         let value = match args[i] {
             .ByValue { reg, convention: .Read } => read(frame.regs,reg)?
-            .ByPlace { place, convention: .Read } => b.load(frame,place,mut checks)?
+            .ByPlace { place, convention: .Read } => b.load(m,frame,place,mut checks)?
             _ => fail bad
         }
         // Type indices here belong to the same relocated module, including

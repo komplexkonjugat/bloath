@@ -1,0 +1,100 @@
+namespace oath
+
+// Coobyk/bzapfast blood/src/aac_decode.blood:1608, table_entry, and
+// Kyza/blxl jxl/encode/modular.blood:190, mod_u32_at. Retain the same
+// table operation for the byte and wide-word cases.
+@timeout(secs: 120)
+test "native storage bounds word and byte table reads on every return path" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "aac.table_entry"
+    for ty in ["u8","u32","u64"] {
+        let header = "namespace aac
+            @oath priv fn table_entry(table: [$ty], index: u64) -> $ty"
+        let text = "$header { if index < table.len() { return table[index] }; 0 }"
+        let p = boundary_program(text,name)?
+        let q = boundary_program("$header { if index >= table.len() { 0 } else { table[index] } }",name)?
+        let a = boundary_receipt(p,q,"table_$ty")?
+        let bad = boundary_program(text.replace("index <","index <="),name)?
+        refuse_boundary(p,bad,a)?
+        refuse_goal(.Contract(bad.clone()),a)?
+        let extra = boundary_program("$text
+            fn unused(table: [$ty]) -> $ty { table[table.len()] }",name)?
+        assert extra.bir == p.bir && extra.key == p.key
+    }
+}
+
+// jimmystridh/agent-fx-blood pkg/code/natives.blood:48, is_kind_of.
+// Project the native type table to integer kind IDs for the equality arm.
+@timeout(secs: 120)
+test "native storage shares De Morgan bounds across short circuit and early exits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "code.is_kind_of"
+    let header = "namespace code
+        @oath fn is_kind_of(ids: [u32], a: u64, b: u64) -> bool"
+    let text = "$header {
+        if a >= ids.len() || b >= ids.len() { return false }
+        ids[a] == ids[b]
+    }"
+    let p = boundary_program(text,name)?
+    let q = boundary_program("$header { b < ids.len() && a < ids.len() && ids[a] == ids[b] }",name)?
+    let a = boundary_receipt(p,q,"demorgan")?
+    let broken = boundary_program(text.replace("||","&&"),name)?
+    refuse_goal(.Contract(broken.clone()),a)?
+    refuse_boundary(p,broken,a)?
+}
+
+// G-man3207/Hemoglobin engine/font/read.blood:23, part, with the
+// half-open endpoints supplied by the caller instead of clamped.
+@timeout(secs: 120)
+test "native storage checks both subview endpoints and preserves their exact difference" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "font.part"
+    let header = "namespace font
+        @oath fn part(d: [u8], lo: u64, hi: u64) -> u64"
+    let domain = "requires lo <= hi && hi <= d.len()"
+    let body = "{ let bytes = d[lo..hi]; bytes.len() }"
+    let p = boundary_program("$header $domain $body",name)?
+    let q = boundary_program("$header $domain { hi - lo }",name)?
+    let a = boundary_receipt(p,q,"subslice")?
+    for weakened in ["requires hi <= d.len()","requires lo <= hi"] {
+        let bad = boundary_program("$header $weakened $body",name)?
+        refuse_goal(.Contract(bad.clone()),a)?
+        refuse_boundary(p,bad,a)?
+    }
+}
+
+// jimmystridh/agent-fx-blood pkg/code/show.blood:189, byte_or_none.
+@timeout(secs: 120)
+test "native storage checks string byte indices against byte length" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "code.byte_or_none"
+    let header = "namespace code
+        @oath fn byte_or_none(s: str, i: u64) -> u8"
+    let text = "$header { if i < s.len() { s.byte(i) } else { 0 } }"
+    let p = boundary_program(text,name)?
+    let q = boundary_program("$header { if i >= s.len() { return 0 }; s.byte(i) }",name)?
+    let a = boundary_receipt(p,q,"str_byte")?
+    refuse_goal(.Contract(boundary_program(text.replace("i <","i <="),name)?),a)?
+}
+
+// Coobyk/bzapfast widgets_extra.blood:134, rtl_prefix: size the retained
+// prefix before adding the ellipsis. Byte bounds alone are insufficient.
+@timeout(secs: 120)
+test "native storage checks UTF-8 boundaries before slicing a string" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "widgets.rtl_prefix"
+    let header = "namespace widgets
+        @oath fn rtl_prefix(single: str, end: u64) -> u64"
+    let domain = "requires end < single.len() && (single.byte(end) & 192) != 128"
+    let body = "{ single[0..end].len() }"
+    let p = boundary_program("$header $domain $body",name)?
+    let q = boundary_program("$header $domain { end }",name)?
+    let a = boundary_receipt(p,q,"str_prefix")?
+    let bad = boundary_program("$header requires end < single.len() $body",name)?
+    refuse_goal(.Contract(move bad),a)?
+}

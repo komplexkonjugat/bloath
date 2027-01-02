@@ -12,6 +12,8 @@ priv struct Head {
 
 priv struct ExitProof {
     whole: bool = true
+    factor: bool = true
+    factored: bool = false
     covers: Map<u32,u16> = Map.new()
     heads: Map<(u32,u32),Head> = Map.new()
     facts: Map<(u32,u32,u32),u16> = Map.new()
@@ -83,7 +85,8 @@ priv fn ExitProof.step(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Op
         same.split = .Some(x)
         // A normalized comparison is itself a bit, regardless of how
         // many digits feed it. Share its proved cases across both paths.
-        if p.whole && c.d.guards.contains(x) { return .Some(same) }
+        // A selected storage bit needs no case analysis on its address.
+        if p.whole && (c.d.guards.contains(x) || c.node(n.a).op is 3 | 4) { return .Some(same) }
     }
     let guard = p.head(mut c,ctx,n.a) ?? return .None
     if !(c.node(guard.value).op is 0 | 2) {
@@ -111,10 +114,11 @@ priv fn ExitProof.compare(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32, y:
         let left = p.compare(mut c,ctx,l.a,r.a) ?? return .None
         let right = p.compare(mut c,ctx,l.b,r.b) ?? return .None
         c.pair_eq(left,right)
-    } else if p.whole && l.op == 5 && r.op == 5 && l.a == r.a && (l.b == r.b || l.c == r.c) {
+    } else if p.factor && l.op == 5 && r.op == 5 && l.a == r.a && (l.b == r.b || l.c == r.c) {
         // Identical fast path: prove the delta once and put it back
         // under the common selector by congruence. A delta which needs
         // the branch hypothesis is handled by the case pass below.
+        p.factored = true
         let v = c.d.add(.Var(63))
         let low = l.c == r.c
         let i = if low { p.compare(mut c,ctx,l.b,r.b) ?? return .None }
@@ -149,13 +153,18 @@ fn Checker.exits(mut c: Checker, claim: u32) -> Option<u16> {
     let top = c.d.add(.Top)
     let start = c.s.proof.facts.len()
     let size = c.d.nodes.len()
-    let proof = ExitProof {}
-    if proof.compare(mut c,top,eq.a,eq.b) is .Some(i) { return .Some(i) }
-    // Two different comparisons can be correlated. Refine them into
-    // digit cases, retaining the work already charged to this search.
-    c.s.proof.facts.truncate(start)
-    c.s.normal = Map.new()
-    c.d.rewind(size)
-    let refined = ExitProof { whole: false }
+    let factor = true
+    loop {
+        let proof = ExitProof { factor }
+        if proof.compare(mut c,top,eq.a,eq.b) is .Some(i) { return .Some(i) }
+        // Try the shared cases with their full path hypotheses before
+        // refining correlated comparisons into individual digits.
+        c.s.proof.facts.truncate(start)
+        c.s.normal = Map.new()
+        c.d.rewind(size)
+        if !proof.factored { break }
+        factor = false
+    }
+    let refined = ExitProof { whole: false, factor: false }
     refined.compare(mut c,top,eq.a,eq.b)
 }

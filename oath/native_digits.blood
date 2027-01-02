@@ -18,6 +18,7 @@ fn Boundary.flip(mut b: Boundary, x: u32) -> u32 {
 }
 
 priv fn Boundary.diff(mut b: Boundary, x: u32, y: u32) -> u32 {
+    if x == y { return b.bit(false) }
     if y == b.bit(false) { return x }
     if y == b.bit(true) { return b.flip(x) }
     let inv = b.flip(y)
@@ -143,6 +144,11 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
         }
         .Eq | .Ne => {
             let equal = b.same(x,y)
+            // A short-circuit return can branch on this comparison where
+            // a direct return carries it as a single boolean payload.
+            if n > 1 && x.any(|v| v != z && v != o) && y.any(|v| v != z && v != o) {
+                equal = b.d.guard(equal)
+            }
             out.push(if op is .Eq { equal } else { b.flip(equal) })
         }
         .Lt | .Le | .Gt | .Ge => {

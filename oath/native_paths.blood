@@ -256,6 +256,12 @@ priv fn Boundary.encode_values(mut b: Boundary) -> Vec<u32> {
         let tree = match v.data {
             .Raw(raw) => if b.expanded.get_view(raw) is .Some(bits) { b.d.pack(bits) } else { raw }
             .Digits(bits) => b.d.pack(bits)
+            .Window(w) => {
+                let offset = b.d.pack(w.base)
+                let length = b.d.pack(w.length)
+                let address = b.d.add(.Fork(w.storage,offset))
+                b.d.add(.Fork(address,length))
+            }
             .Product(fields) => b.d.pack([trees[i] for i in fields])
             .Tagged { bits, arms } => {
                 let tag = b.d.pack(bits)

@@ -40,7 +40,7 @@ priv fn Boundary.payload(mut b: Boundary, base: u64, tag: u32, index: u64, mut c
     id
 }
 
-fn Boundary.load(mut b: Boundary, frame: Frame, place: compiler.BirPlace, mut checks: Vec<NativeGuard>)
+fn Boundary.load(mut b: Boundary, m: compiler.BirModule, frame: Frame, place: compiler.BirPlace, mut checks: Vec<NativeGuard>)
     -> u64 fails { Problem }
 {
     let id = read(frame.slots,place.root)?
@@ -54,6 +54,18 @@ fn Boundary.load(mut b: Boundary, frame: Frame, place: compiler.BirPlace, mut ch
             .Variant { variant_idx, field_idx, field_ty } => {
                 id = b.payload(id,variant_idx,field_idx,mut checks)?
                 field_ty
+            }
+            .Index { index, elem_ty, bounds } => {
+                let base = b.values[id].ty
+                if m.types[base.to_u64()] != (compiler.BirTypeNode.Slice { elem: elem_ty }) { fail bad }
+                id = b.indexed(m,frame,id,index,elem_ty,bounds,mut checks)?
+                elem_ty
+            }
+            .Deref { elem_ty, mutable: false } => {
+                if m.types[b.values[id].ty.to_u64()] != (compiler.BirTypeNode.View { elem: elem_ty }) { fail bad }
+                let w = b.window(id)?
+                id = b.value(elem_ty,.Window(move w))?
+                elem_ty
             }
             _ => fail bad
         }
@@ -122,9 +134,19 @@ fn Boundary.instruction(mut b: Boundary, m: compiler.BirModule, mut frame: Frame
             let .Some(.Read { dst: d, access: .Root { at }, .. } | .Copy { dst: d, access: .Root { at } }) =
                 inst.ownership else { fail bad }
             if d != dst || at != place { fail bad }
-            b.load(frame,place,mut checks)?
+            b.load(m,frame,place,mut checks)?
         }
         _ if inst.ownership is .Some => fail bad
+        .SliceLen { place, .. } => {
+            let view = b.load(m,frame,place,mut checks)?
+            if !(m.types[b.values[view].ty.to_u64()] is .Slice) { fail bad }
+            b.extent(m,view,ty)?
+        }
+        .StrLen { src, .. } => b.extent(m,read(frame.regs,src)?,ty)?
+        .StrByte { src, index, bounds, .. } => {
+            b.indexed(m,frame,read(frame.regs,src)?,index,ty,bounds,mut checks)?
+        }
+        .SliceSub | .StrSlice => b.subslice(m,frame,inst.op,ty,mut checks)?
         .MakeStruct { struct_hash, fields, .. } => {
             if m.types[ty.to_u64()] != (compiler.BirTypeNode.Struct { def: struct_hash }) { fail bad }
             let ids = b.fields(frame,product_types(m,ty)?,fields)?
