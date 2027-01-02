@@ -1,23 +1,38 @@
-import machine
+import bounds
+import million
+import loops
 
-def D(n: Nat) -> Bool { le(n,10000000) }
-
-// For t = k+1, the k values 2..t are exactly the allowed factors.
-// The two inner folds compute an existential over all ordered pairs.
-def pi(n: Nat) -> Nat {
-    induction n {
-        Zero => 0
-        Succ(k,total) =>
-            let composite: Bool = induction k {
-                Zero => False
-                Succ(i,seen) =>
-                    let row: Bool = induction k {
-                        Zero => False
-                        Succ(j,found) =>
-                            Choose(Bool,same(Succ(k),Succ(Succ(i))*Succ(Succ(j))),True,found)
-                    };
-                    Choose(Bool,row,True,seen)
-            };
-            Choose(Nat,both(le(2,Succ(k)),neg(composite)),Succ(total),total)
-    }
+// Count composite witnesses by ordered factor pairs, independently
+// of the division and byte operations used by the implementations.
+fn D(slot,n) = bounds.neg(bounds.le(n,bounds.limit(slot)));
+pred InRange(slot,n) = bounds.Small(slot,n);
+fn pi(slot,inner,outer,frame,n) = million.pi(slot,inner,outer,frame,n);
+let six = million.six;
+let nine = bounds.inc(bounds.eight);
+lemma admitted(slot,inner) ensures bounds.Small(slot,six); {
+    finish by million.small_domain {n:six} where { h by million.six_fits; };
+}
+lemma domain(slot,inner) ensures D(slot,six) == bounds.one; {
+    rewrite admitted forward at lhs;
+    finish by compute;
+}
+pred Live(slot,r) = loops.Live(D(slot,six),r);
+lemma live(slot,inner,outer,frame,r)
+requires ok: loops.Finite(loops.equal_to(pi(slot,inner,outer,frame,six)),r);
+ensures Live(slot,r); {
+    rewrite domain forward at goal;
+    finish by loops.loop_live {d:bounds.one,p:loops.equal_to(pi(slot,inner,outer,frame,six))}
+        where { ok by { rewrite ok forward at lhs; finish by compute; }; };
+}
+lemma mask_input(slot,inner) ensures D(slot,nine) == bounds.one; {
+    have a: bounds.Le(bounds.eight,bounds.bytes(slot)) by million.times_five {x:million.block(slot)}
+        where { h by million.block_size; };
+    have pos: bounds.Lt(nil,bounds.bytes(slot)) by bounds.le_trans {a:bounds.one,b:bounds.eight,c:bounds.bytes(slot)};
+    have b: bounds.Le(bounds.sixteen,bounds.limit(slot)) by {
+        rewrite bounds.mul_comm {a:bounds.sixteen,b:bounds.bytes(slot)} forward at lhs;
+        finish by million.larger {x:bounds.sixteen,m:bounds.bytes(slot)};
+    };
+    have h: bounds.Small(slot,nine) by bounds.le_trans {a:nine,b:bounds.sixteen,c:bounds.limit(slot)};
+    rewrite h forward at lhs;
+    finish by compute;
 }

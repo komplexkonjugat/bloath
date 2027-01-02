@@ -1,0 +1,7 @@
+lemma entry(slot,inner,outer,frame,depth,index,marker,n) requires h: spec.InRange(slot,n);
+ensures counting.Finite(slot,inner,outer,frame,n,
+    odd_loop.packed_run(slot,inner,outer,frame,depth,index,n,counting.packed_visits(slot,n)));
+
+lemma live(slot,inner,outer,frame,depth,index,marker)
+ensures spec.Live(slot,odd_loop.packed_run(slot,inner,outer,frame,depth,index,spec.six,
+    counting.packed_visits(slot,spec.six)));

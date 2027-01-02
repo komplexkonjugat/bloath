@@ -1,5 +1,6 @@
 import spec
 import small
+import bounds
 
-attach domain := num_le(9,10000000)
-attach expected := trans(same_count(9),nine_count)
+attach domain { finish by spec.mask_input; }
+attach expected { finish by small.nine_count; }

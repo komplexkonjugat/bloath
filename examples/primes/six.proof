@@ -1,5 +1,6 @@
-import spec
+import million
+import small
+import bounds
 
-// At this small point, conversion checks the full reference directly.
-attach domain := num_le(6,1000000)
-attach expected := refl
+attach domain { finish by million.domain; }
+attach expected { finish by small.six_count; }
