@@ -129,6 +129,69 @@ private def checkWasmReplay (generic : Array String) : IO Unit := do
         "sidecar","cache"].all (fun n => generic.contains s!"Refusal.wasm_replay_{n}") do
     throw (IO.userError "incomplete Wasm consumer replay or substitution controls")
 
+-- Require the public roots independently of the printed selection and
+-- its fingerprints. Include the helper results used to derive adequacy.
+private def checkNative (names : Array String) : IO Unit := do
+  let target := ["binding","substituted","wrong_subject","short_budget_refused",
+    "residual_refused","replayed"]
+  let groups : List (String × List String) := [
+    ("Native",["NativeStatement.job_subject","decodeNativeOKS1_canonical",
+      "replayNativeOKP1_exact_binding","replayNativeOKC1_exact_binding","ExactBinding.accepted",
+      "native_okp1_consumer_sound","native_okc1_consumer_sound","native_okp1_wrong_subject",
+      "native_okc1_wrong_subject","native_okp1_residual_refused","native_okc1_residual_refused",
+      "native_okp1_short_budget_refused","native_okc1_short_budget_refused","non_native_header_refused",
+      "legacy_oms1_refused","legacy_oks1_refused","expand_unique","decodeNativeOKP1_unique",
+      "refuse","short_graph_refused"]),
+    ("Expressiveness.Witness",["checked","sound"]),
+    ("Expressiveness.Collections",["elements_encode","encode_elements","elements_join","length_unary",
+      "size_exact","indexed_iff","join_indexed","drop_zero","drop_prefix","drop_next","dropTree_exact",
+      "nth_iff","nth_zero","nth_succ","bounds","nth_ext","replay","write_head","update_bounds",
+      "update_spec","slice_length","nth_drop","nth_take","nth_slice","slice_frame","slice_update"]),
+    ("Expressiveness.Continuations",["replay","spine_induction","decode_encode"]),
+    ("Expressiveness.Continuations.Machine",["invariant_preserved","step","base","advance","bounded",
+      "termination","exit_agreement","every_exit","equal_runs"]),
+    ("Expressiveness.GenericRel",["replay","covered","adequate","accepted","compose_intro",
+      "domain_compose","image_compose","functional_compose","graph_functional","graph_compose","advance"]),
+    ("Expressiveness.Paths",["replay","projections","transport","based_point","contraction","apd","pair_path"]),
+    ("Expressiveness.Permutation",["replay","bump_succ","bump_comm","tally_cons","count_cons","tally_exact",
+      "multiplicity_iff","refl","symm","trans","cons_iff","swap","eliminate","universal","permutation_total",
+      "permutation_length","permutation_count","insert_perm","insertion_perm","insertion_count","merge_count",
+      "push_count","merge_sort_count","merge_sort_perm"]),
+    ("Adequacy",["native_checked_bounded","checked_contract_on","native_checked_contract",
+      "native_checked_source","native_refuse_root","native_refuse_denied","native_refuse_fault",
+      "native_refuse_request","native_refuse_promise","native_refuse_undefined","native_refuse_observation",
+      "recovered","word_read","compare_read","single_input","checked_specification_on",
+      "native_checked_reference","native_checked_specification","ContractResult.preserve","Replay.checked"]),
+    ("Adequacy.BoundedClaim",["read","Adequate.mathematical","Adequate.signed","Adequate.preserve"]),
+    ("Adequacy.Contracts",["first_read","post_read","tuples_cover","point","prepared"]),
+    ("Adequacy.Query",["exhaustive","admission","coverage","adequacy","sound"]),
+    ("Adequacy.Comparison",["inside","contract_return","read","Result.preserve","Result.reference_denial",
+      "Result.export_denial","Result.release"]),
+    ("LoopsAdequacy",["Family.cases","closed","Replay.exact","ContractProof.sound","input_fits",
+      "BoundedProof.steps","BoundedProof.of_runs","native_loop_contract","native_loop_bounded",
+      "native_loop_frame","native_loop_termination","native_loop_refuse_hit","native_loop_refuse_point",
+      "native_recursive_rank","native_recursive_contract","native_recursive_bounded","native_helper_edits",
+      "native_caller_blame","native_recursive_refuse_fault","native_recursive_refuse_infinite",
+      "native_recursive_refuse_unchanged","native_recursive_equiv","native_recursive_reference",
+      "native_reference_refuse","native_immutable","native_immutable_pair","native_immutable_total",
+      "native_immutable_counter","native_immutable_refuse_trap"]),
+    ("LoopsAdequacy.Task",["coverage","admission","adequacy","built","fit","sound","paired"]),
+    ("LoopsAdequacy.Rank",["zero","next","finish"]),
+    ("LoopsAdequacy.Focus",["map","finish","of_progress"]),
+    ("LoopsAdequacy.Report",["zero","next","finish","execute","agreement","Query.steps"]),
+    ("LoopsAdequacy.Direct",["fits","steps"]),
+    ("LoopsAdequacy.View",["Link.helper","Link.steps","Proof.steps","Proof.of_runs","same_result","retain",
+      "lookup","slice_frame","read","untouched","conflict_sound","trace_steps","reject"]),
+    ("Replay",["binding","mutated","substituted","wrong_digest","CLI.checked","CLI.compared"]),
+    ("Replay.Counter",["authorized","inspected","Inspected.refutes","refutation","contract_refuted",
+      "scalar_refuted","views_refuted","malformed","changed_header","wrong_binding","forged_claim","wrong_trap"]),
+    ("Replay.Ground",["authorized","short","residual"]),
+    ("Replay.Ground.Wasm",target),("Replay.Ground.X64",target)]
+  for (group,roots) in groups do
+    for root in roots do
+      let n := s!"OathKernel.{group}.{root}"
+      unless names.contains n do throw (IO.userError s!"missing native theorem {n}")
+
 private def checkInventory : IO Unit := do
   unless ← inventoryBin.pathExists do
     throw (IO.userError "missing oath-inventory; run `lake build oath-inventory`")
@@ -147,6 +210,7 @@ def main (args : List String) : IO Unit := do
       !confirmed #["T"] "theorem Tail : T" do
     throw (IO.userError "theorem header controls failed")
   let names ← roots "Audit.lean"
+  checkNative names
   unless names.size >= 293 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.consistency","Oath.module_consistency","Oath.extension_consistency",
@@ -241,6 +305,9 @@ def main (args : List String) : IO Unit := do
             (fun n => names.contains s!"Oath.BIR.{n}") do
     throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
   let refusals ← roots "Refusal.lean"
+  unless ["oms1","oks1","okp1_short","okc1_short","zero","okc1_mask","ocv1","ocv2","ocv3"].all
+      (fun n => refusals.contains s!"Refusal.native_{n}") do
+    throw (IO.userError "incomplete native replay refusals")
   unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
           "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
           "point_mismatch","rem_refused","store_refused","load_refused","index_refused",

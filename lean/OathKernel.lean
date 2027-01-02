@@ -15,3 +15,7 @@ import OathKernel.CutReadback
 import OathKernel.StructuredCuts
 import OathKernel.Normalized
 import OathKernel.Native
+import OathKernel.Expressiveness
+import OathKernel.Adequacy
+import OathKernel.LoopsAdequacy
+import OathKernel.Replay

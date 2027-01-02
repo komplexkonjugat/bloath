@@ -8,22 +8,32 @@ import Lake.Check.Compare
    Stock Lake 4.37.1 compares a fixed set of kernel primitives in addition
    to the requested statements. Those extra roots include Nat.land, whose
    termination proof uses choice. Keep the complete sandboxed comparison.
-   For six-kernel replay, export the two named theorem closures from that
-   same build, compare them again and check the two-axiom limit directly
-   on the export sent to the kernels. -/
+   For five checkers in six configurations, export the selected closures
+   from both modules in that same build, compare them again and check
+   the two-axiom limit directly on the export sent to the checkers. -/
 open System Lean
 
 private def prepare (dir : FilePath) : IO Unit := do
-  let inputs := #["Oath","Oath.lean","Challenge.lean","Solution.lean","lake-manifest.json",
+  -- Cold-build from sources alone. Keep the aggregate modules and the
+  -- dependent calculus out of the sandbox, even during the migration.
+  let inputs := #["Oath","OathKernel","Challenge.lean","Solution.lean","lake-manifest.json",
     "lean-toolchain","comparator.json","lakefile.toml"]
   discard <| IO.Process.run {cmd := "cp",args := (#["-R"] ++ inputs).push dir.toString}
+  let dependent := dir / "OathKernel/Dependent"
+  if ← dependent.pathExists then IO.FS.removeDirAll dependent
+  for mod in ["Consistency","Conversion","Elimination","Equal","Graph","Infer","Module",
+      "Preservation","Primitives","Reduction","Relocation","Rewrite","Semantics","Syntax",
+      "Typing","Universe","Values","Weak","Wasm/Replay/Pin","Wasm/Replay/Validate",
+      "X64/Replay/Pin","X64/Replay/Validate"] do
+    let path := dir / "Oath" / (mod ++ ".lean")
+    if ← path.pathExists then IO.FS.removeFile path
 
 private def targets (dir : FilePath) : IO Json := do
   let config ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "comparator.json")))
   let names ← IO.ofExcept (config.getObjValAs? (List String) "theorem_names")
   let expected := Json.mkObj [("challenge_module","Challenge"),("solution_module","Solution"),
     ("permitted_axioms",toJson ["propext","Quot.sound"]),("theorem_names",toJson names)]
-  unless config == expected && !names.isEmpty && names.eraseDups == names do
+  unless config == expected && names.length ≥ 32 && names.eraseDups == names do
     throw (IO.userError "unexpected comparator configuration or duplicate targets")
   for file in ["Challenge.lean","Solution.lean"] do
     let lines := (← IO.FS.readFile (dir / file)).splitOn "\n"

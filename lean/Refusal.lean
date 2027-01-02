@@ -51,6 +51,7 @@ import Checks.WasmLLVMOptimized
 import Checks.WasmFallback
 import Checks.WasmReplay
 import Oath.Source
+import OathKernel.Replay.Counter
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -3226,7 +3227,92 @@ theorem wasm_replay_compose
 
 end
 
+-- These checks quantify over the wire bytes. No additional program
+-- executions, observation steps or embedded images enter `budget`.
+section
+open OathKernel Native GraphCheck
+variable {s : NativeStatement} {actual : Subject} {fuel : Nat} {raw : OathKernel.Bytes}
+
+theorem native_oms1 (tail : OathKernel.Bytes) :
+    decodeNativeOKS1 ([79,77,83,1] ++ tail) = none := legacy_oms1_refused tail
+
+theorem native_oks1 {pin : OathKernel.Replay.Pin}
+    (changed : OathKernel.Replay.encodeStatement pin.statement ≠ some raw) :
+    pin.check raw = false := OathKernel.Replay.mutated changed
+
+theorem native_okp1_short {e : Evidence}
+    (accepted : replayNativeOKP1 s actual fuel raw = some e) :
+    replayNativeOKP1 s actual (e.state.batch.ticks - 1) raw = none := by
+  obtain ⟨read,bound⟩ := replayNativeOKP1_exact_binding accepted
+  exact native_okp1_short_budget_refused read bound.checked
+
+theorem native_okc1_short {r : Cert.Report}
+    (accepted : replayNativeOKC1 s actual fuel raw = some r) :
+    ∃ c e, Cert.decode_cert raw = some c ∧ Codec.expand .D fuel c.compact = some e.inputs ∧
+      Native.ExactBinding s actual fuel e ∧
+      replayNativeOKC1 s actual (e.state.batch.ticks - 1) raw = none := by
+  obtain ⟨c,e,read,_,expand,bound,_⟩ := replayNativeOKC1_exact_binding accepted
+  exact ⟨c,e,read,expand,bound,native_okc1_short_budget_refused read expand bound.checked⟩
+
+theorem native_zero :
+    replayNativeOKP1 s actual 0 raw = none ∧ replayNativeOKC1 s actual 0 raw = none := by
+  constructor <;> apply Native.refuse
+  · intro _ ok
+    have checked := (replayNativeOKP1_exact_binding ok).2.checked
+    rw [zero_refused] at checked
+    contradiction
+  · intro _ ok
+    obtain ⟨_,_,_,_,_,bound,_⟩ := replayNativeOKC1_exact_binding ok
+    have checked := bound.checked
+    rw [zero_refused] at checked
+    contradiction
+
+-- A re-sealed certificate with any nonzero mask is refused even when
+-- the rest of the certificate decodes and the graph is closed.
+theorem native_okc1_mask (forged : Cert.uint raw 13 8 ≠ 0) :
+    replayNativeOKC1 s actual fuel raw = none := by
+  apply Native.refuse
+  intro _ ok
+  obtain ⟨c,_,read,_,_,_,mask,_⟩ := replayNativeOKC1_exact_binding ok
+  unfold Cert.decode_cert at read
+  split at read
+  · contradiction
+  dsimp only at read
+  split at read
+  · contradiction
+  split at read
+  · cases read; exact forged mask
+  contradiction
+
+open OathKernel.Replay.Counter
+variable {q : OathKernel.Replay.Counter.Request} {h : Record}
+
+-- These changes survive decoding, including the checksum check.
+theorem native_ocv1 (kind : q.format = .contract) (read : decodeOCV1 raw = some h)
+    (changed : h.binding ≠ q.binding) : OathKernel.Replay.Counter.check q raw = false :=
+  wrong_binding (by rw [kind]; exact read) changed
+
+theorem native_ocv2 (kind : q.format = .scalar ts result) (read : decodeOCV2 raw = some h)
+    (changed : (role q.format).hash (OathKernel.Replay.Counter.statement q h.expected) ≠ some h.claim) :
+    OathKernel.Replay.Counter.check q raw = false :=
+  forged_claim (by rw [kind]; exact read) (by rw [kind]; nofun) changed
+
+theorem native_ocv3 (kind : q.format = .views result) (read : decodeOCV3 raw = some h)
+    (changed : h.inputs ≠ q.inputs) : OathKernel.Replay.Counter.check q raw = false :=
+  changed_header (h := h) (by rw [kind]; exact read) fun ok => changed (of_decide_eq_true ok).2.2.1
+
+end
 end Refusal
+
+#print axioms Refusal.native_oms1
+#print axioms Refusal.native_oks1
+#print axioms Refusal.native_okp1_short
+#print axioms Refusal.native_okc1_short
+#print axioms Refusal.native_zero
+#print axioms Refusal.native_okc1_mask
+#print axioms Refusal.native_ocv1
+#print axioms Refusal.native_ocv2
+#print axioms Refusal.native_ocv3
 
 #print axioms Refusal.generic_ocv_binding
 #print axioms Refusal.generic_ocv_point
@@ -3864,7 +3950,10 @@ run_cmd
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
-  for thm in [``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
+  for thm in [``Refusal.native_oms1, ``Refusal.native_oks1, ``Refusal.native_okp1_short,
+              ``Refusal.native_okc1_short, ``Refusal.native_zero, ``Refusal.native_okc1_mask,
+              ``Refusal.native_ocv1, ``Refusal.native_ocv2, ``Refusal.native_ocv3,
+              ``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
               ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
               ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,
               ``Refusal.field_refused, ``Refusal.read_refused, ``Refusal.call_refused,
