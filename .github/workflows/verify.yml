@@ -213,8 +213,6 @@ jobs:
         run: |
           src=release-examples/border
           app=build/bin/bloath
-          entry=oath_input:tiles.frame
-          platform=x86_64-unknown-linux-gnu
           math=fa6050a48aa86791354f0aede82d360c835f16c840887bfa0ad8eb3406968c61
           ref=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
           "$app" prove "$src/edges.blood" --budget 0
@@ -224,12 +222,21 @@ jobs:
           "$app" prove "$src/frame.blood" tiles.frame --reference "$src/edges.blood" --expect-oath "$ref" \
             --witness 5 --budget 0 --out build/border.okp --emit-bir \
             --explain-opt --opt 0.0.10 --opt-out build/direct-edit
+          cmp build/frame.bir build/border.bir
           cmp build/edit/candidate.bir build/direct-edit/candidate.bir
+      - name: Replay the native tile border laws in both proof formats
+        run: |
+          # Native imports use one flat project directory plus the pinned math catalog.
+          dir=build/border-laws
+          mkdir "$dir"
+          cp native-math/border/{areas,edges,frame}.proof native-math/oaths/{bounds,spec}.proof "$dir/"
+          for ext in oks okp okc; do
+            build/bin/bloath prove "$dir/frame.proof" --budget 0 --out "$dir/frame.$ext" --json-version 2 |
+              jq -e '.targets | length == 1 and .[0].name == "frame" and .[0].verdict == "PROVED"'
+          done
+          # Pin the complete native statement, including equal_runs and the admission witness.
+          pin=d78c8f01772888b74a557fdab4fce305a2f1bfa5d3f7609b740efa6ffe18c5f9
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --bir build/frame.oks build/frame.okp build/frame.bir "$src/frame.oath" \
-            --expect-oath "$math" --entry "$entry" --platform "$platform" --spec-module 1 \
-            --opt 0.0.10 build/edit/candidate.bir
+            --native-okp1 "$dir/frame.oks" "$dir/frame.okp" --expect-oath "$pin"
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --direct build/border.oks build/border.okp build/border.ref.bir build/border.bir \
-            --expect-oath "$ref" --reference-entry oath_input:tiles.edges --entry "$entry" \
-            --platform "$platform" --domain 0:1000000 --witness 5 --opt 0.0.10 build/direct-edit/candidate.bir
+            --native-okc1 "$dir/frame.oks" "$dir/frame.okc" --expect-oath "$pin"
