@@ -1,0 +1,135 @@
+namespace oath_native_math
+
+// Keep file names stable. The loader has one flat module namespace;
+// induction, within and finish are reserved in the proof language.
+priv struct ExampleLib {
+    path: str
+    name: str
+    definitions: str
+    laws: str
+    export: bool = false
+}
+
+priv fn example_libraries() -> Vec<ExampleLib> {
+    [
+        ExampleLib { path: "slices/replace", name: "replace", definitions: "represented_pair call_guard Aligned",
+            laws: "shrink_left shrink_right call_ok replace_call visit_eq replace_run exchange_visits", export: true },
+        ExampleLib { path: "slices/safety", name: "safety",
+            definitions: "Range distance Safe choose_next safe_probe step", laws: "initial advance progress stop" },
+        ExampleLib { path: "slices/search", name: "slice_search", definitions: "ordered Domain Limit Sorted Lower Upper",
+            laws: "link size suffix lower_bound upper_bound" },
+        ExampleLib { path: "slices/prefix", name: "prefix", definitions: "common Shorter FitsIndex Always FirstDiff",
+            laws: "readable heads empty resume_at" },
+        ExampleLib { path: "slices/suffix", name: "slice_suffix", definitions: "rest Matched PrefixLength compare_at scan",
+            laws: "exhausted empty_right next_tail heads next_bound extend stop advance compare_words mismatch
+                   progress end_left end_right" },
+        ExampleLib { path: "slices/ranges", name: "ranges", definitions: "identity_key cut",
+            laws: "chain_from split_at passes fails_at" },
+        ExampleLib { path: "slices/interval", name: "interval",
+            definitions: "Interval distance Inside Between Position after_read probe_at search_step search_run",
+            laws: "narrow_left narrow_right left_cut right_cut advance progress stop stop_cut same_probe aligned
+                   read_ok checked replay_path empty_log extend pad position sorted_result finish_search exchange", export: true },
+        ExampleLib { path: "slices/count_inv", name: "count_inv",
+            definitions: "Cursor Remaining Counting CountResult next_index test_word count_step",
+            laws: "pop_word drop_all finish_count advance read_word consume count_progress done", export: true },
+        ExampleLib { path: "slices/midpoint_alt", name: "midpoint_alt", definitions: "execute",
+            laws: "all_widths entry post live" },
+        ExampleLib { path: "oaths/spec", name: "spec", definitions: "D S", laws: "decimal" },
+        ExampleLib { path: "oaths/bounds", name: "bounds", definitions: "",
+            laws: "within_domain input_ok sum_ok twice_value" },
+        ExampleLib { path: "oaths/divide", name: "divide", definitions: "small size answer q",
+            laws: "inside join smaller" },
+        ExampleLib { path: "oaths/bisection", name: "bisection",
+            definitions: "count rest checked second_call step finish_count run",
+            laws: "positive descent resume calls all_levels total", export: true },
+        ExampleLib { path: "oaths/induction", name: "doubling", definitions: "State Inv V Answer step",
+            laws: "decreases next_total progress stop prefix_step all_checks finish_loop", export: true },
+        ExampleLib { path: "oaths/parts", name: "parts",
+            definitions: "R z parts result checked resume step finish_pair run",
+            laws: "rebuild descent return_pair calls all_levels total" },
+        ExampleLib { path: "border/areas", name: "areas", definitions: "",
+            laws: "cancel contains difference side fits area_fits smaller edge border_fits", export: true },
+        ExampleLib { path: "border/edges", name: "edges", definitions: "edges", laws: "entry" },
+        ExampleLib { path: "border/frame", name: "frame", definitions: "frame", laws: "entry live equal_runs" }
+    ]
+}
+
+// A module cannot refer forward: only earlier files have been added to
+// the project. Check every declaration, including helper laws not used
+// by the six exported roots.
+@timeout(secs: 240)
+test "native example libraries close all roots and replay pinned certificates" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-example-libs")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let sources = sorting_sources(std.text.split_whitespace("addition logic order bits capacity halves unsigned
+        product digits euclidean run parity words machine iteration loops recursion foundations sequences
+        height midpoint merge insertion permutation linear binary boundary bridge"))?
+    let batch = example_libraries()
+    let count = 0u64
+    for spec in batch {
+        let text = std.sys.Fs.read_text("native-math/${spec.path}.proof")?
+        let file = oath.declarative.Source { name: spec.name.clone(), text }
+        assert !sources.project.any(|s| s.name == file.name)
+        sources.project.push(file.clone())
+        let lib = sources.load(file)?
+        let root = lib.units[lib.units.len()-1]
+        assert root.name == spec.name && root.file.source == file.text
+        let defs = [d.name.text.clone() for d in root.file.definitions]
+        let laws = [l.name.text.clone() for l in root.file.lemmas]
+        assert std.text.split_whitespace(spec.definitions).all(|n| defs.contains(n))
+        assert std.text.split_whitespace(spec.laws).all(|n| laws.contains(n)) && laws.len() > 0
+        let roots: Vec<str> = []
+        for i in 0..lib.units.len() {
+            let u = lib.units[i]
+            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+            assert u.deps.all(|d| d < i)
+            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+        }
+        let actual = subject(lib)
+        let result = oath.declarative.check(file,oath.declarative.Request {
+            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+        })?
+        assert closed(result,roots)
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: 0 } }
+        let bill = result.bill ?? fail std.Malformed { at: 1 }
+        let ticks = bill.ticks
+        let pin = a.statements.view_of()
+        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: 2 }
+        let modules = statement.modules
+        assert statement.expected == actual && ticks > 0 && modules.len() > 0 && modules.len() <= lib.units.len()
+        assert modules[modules.len()-1].frames.len() == laws.len()
+        let frames = 0u64
+        for m in modules {
+            for f in m.frames {
+                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+                frames += 1
+            }
+        }
+        assert frames >= laws.len() && frames <= roots.len()
+        let job = statement.job() ?? fail std.Malformed { at: 3 }
+        let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 4 }
+        assert cert.mask == 0
+        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+            ?? fail std.Malformed { at: 5 }
+        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) == .Accepted([])
+        std.sys.Stdio.write_err_bytes("${spec.path}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+        if !spec.export { continue }
+        count += 1
+        let path = "$dir/${spec.path.replace("/","_")}"
+        std.sys.Fs.write_atomic("$path.oks",pin)?
+        std.sys.Fs.write_atomic("$path.okc",a.evidence.view_of())?
+        std.sys.Fs.write_atomic("$path.pin",job.consumer_pin.view_of())?
+        std.sys.Fs.write_atomic("$path.1",cert.compact.pin.view_of())?
+        std.sys.Fs.write_atomic("$path.2",cert.compact.proof.view_of())?
+        let saved = std.sys.Fs.read("$path.okc")?
+        assert saved == a.evidence
+        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+        assert search_damage(pin,actual,ticks,saved)
+    }
+    assert batch.len() == 18 && count == 6
+}
