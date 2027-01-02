@@ -178,6 +178,5 @@ fn authorize_entry(p: Program, opt: Options, marked: bool, baseline: Option<Base
         fail Problem { why: "use an .okp path for a contract" }
     }
     if opt.obligations { r.goals = template(p)?; return .None }
-    if opt.diagnose { r.draft = contract_draft(p) }
     .Some((run(p,opt,mut r,marked && !p.project)?,.Absent))
 }

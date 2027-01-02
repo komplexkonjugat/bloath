@@ -40,7 +40,7 @@ fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorRepo
     display.counterexample = .Some(digest)
     let saved = if r.evidence is .Some { r.evidence.clone() } else { r.output.clone() }
     if saved is .Some(path) {
-        display.replay.push(["bloath","replay",r.path.clone(),p.target.clone(),path.clone(),"--json-version","2"])
+        display.replay.push(["bloath","replay",r.path.clone(),p.target.clone(),path.clone(),"--json"])
     }
     let text = if r.json { "${snapshot.json_v2(display)}\n" } else { "REFUTED  $point: ${v.trap} at $id\n" }
     AuthorReport { text, code: 1 }

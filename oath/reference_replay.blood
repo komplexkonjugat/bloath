@@ -158,14 +158,6 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
         if !goal.counter && b.certificate.cuts.len() != 0 { goal.loop_comments(p,q,.Impl,mut r.goals) }
     }
     if opt.obligations { return .None }
-    if opt.diagnose {
-        // A point proof has different roots. Offer only the implementation
-        // comparison as a draft, never the baseline's totality attachment.
-        if counter is .None { r.draft = l.draft(p,roots) }
-        else if (try admitted.goal(candidate,p.base,[],false)) is .Ok(pair) {
-            r.draft = pair.library.draft(p,pair.roots)
-        }
-    }
     let meter = Meter { enabled: opt.costs }
     if src is .None && baseline is .None {
         let path = if locked && counter is .Some { baseline_proof.clone() } else { opt.attachment.clone() }

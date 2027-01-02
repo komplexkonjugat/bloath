@@ -65,7 +65,7 @@ test "native build checks the captured bit reversal attachment and its complete 
     let bad = NativeGoal.Contract(boundary_program(REVERSE.replace("r < 256","r < 128"),"modular.bit_reverse")?)
     assert (try bad.authorize_native(native)) is .Err
     inputs.proofs = Map.new()
-    std.sys.Fs.write_atomic(file,"attach entry := ?;")?
+    std.sys.Fs.write_atomic(file,"attach entry { finish by")?
     assert (try inputs.native_attachment(.Some(file.clone()))) is .Err
 }
 
@@ -80,7 +80,7 @@ test "native consumer Replay requires an actual varint contract violation at the
     let g = NativeGoal.Contract(p.clone())
     let a = AuthorInput { source: oath.declarative.Source { name: "length.blood", text: src },
         name: p.target.clone(), goal: .Some(g.clone()), display: g.describe("replay",.None)? }
-    let r = author_request(["replay","length.blood",p.target.clone(),path.clone(),"--json-version","2","--budget","0"])
+    let r = author_request(["replay","length.blood",p.target.clone(),path.clone(),"--json","--budget","0"])
         ?? fail std.Malformed { at: 1 }
     std.sys.Fs.write_atomic(path,encode(p.key,.Violation([0])).view_of())?
     let confirmed = r.consumer_replay(a)?
@@ -104,7 +104,7 @@ test "native budget zero consumes current bit reversal evidence and rejects stal
     let g = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
     let a = g.attachment(g.describe("check",.None)?,file,.None)?
     let src = oath.declarative.Sources {}
-    let r = author_request(["check",file,"--cache","$dir/cache","--json-version","2"]) ?? fail std.Malformed { at: 1 }
+    let r = author_request(["check",file,"--cache","$dir/cache","--json"]) ?? fail std.Malformed { at: 1 }
     let bounded = author_request(["prove",r.path.clone(),"--budget","1"]) ?? fail std.Malformed { at: 2 }
     let short = bounded.verify(a,src)?
     assert short.verdict == .Unknown && short.search <= 1
@@ -220,15 +220,15 @@ test "native batch includes each marked table reader and excludes the unmarked s
     assert ambiguous is .None
 }
 
-test "native CLI selects the same consumer by default, with JSON and with explicit native selection" {
+test "native CLI uses the same consumer with plain and JSON output" {
     for op in ["check","prove","goals","diagnose","explain","scaffold","refute"] {
         let args: Vec<str> = [op.clone(),"reverse.blood","bit_reverse"]
         let plain = author_request(args) ?? fail std.Malformed { at: 1 }
         assert !plain.json && plain.function == "bit_reverse"
         args.push("--json")
         assert author_request(args) is .Some(AuthorRequest { json: true })
-        args.append_move(["--native","--json-version","2"])
-        assert author_request(args) is .Some(AuthorRequest { json: true })
+        args.push("--native")
+        assert author_request(args) is .None
     }
     assert author_request(["replay","reverse.blood","bit_reverse","reverse.okp","--budget","0"])
         is .Some(AuthorRequest { deterministic: true, safety: false })
@@ -242,12 +242,13 @@ test "native CLI selects the same consumer by default, with JSON and with explic
 test "native CLI keeps try scoped to one reason and rejects mixed requests" {
     let invalid: Vec<Vec<str>> = [
         ["try","elapsed.proof","--by","refl"],
-        ["search","elapsed.proof","--json-version","2"],
-        ["check","elapsed.proof","--json-version","3"],
+        ["search","elapsed.proof","--json"],
+        ["diagnose","--json-version","1","elapsed.proof"],
+        ["check","elapsed.proof","--json-version","2"],
         ["explain","elapsed.proof","--by","logic"]
     ]
     for args in invalid { assert author_request(args) is .None }
-    let r = author_request(["try","elapsed.proof","--goal","elapsed.proof:4:13","--by","compute","--json-version","2"])
+    let r = author_request(["try","elapsed.proof","--goal","elapsed.proof:4:13","--by","compute","--json"])
         ?? fail std.Malformed { at: 1 }
     assert r.json && r.method == .Some("compute")
     let bad = r.failure(author_error("goal","stale ID"))

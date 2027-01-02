@@ -4,13 +4,12 @@ const AUTHOR_USAGE: str = "Native proof authoring:
   bloath guide [--json]
   bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath scaffold PATH [FUNCTION] [--reference REF]
-  bloath diagnose|goals|check|explain PATH [FUNCTION] [--proof FILE] [--goal ID] [--json-version 2]
-  bloath search PATH [FUNCTION] --goal ID [--limit N] [--json-version 2]
-  bloath try PATH [FUNCTION] --goal ID --by METHOD [--json-version 2]
+  bloath diagnose|goals|check|explain [PATH] [FUNCTION] [--proof FILE] [--goal ID] [--json]
+  bloath search PATH [FUNCTION] --goal ID [--limit N] [--json]
+  bloath try PATH [FUNCTION] --goal ID --by METHOD [--json]
   bloath prove PATH [FUNCTION] [--proof FILE | --safety] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] [--json]
   bloath replay PATH [FUNCTION] FILE.okc|FILE.okp [--proof FILE | --safety] [--budget 0] [--json]
   bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] [--json]
-Native Check and Replay are the default. --native is optional. --json and --json-version 2 select the same protocol.
 PATH is a Blood source or package, or a headerless proof. Use --source PATH for a detached attachment.
 Select an @oath function or a pinned entry. --mode typed|contract|first|midpoint|u64 selects a linked profile.
 "
@@ -51,8 +50,8 @@ fn author_route(args: Vec<str>) -> bool {
     if args.contains("--safety") && (args.contains("--out") || args.contains("--replay") || args[0] == "replay") {
         return true
     }
-    if args.contains("--native") || args.contains("--goal") || args.contains("--mode") ||
-       args.contains("--json-version") || args.len() > 1 && args[1].ends_with(".proof") { return true }
+    if args.contains("--goal") || args.contains("--mode") ||
+       args.len() > 1 && args[1].ends_with(".proof") { return true }
     if args[0] == "check" && args.len() > 1 && args[1].ends_with(".oath") { return false }
     if args[0] == "goals" && args.contains("--safety") { return false }
     !args.any(|a| a is "--oath" | "--witness" | "--require-translation" | "--opt" | "--explain-opt" |
@@ -85,16 +84,15 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if !flag.starts_with("-") { paths.push(flag.clone()); continue }
         if !flags.insert(flag.clone()) { return .None }
         if flag == "--json" { r.json = true; continue }
-        if flag == "--native" || r.op == "check" && flag is "--all-errors" | "--no-color" { continue }
+        if r.op == "check" && flag is "--all-errors" | "--no-color" { continue }
         if flag == "--costs" && r.op is "check" | "prove" | "replay" { r.costs = true; continue }
         if flag == "--dump" && r.op is "prove" | "replay" { r.dump = true; continue }
         if flag == "--safety" && r.op is "prove" | "replay" { r.safety = true; continue }
-        if r.op == "emit" && !(flag is "--out" | "--json-version") { return .None }
+        if r.op == "emit" && flag != "--out" { return .None }
         let value = args.get_cloned(i) ?? return .None
         if value == "" || value.starts_with("--") { return .None }
         i += 1
         match flag {
-            "--json-version" if value == "2" => r.json = true
             "--out" if r.op == "emit" && value.ends_with(".bir") => r.output = .Some(move value)
             "--proof" => r.proof = .Some(move value)
             "--source" => source = .Some(move value)
@@ -277,7 +275,7 @@ pub fn author_command(args: Vec<str>) -> Option<u8>
         return .Some(0)
     }
     let r = author_request(args) ?? {
-        if args.contains("--json") || args.contains("--json-version") && args.contains("2") {
+        if args.contains("--json") {
             let invalid = AuthorRequest { op: args[0].clone(), json: true,
                 focus: if args.contains("--goal") { .Some("") } else { .None } }
             let failure = invalid.failure(author_error("usage","invalid arguments for ${args[0]}"))

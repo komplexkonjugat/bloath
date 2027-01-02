@@ -493,7 +493,7 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, targ
     }
     let s = SafetyReview {}
     s.inventory(f,types,source,.None)
-    if opt.diagnose { s.describe_arithmetic(f,source) }
+    if opt.inspect { s.describe_arithmetic(f,source) }
     if mode is .EntryUnit {
         // Defer projected vector operations and potential proofs to the
         // same full link used by build.
@@ -536,7 +536,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     if !target.matches(source) { fail bad }
     let proof = propose_safety(src,image,image.entry_frame,opt.bounds)?
     let s = review_safety(src,image,source,proof,opt.bounds)?
-    if opt.diagnose { s.describe_arithmetic(image.wire.module.functions[image.entry_frame].function,source) }
+    if opt.inspect { s.describe_arithmetic(image.wire.module.functions[image.entry_frame].function,source) }
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let r = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",

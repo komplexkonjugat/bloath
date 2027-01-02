@@ -1,7 +1,6 @@
 namespace oath
 
 const USAGE: str = "Bloath verification:
-  bloath guide [overview|grammar|tactics|math|workflow] [--json]
   bloath diagnose [PATH] [FUNCTION] [--proof FILE.proof] [--json]
   bloath emit [PATH] FUNCTION --out FILE.bir [--json]
   bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
@@ -48,7 +47,6 @@ const OPT_USAGE: str = "Optimization:\n  bloath prove PATH [FUNCTION] --explain-
 
 struct Options {
     file: str
-    diagnose: bool = false
     inspect: bool = false
     safety: bool = false
     plan_out: Option<str> = .None
@@ -664,13 +662,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
         }
         return blood.drive.cli_entry(args)
     }
-    if args.len() >= 3 && args[0] == "diagnose" && args[1] == "--json-version" && args[2] == "1" {
-        let request: Vec<str> = ["diagnose"]
-        for i in 3..args.len() { request.push(args[i].clone()) }
-        return diagnose_command(request)
-    }
     if author_command(args) is .Some(code) { return code }
-    if args.len() > 0 && args[0] == "guide" { return guide_command(args) }
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }

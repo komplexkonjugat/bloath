@@ -66,8 +66,6 @@ struct Report {
     graph: Option<GraphStatistics> = .None
     evidence: str = ""
     goals: str = ""
-    @std.Json(omit_empty: true)
-    draft: Option<ProofDraft> = .None
     cached: bool = false
     reason: str = ""
     @std.Json(omit_empty: true)

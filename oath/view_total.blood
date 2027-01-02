@@ -163,7 +163,6 @@ fn run_total(p: Program, request: Options, mut r: Report) -> Option<(Verdict,Vec
     let roots = a.roots(l,t)?
     if opt.obligations || opt.dump { r.goals = l.template(p,roots)? }
     if opt.obligations { return .None }
-    if opt.diagnose { r.draft = l.draft(p,roots) }
     let meter = Meter { enabled: opt.costs }
     if src is .None {
         let file = path ?? fail Problem { why: "a read-only view needs an attached proof; use --dump-obligations" }
