@@ -608,18 +608,46 @@ fn build_bin(stage: str, dest: str, version: str, mode: Build)
     std.sys.Fs.write("$dest/LICENSE", std.sys.Fs.read("LICENSE")?)?
 }
 
+priv fn require_kind(path: str, expected: std.sys.FileKind) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.sys.Fs.lstat(path)?.kind != expected {
+        fail Error { message: "--dist-from-bin: expected $expected at $path" }
+    }
+}
+
+priv fn check_bin(root: str, files: Vec<str>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    require_kind(root,.Dir)?
+    for file in files { require_kind("$root/$file",.File)? }
+    let dirs: Vec<str> = ["$root/std-store-oath"]
+    loop {
+        let dir = dirs.pop() ?? break
+        require_kind(dir,.Dir)?
+        // A plain list omits non-UTF-8 names that cp would still include.
+        let listing = std.sys.Fs.list_lossless(dir)?
+        if listing.invalid.len() != 0 { fail Error { message: "invalid store entry name in $dir" } }
+        for entry in listing.entries {
+            let path = "$dir/${entry.name}"
+            if entry.kind is .Dir { dirs.push(move path) } else { require_kind(path,.File)? }
+        }
+    }
+}
+
 // Recreate the pre-bundle layout of --dist. Never package the local
 // installation marker, previously generated proofs or unrelated tools.
 fn reuse_bin(src: str, dest: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
-    if !std.bytes.eq(std.sys.Fs.read_regular_bounded("$src/.oath-build",64)?.view_of(),build_marker(.Release)) ||
-       !std.bytes.eq(std.sys.Fs.read_regular_bounded("$src/std-store.current",64)?.view_of(),"std-store-oath\n") {
+    let files: Vec<str> = ["bloath","bloath-e2ev","std-store.current","LICENSE"]
+    for file in NOTICES { files.push(file.clone()) }
+    check_bin(src,files)?
+    require_kind("$src/.oath-build",.File)?
+    if !std.bytes.eq(std.sys.Fs.read_regular_bounded_nofollow("$src/.oath-build",64)?.view_of(),build_marker(.Release)) ||
+       !std.bytes.eq(std.sys.Fs.read_regular_bounded_nofollow("$src/std-store.current",64)?.view_of(),"std-store-oath\n") {
         fail Error { message: "--dist-from-bin requires a Blood $RELEASE --release build in $src" }
     }
-    let args: Vec<str> = ["-pR","$src/bloath","$src/bloath-e2ev","$src/std-store-oath",
-                          "$src/std-store.current","$src/LICENSE"]
-    for file in NOTICES { args.push("$src/$file") }
+    let args: Vec<str> = ["-pR","$src/std-store-oath"]
+    for file in files { args.push("$src/$file") }
     args.push(dest.clone())
     let _ = run("cp",move args)?
+    // Check the private copy before executing it, even if the source changed.
+    check_bin(dest,files)?
 }
 
 fn build(mode: Build)
@@ -636,7 +664,7 @@ fn build(mode: Build)
     let stage = "build/.stage-${std.sys.Process.pid()}"
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let replacing = std.sys.Fs.exists(OUTPUT)?
+    let replacing = !(mode is .DistFromBin) && std.sys.Fs.exists(OUTPUT)?
     if replacing && !std.sys.Fs.exists("$OUTPUT/.oath-build")? {
         fail Error { message: "refusing to replace an unmanaged $OUTPUT" }
     }

@@ -188,6 +188,31 @@ test "dist-from-bin refuses dev and legacy build markers" provide {
     assert std.sys.Fs.read_text("$dest/bloath")? == "bloath" && !std.sys.Fs.exists("$dest/.oath-build")?
 }
 
+test "dist-from-bin refuses symlinks in a release build before copying" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-bin-links")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = std.sys.Fs.resolve(temp.path())?
+    let src = "$root/bin"
+    let dest = "$root/stage"
+    reuse_fixture(src)?
+    std.sys.Fs.make_dir_all(dest)?
+    let paths: Vec<str> = [src.clone(),"$src/bloath","$src/bloath-e2ev","$src/.oath-build","$src/std-store.current",
+                           "$src/LICENSE","$src/std-store-oath","$src/std-store-oath/units","$src/std-store-oath/units/core"]
+    for file in NOTICES { paths.push("$src/$file") }
+    for path in paths {
+        // Keep the original target readable so following the link would succeed.
+        std.sys.Fs.rename(path,"$root/original")?
+        std.sys.Fs.symlink("$root/original",path)?
+        assert refused_reuse(src,dest)?.contains(path)
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.rename("$root/original",path)?
+    }
+    reuse_bin(src,dest)?
+    assert std.sys.Fs.read("$src/std-store-oath/units/core")? == std.sys.Fs.read("$dest/std-store-oath/units/core")?
+}
+
 @timeout(secs: 240)
 test "an extracted offline distribution replays both native formats and requires the sealed store" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
