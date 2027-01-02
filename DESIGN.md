@@ -183,9 +183,9 @@ establish that a compiler chose the right graph.
 
 `nanoda_bin` rechecks exported theorem closures with the permitted axioms
 restricted to `{propext, Quot.sound}`. The separate
-[acceptance comparison](lean/README.md#six-kernel-comparison) uses **five
-independent checkers in six configurations**. Default and paranoid are two
-modes of the same Lean checker.
+[acceptance comparison](lean/README.md#acceptance-comparison) checks 45
+statements with **five independent checkers across six configurations**.
+Default and paranoid are two modes of the same Lean checker.
 
 ## Trust boundaries
 

@@ -14,7 +14,7 @@ inputs cannot authorize an unchecked read on every slice.
 | [Consumer jobs](#from-a-graph-to-a-program-claim) | How does that sequent imply correctness for actual program starts? |
 | [Scalar](#scalar-bir-adequacy) and [ranked](#loops-and-recursive-calls) execution | How do contracts, references, calls and read-only views connect to BIR? |
 | [Edits](#batch-preservation) and [final binaries](#final-binary-replay) | What extra obligations justify a change or an installation? |
-| [External verification](#independent-kernel-check) and [comparison](#six-kernel-comparison) | Which theorem exports and independent checkers are involved? |
+| [External verification](#independent-kernel-check) and [comparison](#acceptance-comparison) | Which theorem exports and independent checkers are involved? |
 
 ## Checking a program and an edit
 
@@ -97,7 +97,8 @@ conditions. It does not imply the function returns the intended value.
 The subject of the core theorems is a flat **intuitionistic tree-sequent
 graph**. The pure-Blood `oath_kernel` contains 620 lines of code. The
 [design](../DESIGN.md#the-proof-kernel) describes its seven files.
-The Lean definitions and proofs are separate from that runtime.
+The Lean definitions and proofs are separate from that runtime. The
+0.10.0 Lean tree contains no files from the previous proof calculus.
 
 1. [Tree](OathKernel/Tree.lean) has two cases, `nil | fork l r`.
    A data variable denotes a tree. A unary predicate denotes a function
@@ -201,7 +202,14 @@ ensures that any successful expansion gives the same fixed streams.
 ## Scalar BIR adequacy
 
 [Adequacy](OathKernel/Adequacy/) connects consumer requests to linked
-Blood intermediate representation (BIR v33). In [Scalar](OathKernel/Adequacy/Scalar.lean),
+Blood intermediate representation (BIR v33). External Lean tools can
+read the output of [`bloath emit`](../docs/SUPPORT.md#export-linked-bir)
+with `Oath.BIR.Generic.V31.decodeModule` in
+[`Oath/BIR/Generic/Decode.lean`](Oath/BIR/Generic/Decode.lean).
+Decoding recovers the linked module. A program proof also needs the
+selected entry, specification and execution argument.
+
+In [Scalar](OathKernel/Adequacy/Scalar.lean),
 `Query` gives each start a block of comparisons. The consumer reconstructs
 both columns and includes the admission witness. Equal blocks may share
 one derivation. `Query.Covers` requires every required input's block to
@@ -411,20 +419,23 @@ types, proof bodies and transitive dependencies with `leanexport`.
 [The inventory reader](Inventory.lean) checks the selected names and
 fingerprints against [theorems.tsv](theorems.tsv).
 
-`nanoda_bin` rechecks the exported dependency closures with permitted
-axioms restricted to **`{propext, Quot.sound}`**. The driver requires
-confirmation of every requested theorem. A negative control requires
-rejection of the installed `Nat.strongRecOn` export because it uses
-`Classical.choice`. These checks depend on the exporter and checker
-binaries reading the intended declarations.
+For 0.10.0, `nanoda` rechecked **3,629 theorem roots** and their
+dependencies, **35,283 declarations** in total. The permitted axioms
+were strictly **`{propext, Quot.sound}`**. **0%** of the roots depended
+on `Classical.choice`.
 
-<a id="six-kernel-comparison"></a>
-## Five independent checkers in six configurations
+The driver requires confirmation of every requested theorem. As a
+negative control, `nanoda_bin` must reject the installed `Nat.strongRecOn`
+export because it uses `Classical.choice`. These checks depend on the
+exporter and checker binaries reading the intended declarations.
 
-The [acceptance comparison](Checks/AcceptanceComparator.lean) selects
-the 45 ordered statements in [comparator.json](comparator.json). It
-checks the [challenge](Challenge.lean) and [solution](Solution.lean)
-against that same list. On Linux with `bwrap` available:
+## Acceptance comparison
+
+The [comparison](Checks/AcceptanceComparator.lean) checked **45 statements**
+with **five independent checkers across six configurations**. The
+[challenge](Challenge.lean) and [solution](Solution.lean) use the same
+ordered list in [comparator.json](comparator.json). On Linux with `bwrap`
+available:
 
 ```sh
 LEAN_NUM_THREADS=1 lean --run Checks/AcceptanceComparator.lean > comparator-report.json
