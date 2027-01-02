@@ -115,16 +115,15 @@ theorem non_native_header_refused (wrong : raw.take 6 ≠ nativeHeader) :
     decodeNativeOKS1 raw = none :=
   refuse fun _ h => wrong (decodeNativeOKS1_canonical h).1
 
-theorem legacy_oms1_refused (tail : Bytes) :
+theorem wrong_magic_refused (tail : Bytes) :
     decodeNativeOKS1 ([79,77,83,1] ++ tail) = none := by
   apply non_native_header_refused
   intro h
   have eq := congrArg (fun bs => (bs.drop 1).head?) h
   exact (by decide : (some (77 : UInt8)) ≠ some 75) eq
 
--- Surface OKS1 has a canonical single-octet module count (at most 32)
--- where the native envelope requires the N discriminator.
-theorem legacy_oks1_refused (count : UInt8) (tail : Bytes) (small : count.toNat ≤ moduleCap) :
+-- The envelope requires the N discriminator before the module count.
+theorem missing_tag_refused (count : UInt8) (tail : Bytes) (small : count.toNat ≤ moduleCap) :
     decodeNativeOKS1 ([79,75,83,1,count] ++ tail) = none := by
   apply non_native_header_refused
   intro h
