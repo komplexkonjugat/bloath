@@ -40,7 +40,7 @@ pub struct Value {
     pub bits: Vec<u32> = []
     pub operands: Option<Operands> = .None
 }
-pub struct Binding { pub name: str, pub data: Value, pub variable: Option<u16> = .None }
+pub struct Binding { pub name: str, pub data: Value, pub variable: Option<u16> = .None, packed_bool: bool = false }
 
 fn type_error(at: Position, message: str) -> Diagnostic { problem(at,"E_TYPE",message) }
 fn limit(at: Position) -> Diagnostic { problem(at,"method.limit","expression exceeds the supported arithmetic bound") }

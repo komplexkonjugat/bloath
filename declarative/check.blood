@@ -155,6 +155,20 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
         let role = c.request.roles[i].clone()
         if a.role.text != role.name { fail problem(a.role.at,"role","unexpected attachment role or order") }
         let scope = c.scope(unit,role.name,role.params)?
+        // The typed Library ABI packs a Boolean as a one-digit word.
+        // The standalone law language instead tests the raw tree.
+        if c.linked is .Some(ob) && ob.fragment is .Typed {
+            for j in 0..scope.env.len() {
+                if scope.env[j].data.sort != .Bool { continue }
+                let raw = c.d.add(.Var(j.to_u16()))
+                let digit = c.d.add(.Left(raw))
+                let bit = c.d.guard(digit)
+                let one = c.d.bit(true)
+                scope.env[j].data.value = c.d.add(.Equal(bit,one))
+                scope.env[j].data.bits = [bit]
+                scope.env[j].packed_bool = true
+            }
+        }
         scope.sites = role.sites.clone()
         for h in role.premises {
             if scope.lookup(h.name) is .Some { fail problem(a.role.at,"name","duplicate role hypothesis") }

@@ -1,0 +1,53 @@
+namespace oath.math
+
+test "native catalog binds all modules and installed edges stay in the installed closure" provide { std.sys.SystemFs } {
+    let modules = native_catalog() ?? fail std.Malformed { at: 1 }
+    assert modules.len() == 62
+    let count = 0u64
+    for unit in modules {
+        let file = oath.declarative.parse(unit.text)?
+        count += file.lemmas.len()
+        for edge in file.imports { assert modules.any(|s| s.name == edge.text) }
+    }
+    assert count >= 670
+    let text = "import order\nlemma le(slot,x) ensures order.Le(x,x); { finish by order.le_refl {a:x}; }"
+    let src = native_sources("work.proof",text,false)?
+    let lib = src.sources.load(oath.declarative.Source { name: "work", text })?
+    assert lib.units.len() == 4 && lib.units[2].installed
+}
+
+test "native utilization search ranks exact conclusions and one missing premise across the catalog" provide { std.sys.SystemFs } {
+    let text = "import order
+        lemma elapsed(slot,busy,total) ensures order.Le(busy,fork(nil,busy)); {
+            have same: select(total,busy,busy) == busy by ?;
+            finish by ?;
+        }"
+    let file = "elapsed.proof"
+    let subject = oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str("elapsed"),
+        original: std.bytes.of_str(text), candidate: [], released: [], linked: [], domain: [], observation: [],
+        edits: [], external_policy: [] }
+    let src = native_sources(file,text,true)?
+    let root = oath.declarative.Source { name: "elapsed", text }
+    let req = oath.declarative.Request { expected: subject.clone(), actual: subject, file: .Some(file),
+        sources: move src.sources }
+    let out = oath.declarative.check(root,req)?
+    let n = out.goals.len()
+    let matches = out.discover(out.goals[n-1].id,root,req.sources)?
+    assert matches.any(|m| m.name == "order.le_next" && m.kind == "exact")
+    assert matches.any(|m| m.name == "order.raise" && m.kind == "near_miss" && m.unmet == .Some("h: order.Le(busy, busy)"))
+    assert matches[0].kind == "exact"
+    let local = root.clone()
+    local.text = local.text.replace("import order","").replace("order.Le(busy,fork(nil,busy))","busy == busy")
+    let next = oath.declarative.check(local,req)?
+    let more = next.discover(next.goals[0].id,local,req.sources)?
+    let hit = for m in more { if m.name == "order.constant_select" { break m } } else { fail std.Malformed { at: 1 } }
+    assert hit.requires_import == .Some("order") && hit.patch.edits.len() == 2 &&
+        hit.patch.rev == next.revision && hit.cost_preview.modules == 3
+    for (a,b,insert) in hit.patch.edits { local.text = "${local.text[..a]}$insert${local.text[b..]}" }
+    let applied = oath.declarative.check(local,req)?
+    assert applied.goals[applied.goals.len()-2].status == .Proved
+    local.text = "import order\nlemma elapsed(busy) ensures order.Le(busy,busy); { finish by ?; }"
+    let unbound = oath.declarative.check(local,req)?
+    let id = unbound.goals[unbound.goals.len()-1].id
+    assert !unbound.discover(id,local,req.sources)?.any(|h| h.method.contains("slot: nil"))
+}

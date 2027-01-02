@@ -207,6 +207,7 @@ priv fn Parser.tail(mut p: Parser, mut m: Method) fails { Diagnostic } {
 
 priv fn Parser.record(mut p: Parser, move r: Reason) -> u64 {
     p.file.reasons.push(move r)
+    p.file.reason_spans.push((Position {},0))
     p.file.reasons.len()-1
 }
 
@@ -215,6 +216,13 @@ priv fn Parser.reason(mut p: Parser, by: bool = true) -> u64 fails { Diagnostic 
     defer { p.depth -= 1 }
     if by { p.expect("by")? }
     let at = p.at()
+    let id = p.justification(at)?
+    let last = p.tokens[p.i-1]
+    p.file.reason_spans[id] = (at,last.at.offset+last.text.len)
+    id
+}
+
+priv fn Parser.justification(mut p: Parser, at: Position) -> u64 fails { Diagnostic } {
     if p.eat("?") {
         let text = if !p.sees(";") && p.at().offset == at.offset+1 { p.id()?.text } else { "" }
         return p.record(.Hole(Token { at, text }))
@@ -241,6 +249,14 @@ priv fn Parser.reason(mut p: Parser, by: bool = true) -> u64 fails { Diagnostic 
     let m = p.method()?
     p.tail(mut m)?
     p.record(.Apply(move m))
+}
+
+fn validate_reason(method: str, at: Position) fails { Diagnostic } {
+    let p = Parser { tokens: scan(method)?, file: Script { source: method.clone() } }
+    let reason = p.reason(false)?
+    if !p.sees("") || p.file.reason_spans[reason].1 != method.len {
+        fail problem(at,"syntax","expected exactly one reason after --by")
+    }
 }
 
 priv fn Parser.block(mut p: Parser) -> u64 fails { Diagnostic } {

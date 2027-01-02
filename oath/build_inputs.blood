@@ -10,6 +10,7 @@ struct BuildInputs {
     store: blood.drive.QueryStd
     siblings: Vec<(Vec<str>,Option<str>)> = []
     proofs: Map<str,str> = Map.new()
+    native_catalog: bool = false
     originals: Map<str,str> = Map.new()
 }
 
@@ -127,7 +128,7 @@ fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program, dire
     .Some("$dir/$leaf")
 }
 
-priv fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fails { Problem } {
+fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fails { Problem } {
     if inputs.proofs.get_view(path) is .Some(prev) && prev != value {
         fail Problem { why: "proof changed during build: $path" }
     }
@@ -154,6 +155,9 @@ fn BuildInputs.confirm(inputs: BuildInputs, pr: Project, dest: Option<std.sys.Fi
     }
     for (candidates,selected) in inputs.siblings {
         if first_sibling(candidates)? != selected { fail Problem { why: "sibling proof selection changed during build" } }
+    }
+    if inputs.native_catalog && oath.math.native_catalog() is .None {
+        fail Problem { why: "native proof library changed during build" }
     }
     for path in inputs.proofs.keys_view() {
         disjoint(dest,path)?

@@ -21,6 +21,7 @@ priv struct SearchV2 { ticks: u64, probe_ops: u64 }
 @std.Json(deny_unknown_fields: true)
 priv struct GoalV2 {
     id: str
+    path: str
     obligation_key: str
     attempt: str
     at: Vec<std.json.Value>
@@ -34,7 +35,32 @@ priv struct GoalV2 {
     probe: (u64,u64,str)
     search: SearchV2
     witness: Option<Witness>
+    triage: Option<str>
+    comparison: Option<(str,str)>
+    context: Vec<Witness>
+    blame_layer: Option<str>
+    fix: Option<str>
     result: ResultV2
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct CaptureProfile {
+    pub target: str
+    pub profile: str
+    pub exits: Vec<str>
+    pub requirements: Vec<(str,str)>
+}
+
+pub struct Display {
+    pub op: str = "check"
+    pub pin: Option<str> = .None
+    pub profile: Option<CaptureProfile> = .None
+    pub skeleton: Option<str> = .None
+    pub sites: Vec<str> = []
+    pub matches: Vec<Suggestion> = []
+    pub counterexample: Option<str> = .None
+    pub replay: Vec<Vec<str>> = []
 }
 
 @derive(std.Json)
@@ -60,6 +86,11 @@ priv struct TargetV2 {
     roots: Vec<str>
     skeleton: Option<str> = .None
     sites: Vec<str> = []
+    capture_profile: Option<CaptureProfile> = .None
+    goals_total: u64 = 0
+    goals_proved: u64 = 0
+    unused_hints: Vec<str> = []
+    rules: Vec<AppliedRule> = []
     goals: Vec<GoalV2> = []
     jobs: Vec<JobV2> = []
     residual: Vec<str> = []
@@ -82,6 +113,7 @@ priv struct SnapshotV2 {
     changed: Vec<str>
     removed: Vec<str> = []
     targets: Vec<TargetV2>
+    matches: Vec<Suggestion> = []
     exit: u64
 }
 
@@ -113,15 +145,28 @@ priv fn Goal.result_v2(g: Goal) -> ResultV2 {
                 return .Proved { via: g.via.clone(), certificate: hash.clone(), bill: cost }
             }
         }
-        .Hole => return .Hole { name: g.hole.clone(), sort: "proof", missing: [], diff: .None, hints: [] }
+        .Hole => return .Hole { name: g.hole.clone(), sort: "proof", missing: [], diff: .None,
+            hints: if g.hints.len() == 0 { [repair("hole")] } else { g.hints.clone() } }
         .Falsified => {
-            if g.witness is .Some(.ClosedExpression { lhs, rhs }) {
-                return .Falsified { scope: "local", reach: "unknown", input: [],
-                    lhs: lhs.clone(), rhs: rhs.clone(), event: .None, path: [], at: g.span() }
+            if g.witness is .Some(w) {
+                let parts: (Vec<(str,str)>,str,str,Vec<str>,str) = match w {
+                    .ClosedExpression { lhs, rhs } => ([],lhs.clone(),rhs.clone(),[],"unknown")
+                    .LocalExecution { inputs, expected, actual } => (inputs.clone(),expected.clone(),actual.clone(),[],"local")
+                    .Transition { before, transition, after, reachable } =>
+                        (before.clone(),std.json.encode(before),std.json.encode(after),transition.clone(),
+                         if reachable == .Some(true) { "reachable" } else if reachable == .Some(false) { "unreachable" } else { "unknown" })
+                    .SummaryTrace { site, trace } => ([],site.clone(),g.need.clone(),trace.clone(),"local")
+                    .ConsumerReplay { format, digest, replay } => ([],format.clone(),digest.clone(),replay.clone(),"reachable")
+                    .Model { assignments } => (assignments.clone(),g.need.clone(),"false",[],"unknown")
+                }
+                let (input,lhs,rhs,path,reach) = move parts
+                let scope = if w is .ConsumerReplay { "consumer" } else { "local" }
+                return .Falsified { scope, reach, input, lhs, rhs, event: .None, path, at: g.span() }
             }
         }
         .Unproved => return .Unproved { phase: g.phase.clone(), code: g.code.clone(),
-            detail: g.detail.clone(), missing: [], diff: .None, hints: [] }
+            detail: g.detail.clone(), missing: g.blocked.clone(), diff: g.diff.clone(),
+            hints: if g.hints.len() == 0 { [repair(g.code)] } else { g.hints.clone() } }
     }
     .Unproved { phase: "internal", code: "internal.disagreement", detail: "missing receipt",
         missing: [], diff: .None, hints: [] }
@@ -130,13 +175,15 @@ priv fn Goal.result_v2(g: Goal) -> ResultV2 {
 priv fn Goal.wire(g: Goal) -> GoalV2 {
     let given: Vec<(str,str,Option<str>)> = []
     for (name,text) in g.given { given.push((name.clone(),text.clone(),.None)) }
-    let attempts = if g.probes == 0 { 0u64 } else { 1u64 }
-    let accepted = if g.probe_stop is "hit" | "miss" { 1u64 } else { 0u64 }
-    GoalV2 { id: g.id.clone(), obligation_key: g.obligation_key.clone(), attempt: g.attempt.clone(),
+    let code = match g.status { .Hole => "hole", .Falsified => "falsified", _ => g.code.clone() }
+    GoalV2 { id: g.id.clone(), path: g.path.clone(), obligation_key: g.obligation_key.clone(), attempt: g.attempt.clone(),
         at: g.span(), vars: g.vars.clone(), given, need: g.need.clone(), deps: g.deps.clone(),
-        blocked: g.blocked.clone(), probe: (attempts,accepted,g.probe_stop.clone()),
+        blocked: g.blocked.clone(), probe: (g.attempts,g.admitted,g.probe_stop.clone()),
         search: SearchV2 { ticks: g.search, probe_ops: g.probes },
-        witness: g.witness.clone(), result: g.result_v2() }
+        witness: g.witness.clone(), triage: g.triage.clone(), comparison: g.comparison.clone(),
+        context: g.context.clone(), result: g.result_v2(),
+        blame_layer: if code == "" { .None } else { .Some(blame(code)) },
+        fix: if code == "" { .None } else { .Some(repair(code)) } }
 }
 
 priv fn Goal.job_v2(g: Goal) -> Option<JobV2> {
@@ -160,7 +207,7 @@ priv fn Snapshot.slice(s: Snapshot, root: str) -> Set<str> {
 
 // Snapshots are public values. Reject an ambiguous lookup even if a
 // caller has edited the goal list after checking.
-priv fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
+pub fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
     let found: Option<u64> = .None
     for i in 0..s.goals.len() {
         if s.goals[i].id != id { continue }
@@ -172,19 +219,33 @@ priv fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
 
 /// One full check or a focused dependency slice. Focus has no target
 /// verdict, target job or candidate plan, even when the focus succeeded.
-pub fn Snapshot.json_v2(s: Snapshot) -> str {
+pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
     let focus = s.focus is .Some
     let keep = if s.focus is .Some(id) { s.slice(id) } else { Set.new<str>() }
     let target = TargetV2 { name: s.name.clone(), mode: if s.attachment { s.mode.clone() } else { "law" },
-        stages: [("select","ok","declarative")], roots: if s.focus is .Some(id) { [id.clone()] } else { s.roots.clone() },
+        stages: [("select",if s.goals.any(|g| g.phase == "select" && g.code != "") { "open" } else { "ok" },"declarative")],
+        pinned: view.pin is .Some, oath_hash: view.pin.clone(), capture_profile: view.profile.clone(),
+        skeleton: view.skeleton.clone(), sites: view.sites.clone(), replay: view.replay.clone(),
+        roots: if s.focus is .Some(id) { [id.clone()] } else { s.roots.clone() },
         search: SearchV2 { ticks: s.search, probe_ops: 0 } }
     let changed: Vec<str> = []
     let ok = false
-    for g in s.goals {
+    let used = Set.new<str>()
+    for id in s.roots { let _ = used.insert(id.clone()) }
+    for i in 0..s.goals.len() {
+        let g = s.goals[s.goals.len()-1-i]
+        if used.contains(g.id) { for dep in g.deps { let _ = used.insert(dep.clone()) } }
+    }
+    for i in 0..s.goals.len() {
+        let g = s.goals[i]
         target.search.probe_ops += g.probes
-        if focus && !keep.contains(g.id) { continue }
+        if focus && !keep.contains(g.id) && g.path != "" { continue }
+        target.goals_total += 1
+        if g.status == .Proved { target.goals_proved += 1 }
+        if !used.contains(g.id) { target.unused_hints.push(g.id.clone()) }
         changed.push(g.id.clone())
         target.goals.push(g.wire())
+        if s.rules.get_cloned(i) is .Some(rule) { target.rules.push(move rule) }
         if g.job_v2() is .Some(job) { target.jobs.push(move job) }
     }
     if s.focus is .Some(id) {
@@ -200,9 +261,19 @@ pub fn Snapshot.json_v2(s: Snapshot) -> str {
         }
         target.verdict = .Some(if ok { "PROVED" } else { "UNKNOWN" })
     }
-    target.stages.push(("replay",if ok { "ok" } else { "open" },if focus { "local" } else { "strict" }))
-    std.json.encode(SnapshotV2 { rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
-        focus: s.focus.clone(), changed, targets: [move target], exit: if ok { 0 } else { 2 } })
+    let refuted = false
+    if !focus && !ok && view.counterexample is .Some(hash) && s.goals.len() == 1 &&
+       s.goals[0].status == .Falsified && s.goals[0].witness is .Some(.ConsumerReplay { digest: key, .. }) && key == hash {
+        target.counterexample = .Some(hash.clone())
+        target.verdict = .Some("REFUTED")
+        refuted = true
+    }
+    target.stages.push(("replay",if ok || refuted { "ok" } else { "open" },if focus { "local" } else { "strict" }))
+    let inspect = view.op is "diagnose" | "goals" | "scaffold" | "search" | "explain"
+    if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
+    std.json.encode(SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
+        focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(),
+        exit: if refuted { 1 } else if ok { 0 } else { 2 } })
 }
 
 pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {

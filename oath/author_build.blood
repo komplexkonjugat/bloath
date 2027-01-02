@@ -1,0 +1,49 @@
+namespace oath
+
+struct NativeAttachment {
+    path: str
+    text: str
+    sources: oath.declarative.Sources
+}
+
+// Capture the same in-memory proof closure used for checking. Test both
+// sibling priority and bytes again under the existing publication lock.
+fn BuildInputs.native_attachment(mut inputs: BuildInputs, selected: Option<str>, required: bool)
+    -> Option<NativeAttachment> needs { std.sys.Fs } fails { Problem } {
+    let path = selected ?? return .None
+    let bad = Problem { why: "cannot read native attachment $path" }
+    let text = native_text(path) ?? fail bad
+    inputs.pin(path,sha(text))?
+    if !required && (try oath.declarative.parse(text)) is .Err && text.contains(":=") {
+        // The parallel legacy reader still owns assignment attachments.
+        return .None
+    }
+    let loaded = try { oath.math.native_sources(path,text,false)? } catch {
+        oath.declarative.Diagnostic { at, code, message } =>
+            fail Problem { why: "$path:${at.line}:${at.column}: $code: $message" }
+    }
+    for (name,src) in loaded.files { inputs.pin(name,sha(src))? }
+    for name in loaded.absent { inputs.siblings.push(([name.clone()],.None)) }
+    if loaded.sources.installed.len() != 0 { inputs.native_catalog = true }
+    .Some(NativeAttachment { path: path.clone(), text, sources: move loaded.sources })
+}
+
+fn NativeGoal.authorize_native(g: NativeGoal, attachment: Option<NativeAttachment>) fails { Problem } {
+    let job = g.lower()?
+    let src = attachment ?? NativeAttachment { path: job.name.clone(), text: "attach entry { finish by exits; }",
+        sources: oath.declarative.Sources {} }
+    let checked = try {
+        oath.declarative.Linked.check(move job,src.text,.OKC1,oath_kernel.WORK_CAP,.Some(src.path.clone()),.None,src.sources)?
+    } catch {
+        oath.declarative.Diagnostic { at, code, message } =>
+            fail Problem { why: "${src.path}:${at.line}:${at.column}: $code: $message" }
+    }
+    let .Proved(artifact) = checked.verdict else {
+        for step in checked.goals {
+            if step.status == .Proved { continue }
+            fail Problem { why: "open native step ${step.id}: ${step.need} ${step.code}" }
+        }
+        fail Problem { why: "the native attachment did not close the program obligation" }
+    }
+    if !(g.replay(artifact,.OKC1) is .Proved) { fail Problem { why: "native build Replay failed" } }
+}

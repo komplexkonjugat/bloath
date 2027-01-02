@@ -1,0 +1,219 @@
+namespace oath
+
+const AUTHOR_USAGE: str = "Native proof authoring:
+  bloath guide [--json-version 2]
+  bloath scaffold PATH [FUNCTION] [--reference REF]
+  bloath diagnose|goals|check|explain PATH [FUNCTION] [--proof FILE] [--goal ID] [--json-version 2]
+  bloath search PATH [FUNCTION] --goal ID [--limit N] [--json-version 2]
+  bloath try PATH [FUNCTION] --goal ID --by METHOD [--json-version 2]
+  bloath prove PATH [FUNCTION] [--proof FILE] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] --json-version 2
+  bloath replay PATH [FUNCTION] FILE.okc [--proof FILE] [--budget 0] [--json-version 2]
+  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] --json-version 2
+PATH is a Blood source or package, or a headerless proof. Use --source PATH for a detached attachment.
+Select an @oath function or a pinned entry. --mode typed|contract|first|midpoint|u64 selects a linked profile.
+"
+
+struct AuthorRequest {
+    op: str
+    path: str = "."
+    function: str = ""
+    mode: str = ""
+    proof: Option<str> = .None
+    reference: Option<str> = .None
+    reference_fn: Option<str> = .None
+    focus: Option<str> = .None
+    method: Option<str> = .None
+    expected: Option<str> = .None
+    cache: Option<str> = .None
+    output: Option<str> = .None
+    evidence: Option<str> = .None
+    deterministic: bool = false
+    counter: bool = false
+    limit: u64 = 20
+    json: bool = false
+}
+
+fn author_route(args: Vec<str>) -> bool {
+    if args.len() == 0 { return false }
+    if args[0] is "try" | "search" | "explain" | "scaffold" { return true }
+    if !(args[0] is "check" | "diagnose" | "goals" | "prove" | "replay" | "refute") { return false }
+    args.contains("--json-version") || args.contains("--goal") || args.contains("--mode") ||
+        args.len() > 1 && args[1].ends_with(".proof") ||
+        args[0] is "check" | "goals" && (args.contains("--proof") || args.any(|a| a.ends_with(".proof"))) ||
+        args.any(|a| a.ends_with(".okc")) || args[0] == "check" && args.contains("--budget")
+}
+
+fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
+    if !author_route(args) { return .None }
+    let r = AuthorRequest { op: args[0].clone() }
+    let flags = Set.new<str>()
+    let paths: Vec<str> = []
+    let source: Option<str> = .None
+    let i = 1u64
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "" { return .None }
+        if !flag.starts_with("-") { paths.push(flag.clone()); continue }
+        if !flags.insert(flag.clone()) { return .None }
+        if flag == "--json" && r.op is "check" | "goals" && !args.contains("--json-version") { r.json = true; continue }
+        let value = args.get_cloned(i) ?? return .None
+        if value == "" || value.starts_with("--") { return .None }
+        i += 1
+        match flag {
+            "--json-version" if value == "2" => r.json = true
+            "--proof" => r.proof = .Some(move value)
+            "--source" => source = .Some(move value)
+            "--goal" => r.focus = .Some(move value)
+            "--by" if r.op == "try" => r.method = .Some(move value)
+            "--reference" => r.reference = .Some(move value)
+            "--reference-fn" => r.reference_fn = .Some(move value)
+            "--expect-oath" if value.len == 64 => r.expected = .Some(move value)
+            "--cache" if r.op is "prove" | "check" => r.cache = .Some(move value)
+            "--budget" if value == "0" && r.op is "prove" | "check" | "replay" | "refute" => r.deterministic = true
+            "--out" if r.op == "refute" && value.ends_with(".ocv") => r.output = .Some(move value)
+            "--out" if r.op is "prove" | "check" && (value.ends_with(".okc") || value.ends_with(".oks") ||
+                                                     value.ends_with(".okp")) => r.output = .Some(move value)
+            "--replay" if r.op is "prove" | "check" | "refute" => r.evidence = .Some(move value)
+            "--mode" if value is "first" | "midpoint" | "u64" | "contract" | "typed" => r.mode = move value
+            "--limit" if r.op == "search" => {
+                r.limit = value.parse_u64() ?? return .None
+                if r.limit == 0 || r.limit > 100 { return .None }
+            }
+            _ => return .None
+        }
+    }
+    if r.op == "replay" {
+        if paths.len() < 2 { return .None }
+        r.evidence = .Some(paths.pop() ?? return .None)
+    }
+    r.counter = r.op == "refute" || r.evidence is .Some(e) && e.ends_with(".ocv")
+    if r.evidence is .Some(path) {
+        if !path.ends_with(".okc") && !path.ends_with(".okp") && !path.ends_with(".ocv") ||
+           r.counter && !path.ends_with(".ocv") || r.cache is .Some || r.output is .Some { return .None }
+        r.deterministic = true
+    }
+    if paths.len() > 2 || r.reference_fn is .Some && r.reference is .None ||
+       r.focus is .Some && (r.cache is .Some || r.output is .Some || r.evidence is .Some || r.op == "prove") ||
+       r.op == "try" && r.method is .None || r.op is "try" | "search" && r.focus is .None ||
+       r.op == "scaffold" && (r.focus is .Some || r.proof is .Some) { return .None }
+    if paths.len() > 0 { r.path = paths[0].clone() }
+    if paths.len() > 1 { r.function = paths[1].clone() }
+    if r.counter && (r.path.ends_with(".proof") || source is .Some || r.proof is .Some || r.mode != "" ||
+        r.expected is .Some || r.reference is .Some || r.deterministic && r.evidence is .None) { return .None }
+    if r.path.ends_with(".proof") && r.proof is .Some { return .None }
+    if source is .Some(path) {
+        if !r.path.ends_with(".proof") || r.op == "scaffold" { return .None }
+        r.proof = .Some(r.path.clone())
+        r.path = move path
+    }
+    .Some(move r)
+}
+
+struct AuthorReport { text: str, code: u8 }
+
+fn AuthorRequest.report(r: AuthorRequest, s: oath.declarative.Snapshot, view: oath.declarative.Display)
+    -> AuthorReport {
+    let open = s.goals.any(|g| g.path == "" && g.code != "")
+    let code = if open { 2u8 } else if r.op is "search" | "explain" | "scaffold" | "goals" | "diagnose" {
+        0u8
+    } else if r.focus is .Some(id) {
+        if s.unique_goal(id) is .Some(i) && s.goals[i].status == .Proved { 0u8 } else { 2u8 }
+    } else if s.verdict is .Proved { 0u8 } else { 2u8 }
+    if r.json { return AuthorReport { text: "${s.json_v2(view)}\n", code } }
+    if r.op == "scaffold" && view.skeleton is .Some(text) { return AuthorReport { text: text.clone(), code } }
+    let text = ""
+    if view.profile is .Some(p) {
+        text.push("${s.name}  ${p.profile}  ${std.text.join(p.exits,", ")}\n")
+    }
+    for g in s.goals {
+        if r.focus is .Some(id) && g.id != id && !open { continue }
+        let state = match g.status { .Proved => "proved", .Hole => "hole", .Falsified => "falsified", .Unproved => "unproved" }
+        text.push("${g.id}  $state  ${g.need}\n")
+        if g.code != "" { text.push("  ${g.code}: ${g.detail}\n") }
+        if g.witness is .Some(w) { text.push("  ${std.json.encode(w)}\n") }
+        if r.op == "explain" {
+            text.push("  by ${g.via}; dependencies: ${std.text.join(g.deps,", ")}\n")
+            if g.bill is .Some(b) { text.push("  kernel: ${b.rows} rows, ${b.ticks} ticks\n") }
+        }
+    }
+    for m in view.matches {
+        text.push("${m.rank}. ${m.method}")
+        if m.unmet is .Some(condition) { text.push("  missing $condition") }
+        if m.requires_import is .Some(name) { text.push("  import $name (${m.cost_preview.bytes} bytes)") }
+        text.push("\n")
+    }
+    if r.focus is .None && r.op is "check" | "prove" | "replay" { text.push(if code == 0 { "PROVED\n" } else { "UNKNOWN\n" }) }
+    AuthorReport { text, code }
+}
+
+fn AuthorRequest.run(r: AuthorRequest) -> AuthorReport
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.declarative.Diagnostic }
+{
+    let a = r.input()?
+    if r.counter { return r.consumer_replay(a)? }
+    let inputs = oath.math.native_sources(a.source.name,a.source.text,r.op == "search")?
+    let s = r.verify(a,inputs.sources)?
+    if r.json && r.op is "check" | "goals" && !r.deterministic &&
+       s.goals.any(|g| g.file == a.source.name && g.status is .Hole | .Unproved) {
+        if inputs.sources.installed.len() == 0 { inputs.sources.installed = oath.math.native_catalog() ?? [] }
+        let src = oath.declarative.Source { name: a.name.clone(), text: a.source.text.clone() }
+        s.suggest(a.source.name,src,inputs.sources)
+        for i in 0..s.goals.len() {
+            let g = s.goals[i]
+            if g.file == a.source.name && g.status is .Hole | .Unproved && g.hints.len() == 0 {
+                s.goals[i].hints = a.methods(s,g.id)
+            }
+        }
+    }
+    if r.focus is .Some(id) {
+        let bad = author_error("goal","expected one current goal in the selected file")
+        let index = s.unique_goal(id) ?? fail bad
+        if r.method is .Some(method) {
+            let key = s.goals[index].obligation_key.clone()
+            a.source.text = s.probe(a.source,id,method)?
+            let revised = oath.math.native_sources(a.source.name,a.source.text,false)?
+            s = a.check(revised.sources,r.focus,.OKC1)?
+            let next = s.unique_goal(id) ?? fail bad
+            if s.goals[next].obligation_key != key { fail bad }
+        }
+        if r.op == "search" {
+            if s.goals[index].file != a.source.name { fail bad }
+            let src = oath.declarative.Source { name: a.name.clone(), text: a.source.text.clone() }
+            let methods = a.methods(s,id)
+            let hits = s.discover(id,src,inputs.sources,methods)?
+            if hits.len() > r.limit { hits.truncate(r.limit) }
+            a.display.matches = move hits
+        }
+    }
+    r.report(s,a.display)
+}
+
+fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> AuthorReport {
+    let s = oath.declarative.diagnostic_snapshot(r.proof.clone() ?? r.path.clone(),d,r.focus)
+    r.report(s,oath.declarative.Display { op: r.op.clone() })
+}
+
+pub fn author_command(args: Vec<str>) -> Option<u8>
+    needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process }
+{
+    if native_guide(args) is .Some(code) { return .Some(code) }
+    if !author_route(args) { return .None }
+    let r = author_request(args) ?? {
+        if args.contains("--json-version") && args.contains("2") {
+            let invalid = AuthorRequest { op: args[0].clone(), json: true,
+                focus: if args.contains("--goal") { .Some("") } else { .None } }
+            let failure = invalid.failure(author_error("usage","invalid arguments for ${args[0]}"))
+            std.sys.Stdio.write_out(failure.text) ?? ()
+            return .Some(2)
+        }
+        std.sys.Stdio.write_err_bytes(AUTHOR_USAGE) ?? ()
+        return .Some(2)
+    }
+    let out = try { r.run()? } catch {
+        Problem { why } => r.failure(author_error("reconstruct",why))
+        oath.declarative.Diagnostic { at, code, message } => r.failure(oath.declarative.Diagnostic { at, code, message })
+    }
+    std.sys.Stdio.write_out(out.text) ?? return .Some(2)
+    .Some(out.code)
+}

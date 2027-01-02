@@ -44,3 +44,36 @@ pub fn Script.prelude_imports(file: Script) -> Vec<str> {
     }
     deps
 }
+
+// A linked shift summary uses the consumer's recurrence directly. Its
+// prelude still reserves every installed name. Only an explicit import
+// or qualified use of a library enters this rule's proof graph. Expanding
+// all four unused closures together would exceed the graph edge limit.
+fn Script.prelude_edges(file: Script, fixed: Vec<str>) -> Vec<str> {
+    if file.attachments.len() == 0 || file.prelude is .None { return fixed.clone() }
+    let direct = Set.new<u64>()
+    for block in file.blocks {
+        for line in block.lines {
+            if line is .Summary(site,_,i) && site.side == "ref" && site.kind == "loop" {
+                let _ = direct.insert(i)
+            }
+        }
+    }
+    let linked = false
+    for i in 0..file.reasons.len() {
+        let .Apply(m) = file.reasons[i] else { continue }
+        if m.name.text == "halve_count" { return fixed.clone() }
+        if m.name.text == "shift_count" {
+            if !direct.contains(i) { return fixed.clone() }
+            linked = true
+        }
+    }
+    if !linked { return fixed.clone() }
+    let deps: Vec<str> = []
+    for name in fixed {
+        let prefix = "$name."
+        if file.imports.any(|i| i.text == name) || file.terms.any(|t| t.head.text.starts_with(prefix)) ||
+           file.reasons.any(|r| r is .Apply(m) && m.name.text.starts_with(prefix)) { deps.push(name.clone()) }
+    }
+    deps
+}

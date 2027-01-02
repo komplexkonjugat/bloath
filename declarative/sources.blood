@@ -34,7 +34,13 @@ priv fn Loader.visit(mut l: Loader, src: Sources, name: str, text: str, installe
     if l.tokens > oath_kernel.ROW_CAP { fail bad }
     // Installed edges are selected from method heads before any sibling
     // lookup. Their entire transitive closure stays in the installed set.
-    let edges = file.prelude_imports()
+    let profile = file.prelude_imports()
+    let edges = file.prelude_edges(profile)
+    if edges.len() != profile.len() {
+        for label in profile {
+            if !src.installed.any(|m| m.name == label) { fail problem(Position {},"import","missing prelude module `$label`") }
+        }
+    }
     let fixed = edges.len()
     for item in file.imports {
         if !edges.contains(item.text) { edges.push(item.text.clone()) }
@@ -46,7 +52,7 @@ priv fn Loader.visit(mut l: Loader, src: Sources, name: str, text: str, installe
     let depth = 1u64
     for i in 0..edges.len() {
         let edge = edges[i]
-        let fixed_edge = installed || i < fixed
+        let fixed_edge = installed || i < fixed || !src.project.any(|s| s.name == edge)
         let pool = if fixed_edge { src.installed.view_of() } else { src.project.view_of() }
         let found: Option<u64> = .None
         for j in 0..pool.len {

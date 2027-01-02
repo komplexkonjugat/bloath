@@ -1,0 +1,98 @@
+/// The cache supplies proof bytes only. A CLI report, decoded pin or
+/// cache filename never replaces the consumer's independently built job.
+namespace oath
+
+priv fn AuthorInput.cache_key(a: AuthorInput, sources: oath.declarative.Sources, format: oath.declarative.Format)
+    -> str fails { Problem, oath.declarative.Diagnostic } {
+    let src = oath.declarative.Source { name: a.name.clone(), text: a.source.text.clone() }
+    let lib = sources.load(src)?
+    let fields: Vec<str> = ["native-v2",a.name.clone(),a.lock.clone(),a.display.pin.clone() ?? "",
+        if format is .OKC1 { "OKC1" } else { "OKP1" },if a.authored { "authored" } else { "generated" }]
+    if a.goal is .Some(g) {
+        let job = g.lower()?
+        let bad = author_error("reconstruct","cannot reconstruct the consumer statement")
+        let statement = job.statement() ?? fail bad
+        let bytes = statement.encode() ?? fail bad
+        fields.push(sha(bytes.view_of()))
+    }
+    for u in lib.units {
+        fields.push(if u.installed { "installed" } else { "project" })
+        fields.push(u.name.clone())
+        fields.push(sha(u.file.source))
+    }
+    sha(std.json.encode(fields))
+}
+
+fn AuthorInput.replay(a: AuthorInput, sources: oath.declarative.Sources, move bytes: Vec<u8>,
+                      format: oath.declarative.Format) -> oath.declarative.Snapshot
+    fails { Problem, oath.declarative.Diagnostic } {
+    let bad = author_error("replay.refused","the certificate did not replay against the current consumer")
+    // The target graph intentionally omits unused local steps. A Replay
+    // of an authored attachment must still check every one of them.
+    let snapshot = if a.authored { a.check(sources,.None,format,true)? } else {
+        oath.declarative.Snapshot { name: a.name.clone(), revision: "", focus: .None, format, attachment: true }
+    }
+    if a.authored && !(snapshot.verdict is .Proved) { return snapshot }
+    let statements: Vec<u8> = []
+    let actual = if a.goal is .Some(g) {
+        let job = g.lower()?
+        let consumer = job.statement() ?? fail bad
+        statements = consumer.encode() ?? fail bad
+        if snapshot.verdict is .Proved(closed) && statements != closed.statements { fail bad }
+        if !a.authored {
+            snapshot.mode = move job.mode
+            snapshot.revision = sha(statements.view_of())
+        }
+        move job.subject
+    } else {
+        let .Proved(closed) = snapshot.verdict else { fail bad }
+        statements = closed.statements.clone()
+        a.law_subject()
+    }
+    let bill = oath.declarative.replay_bill(statements.view_of(),actual,bytes.view_of(),format) ?? fail bad
+    snapshot.bill = .Some(bill)
+    snapshot.verdict = .Proved(oath.declarative.Artifact { statements, evidence: bytes })
+    snapshot
+}
+
+priv fn write_native(src: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
+    validate_output(src,dest)?
+    std.sys.Fs.write_atomic(dest,bytes) ?? fail Problem { why: "cannot publish $dest" }
+}
+
+fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarative.Sources)
+    -> oath.declarative.Snapshot needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
+    let format: oath.declarative.Format = if (r.output is .Some(out) && out.ends_with(".okp")) ||
+        (r.evidence is .Some(ev) && ev.ends_with(".okp")) { .OKP1 } else { .OKC1 }
+    let cache: Option<str> = .None
+    let evidence = r.evidence.clone()
+    let miss = author_error("cache.miss","no native proof for the current inputs at budget zero")
+    if r.cache is .Some(dir) {
+        let key = a.cache_key(sources,format)?
+        let ext = if format is .OKC1 { "okc" } else { "okp" }
+        let path = std.path.join(dir,"$key.$ext")
+        if std.sys.Fs.exists(path) ?? fail author_error("input","cannot inspect $dir") {
+            evidence = .Some(path.clone())
+        } else if r.deterministic { fail miss }
+        cache = .Some(move path)
+    }
+    let snapshot = if evidence is .Some(path) {
+        let raw = std.sys.Fs.read_regular_bounded(path,oath_kernel.CERT_CAP)
+            ?? fail author_error("replay.refused","cannot read bounded certificate $path")
+        a.replay(sources,raw.view_of().to_vec(),format)?
+    } else {
+        if r.deterministic && !a.authored { fail miss }
+        a.check(sources,r.focus,format,r.deterministic)?
+    }
+    if snapshot.verdict is .Proved(artifact) {
+        if evidence is .None && cache is .Some(path) && r.cache is .Some(dir) {
+            std.sys.Fs.make_dir_all(dir) ?? fail author_error("input","cannot create $dir")
+            write_native(r.path,path,artifact.evidence.view_of())?
+        }
+        if r.output is .Some(path) {
+            if path.ends_with(".oks") { write_native(r.path,path,artifact.statements.view_of())? }
+            else { write_native(r.path,path,artifact.evidence.view_of())? }
+        }
+    }
+    snapshot
+}

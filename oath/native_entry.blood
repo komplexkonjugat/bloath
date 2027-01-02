@@ -64,6 +64,12 @@ priv fn run(args: Vec<str>) -> u8
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    // The positional driver takes an explicit GOAL before the source and
+    // a separate statement stream for Replay. Suffixes alone overlap v2.
+    let positional = args.len() >= 5 && args[0] is "check" | "replay" &&
+        args[1] is "typed" | "u64" | "positive" | "contract" | "midpoint" | "first" &&
+        !args.any(|a| a.starts_with("--"))
+    if !positional && oath.author_command(args) is .Some(code) { return code }
     if args.len() == 3 && args[0] == "build" && args[1] == "--std-store" { return blood.drive.cli_entry(args) }
     let code = try { run(args)? } catch {
         oath.Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n") ?? return 2; 2u8 }

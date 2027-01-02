@@ -1,5 +1,74 @@
 namespace oath.declarative
 
+test "native utilization holes and rigid misses show ranked hints and instantiated conclusions" provide { std.sys.SystemFs } {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    for name in ["logic","addition","order"] {
+        r.sources.installed.push(Source { name: name.clone(), text: std.sys.Fs.read_text("native-math/$name.proof")? })
+    }
+    let file = sample("import order
+        lemma elapsed(slot,busy,total) requires h: order.Le(busy,total);
+        ensures order.Le(busy,fork(nil,busy)); {
+            have open: order.Le(busy,fork(nil,busy)) by ?;
+            have wrong: order.Le(busy,fork(nil,busy)) by h;
+            finish by order.le_refl { a: total };
+        }")
+    let s = check(file,r)?
+    s.suggest("busy.proof",file,r.sources)
+    let rows = std.json.Value.parse(s.json_v2())?.get("targets")?.at(0)?.get("goals")?
+    let start = rows.len()-3
+    for i in start..rows.len() {
+        let result = rows.at(i)?.get("result")?
+        let hints = result.get("hints")?
+        assert hints.len() > 0 && hints.len() <= 3 && (hints.at(0)?.as_str() ?? "").starts_with("order.le_next ")
+        if i == start { assert result.get("status")?.as_str() == .Some("hole"); continue }
+        assert result.get("code")?.as_str() == .Some("match.rigid")
+        let actual = if i == start+1 { "order.Le(busy, total)" } else { "order.Le(total, total)" }
+        assert result.get("diff")?.as_str() == .Some("expected: order.Le(busy, fork(nil, busy))\nactual: $actual")
+    }
+}
+
+test "native utilization probes obey the hypotheses and report the exact failing calc input" {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    let file = sample("lemma busy(x: u8) requires live: x != 0; ensures x == x; {
+        have positive: x != 0 by live;
+        calc percent { from x; == 0u8 by compute; }
+        finish by refl;
+    }")
+    let s = check(file,r)?
+    assert s.verdict == .Unknown && s.goals[0].status == .Proved
+    assert s.goals[1].witness is .Some(.LocalExecution { actual: "1", expected: "0" })
+    assert s.goals[1].words == [1u64] && s.goals[1].attempts == 2 && s.goals[1].admitted == 1
+    assert s.goals[2].blocked == [s.goals[1].id.clone()] && s.goals[3].status == .Proved
+}
+
+test "native utilization exposes stable reason positions and isolated single-step probes" {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    let src = sample("lemma busy(x) ensures left(x) == left(x); {
+    have spare: 1u8 == 1 by ?;
+    finish by ?answer;
+}")
+    let s = check(src,r)?
+    let id = "busy.proof:3:15"
+    assert s.goals[1].id == id
+    let input = Source { name: "busy.proof", text: src.text.clone() }
+    let text = s.probe(input,id,"refl")?
+    assert text == src.text.replace("?answer","refl")
+    assert (try s.probe(input,id,"refl; finish by refl")) is .Err
+    let revised = check(sample(text),r)?
+    let wire = std.json.Value.parse(revised.json_v2())?.get("targets")?.at(0)?
+    assert wire.get("goals_proved")?.as_u64() == .Some(1) && wire.get("goals_total")?.as_u64() == .Some(2)
+    assert wire.get("unused_hints")?.len() == 1 && wire.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert wire.get("goals")?.at(0)?.get("blame_layer")?.as_str() == .Some("script_error")
+    r.focus = .Some(id.clone())
+    let probe = check(sample(text),r)?
+    let doc = std.json.Value.parse(probe.json_v2(Display { op: "try" }))?
+    assert doc.get("targets")?.at(0)?.get("verdict")?.is_null() && doc.get("exit")?.as_u64() == .Some(0)
+    assert probe.verdict == .Unknown && probe.goals[1].obligation_key == s.goals[1].obligation_key
+}
+
 test "utilization focus and explanation distinguish nested facts from induction branches in either order" {
     let r = utilization()
     let id = "utilization/keep/@nil/finish"
@@ -107,7 +176,7 @@ test "utilization v2 witness tags are closed and preserve the original word text
     let witnesses: Vec<Witness> = [
         .ClosedExpression { lhs: "64", rhs: "63" },
         .LocalExecution { inputs: values.clone(), expected: "None", actual: "Some(50)" },
-        .Transition { before: values.clone(), after: [("elapsed","0")], reachable: .None },
+        .Transition { before: values.clone(), transition: ["elapsed -= 1"], after: [("elapsed","0")], reachable: .None },
         .SummaryTrace { site: "busy * 100", trace: ["multiply","divide"] },
         .ConsumerReplay { format: "OCV1", digest: digest("utilization"), replay: ["utilization"] },
         .Model { assignments: values.clone() }

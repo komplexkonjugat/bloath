@@ -184,6 +184,13 @@ fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, m
 {
     let batch = tool.prepare(input, db, [Target { name: target.clone(), file: file.clone() }])?
     defer batch.read.cs.close()
+    if mode is .Typed {
+        let bad = Problem { why: "cannot close the selected typed entry $target" }
+        let root = batch.entry(target) ?? fail bad
+        let link = batch.read.cs.selected_link(root) ?? fail bad
+        let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
+        tool.native_imports(mut batch.read.sites,prog,link,.None)?
+    }
     tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views,
                                              pin: mode is .Pin, typed: mode is .Typed })?
 }

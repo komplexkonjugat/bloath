@@ -151,13 +151,13 @@ fn NativeMethod.describe(method: NativeMethod, sites: blood.drive.ImportSites, d
 // ImportSites. Recover only the callees in this entry's explicit cone,
 // by definition id, from the image-bound row pack. Their contracts and
 // bodies then pass through exactly the same checks as local helpers.
-priv fn Compiler.native_imports(tool: Compiler, mut sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle,
+fn Compiler.native_imports(tool: Compiler, mut sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle,
                                link: blood.query.LinkInputs, unit: Option<blood.link.UnitId>)
     needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "cannot recover linked standard-library source" }
-    let .Main { entry_unit, .. } = prog.entry else { fail bad }
-    let root = if unit is .Some(id) { prog.unit_by_id.get_cloned(id) ?? fail bad } else { entry_unit }
+    let root = if unit is .Some(id) { prog.unit_by_id.get_cloned(id) ?? fail bad }
+               else if prog.entry is .Main { entry_unit, .. } { entry_unit } else { fail bad }
     let cone = Set.new<blood.link.UnitId>()
     for i in call_cone(prog,[root])? { let _ = cone.insert(prog.units[i].id) }
     let wanted = Map.new<blood.ingest.Lineage,blood_core.DefName>()

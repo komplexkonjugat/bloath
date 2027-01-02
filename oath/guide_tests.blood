@@ -1,5 +1,66 @@
 namespace oath
 
+test "native guide checks every positive cell, prelude name, command and flag" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let page = author_guide()
+    let plain = page.render()
+    let json = std.json.decode<AuthorGuide>(std.json.encode(page))?
+    assert json.v == 2 && json.render() == plain && plain.contains("Write this, not that")
+    let commands = Set.new<str>()
+    for args in json.commands {
+        let r = author_request(args) ?? fail std.Malformed { at: 1 }
+        assert r.op == args[0] && plain.contains("bloath ${std.text.join(args," ")}")
+        let _ = commands.insert(r.op.clone())
+    }
+    for name in ["diagnose","goals","scaffold","check","search","explain","try"] { assert commands.contains(name) }
+    let examples = [row.write.clone() for row in json.habits]
+    examples.push(json.example.clone())
+    let lib = oath.math.native_catalog() ?? fail std.Malformed { at: 2 }
+    let reverse = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
+    let length = linked_pair("varint_len","example.pb_varint_len",false)?
+    for example in examples {
+        assert plain.contains(example)
+        for token in ["proof 1;","attach :=","attach entry :=","fn(","fn (","derive","Sigma","Type",
+                      "NatElim","VecElim","IdElim","BoolElim","ListElim","by_bv","by_word","by_finite",
+                      "by_lanes","by_poly","sorry","admit","axiom","qed",":="] {
+            assert !example.contains(token)
+        }
+        let f = oath.declarative.parse(example)?
+        for edge in f.imports { assert lib.any(|m| m.name == edge.text) }
+        if f.prelude is .Some(p) {
+            assert p.digest == oath.declarative.WORDS_V1_DIGEST
+            for name in f.prelude_imports() { assert lib.any(|m| m.name == name) }
+            for reason in f.reasons {
+                let .Apply(method) = reason else { continue }
+                if method.name.text == "lanes" { continue }
+                assert p.rules.any(|rule| rule.alias == method.name.text &&
+                    method.fields.all(|field| rule.fields.contains(field.name.text)))
+            }
+        }
+        let src = oath.declarative.Sources { installed: lib.clone() }
+        if f.attachments.len() != 0 {
+            let g = if f.prelude is .Some { length } else { reverse }
+            let a = g.attachment(g.describe("check",.None)?,"example.proof",.Some(example.clone()))?
+            let s = a.check(src,.None,.OKC1)?
+            if example.contains("?") {
+                assert s.verdict == .Unknown && s.goals.any(|row| row.status == .Hole)
+                assert s.goals.all(|row| row.status is .Hole | .Proved)
+            } else { assert s.verdict is .Proved }
+        } else {
+            assert f.lemmas.len() != 0
+            let a = AuthorInput { source: oath.declarative.Source { name: "elapsed.proof", text: example.clone() },
+                name: "elapsed", display: oath.declarative.Display {} }
+            let s = a.check(src,.None,.OKC1)?
+            if !(s.verdict is .Proved) {
+                std.sys.Stdio.write_err_bytes("unproved guide example: $example\n")?
+                for g in s.goals { if g.status != .Proved { std.sys.Stdio.write_err_bytes("${g.id}: ${g.detail}\n")? } }
+                fail std.Malformed { at: 3 }
+            }
+        }
+    }
+}
+
 test "offline guide topics share the text and JSON descriptions" {
     for (topic,phrase) in [("overview","bloath guide grammar"),("grammar","induction"),
                             ("tactics","rw(fit"),("math","theorem add_zero"),("workflow","--require-translation")] {

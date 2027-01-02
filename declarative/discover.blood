@@ -1,0 +1,201 @@
+/// Offline proposal generation. Match ordered arguments (including repeat
+/// occurrences), then instantiate each premise in the visible context.
+/// A match is a suggestion only. Applying it still goes through Check.
+namespace oath.declarative
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Patch {
+    pub file: str
+    pub rev: str
+    pub edits: Vec<(u64,u64,str)>
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Preview {
+    pub modules: u64 = 0
+    pub bytes: u64 = 0
+    pub declarations: u64 = 0
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+pub struct Suggestion {
+    pub name: str
+    pub method: str
+    pub rank: u64 = 0
+    pub kind: str = "exact"
+    pub unmet: Option<str> = .None
+    pub requires_import: Option<str> = .None
+    pub patch: Patch
+    pub cost_preview: Preview = Preview {}
+}
+
+priv fn qualified(f: Script, owner: str, op: str) -> str {
+    if owner != "" && f.definitions.any(|def| def.name.text == op) { "$owner.$op" } else { op.clone() }
+}
+
+priv fn unify(law: Script, owner: str, lemma: Lemma, query: Script, root: u64) -> Option<Map<str,u64>> {
+    let pairs: Vec<(u64,u64)> = [(lemma.claim,root)]
+    let args = Map.new<str,u64>()
+    while pairs.len() != 0 {
+        let (i,j) = pairs.pop() ?? return .None
+        let a = law.terms[i]
+        let b = query.terms[j]
+        let name = a.head.text
+        if !a.call && a.args.len() == 0 && lemma.params.any(|p| p.name.text == name) {
+            if args.get_cloned(name) is .Some(k) && query.describe(k) != query.describe(j) { return .None }
+            args.insert(name.clone(),j)
+            continue
+        }
+        if a.call != b.call || a.args.len() != b.args.len() || qualified(law,owner,name) != b.head.text { return .None }
+        for k in 0..a.args.len() { pairs.push((a.args[k],b.args[k])) }
+    }
+    .Some(move args)
+}
+
+fn premise(f: Script, owner: str, values: Map<str,str>, root: u64, depth: u64 = 0) -> Option<str> {
+    if depth >= MAX_DEPTH { return .None }
+    let t = f.terms[root]
+    let op = qualified(f,owner,t.head.text)
+    if !t.call && t.args.len() == 0 { return .Some(values.get_cloned(op) ?? op.clone()) }
+    let args: Vec<str> = []
+    for i in t.args { args.push(premise(f,owner,values,i,depth+1) ?? return .None) }
+    if t.call { return .Some("$op(${std.text.join(args,", ")})") }
+    if args.len() == 1 { return .Some("$op${args[0]}") }
+    .Some("(${args[0]} $op ${args[1]})")
+}
+
+priv fn preview(sources: Sources, name: str) -> Option<Preview> {
+    let pending: Vec<str> = [name.clone()]
+    let seen = Set.new<str>()
+    let cost = Preview {}
+    while pending.len() != 0 {
+        let next = pending.pop() ?? return .None
+        if !seen.insert(next.clone()) { continue }
+        let unit = for u in sources.installed { if u.name == next { break u } } else { return .None }
+        let f = parse(unit.text) ?? return .None
+        cost.modules += 1
+        cost.bytes += unit.text.len
+        cost.declarations += f.lemmas.len()+f.definitions.len()
+        for i in f.imports { pending.push(i.text.clone()) }
+    }
+    .Some(cost)
+}
+
+priv fn propose(g: Goal, rev: str, name: str, method: str) -> Suggestion {
+    let patch = Patch { file: g.file.clone(), rev: rev.clone(), edits: [] }
+    if g.end > g.at.offset { patch.edits.push((g.at.offset,g.end,method.clone())) }
+    Suggestion { name: name.clone(), method: method.clone(), patch }
+}
+
+priv fn suggest_lemma(g: Goal, rev: str, lib: Library, env: Vec<Binding>, root: u64, owner: str,
+                      law: Script, lemma: Lemma) -> Option<Suggestion> {
+    let unit = lib.units.len()-1
+    let f = lib.units[unit].file
+    let args = unify(law,owner,lemma,f,root) ?? return .None
+    let d = Dag.new()
+    let bindings: Vec<Binding> = []
+    for b in env { bindings.push(d.variable(b.name,b.data.sort,b.variable ?? return .None) ?? return .None) }
+    let fields: Vec<str> = []
+    let values = Map.new<str,str>()
+    for p in lemma.params {
+        let key = p.name.text
+        let sort = sort_of(p.sort) ?? return .None
+        let text = if args.get_cloned(key) is .Some(i) {
+            let _ = lib.typed(unit,mut d,bindings,i,.Some(sort)) ?? return .None
+            f.describe(i)
+        } else if binding(env,key) is .Some(b) && b.data.sort == sort { key.clone() }
+        else if sort == .Tree && key is "slot" | "inner" {
+            // A spare parameter can affect the literal binder chosen in a
+            // fold or quantifier. Do not invent a slot in such a claim.
+            let _ = lib.typed(unit,mut d,bindings,root,.Some(.Bool)) ?? return .None
+            if d.nodes.any(|n| n.op is 6 | 13 | 14) { return .None }
+            "nil"
+        }
+        else { return .None }
+        fields.push("$key: $text")
+        values.insert(key.clone(),text)
+    }
+    let name = "$owner.${lemma.name.text}"
+    let method = if fields.len() == 0 { name.clone() } else { "$name { ${std.text.join(fields,", ")} }" }
+    let hit = propose(g,rev,name,method)
+    for h in lemma.premises {
+        let need = premise(law,owner,values,h.value) ?? return .None
+        if g.given.any(|a| a.1 == need) { continue }
+        if hit.unmet is .Some { return .None }
+        hit.kind = "near_miss"
+        hit.unmet = .Some("${h.name.text}: $need")
+    }
+    if !f.imports.any(|i| i.text == owner) && !f.prelude_imports().contains(owner) {
+        hit.requires_import = .Some(owner.clone())
+        let at = if f.prelude is .Some(p) { p.id.at.offset+p.id.text.len } else { 0u64 }
+        let insert = if at == 0 { "import $owner\n" } else { "\nimport $owner\n" }
+        hit.patch.edits.push((at,at,move insert))
+    }
+    .Some(move hit)
+}
+
+pub fn Snapshot.discover(s: Snapshot, id: str, source: Source, sources: Sources, methods: Vec<str> = [])
+    -> Vec<Suggestion> fails { Diagnostic }
+{
+    let g = s.goals[s.unique_goal(id) ?? fail problem(Position {},"goal","expected one goal")]
+    let hits: Vec<Suggestion> = []
+    for method in methods { hits.push(propose(g,s.revision,method,method)) }
+    for (name,claim) in g.given {
+        if g.need == claim { hits.push(propose(g,s.revision,name,name)) }
+    }
+    let lib = sources.load(source)?
+    let i = lib.units.len()-1
+    let d = Dag.new()
+    let env: Vec<Binding> = []
+    for (name,ty) in g.vars {
+        let sort = sort_of(ty) ?? fail type_error(g.at,"unknown goal sort")
+        env.push(d.variable(name,sort,env.len().to_u16())?)
+    }
+    if (try lib.units[i].file.expression(g.need)) is .Ok(root) {
+        let term = lib.units[i].file.terms[root]
+        if term.head.text == "==" && term.args.len() == 2 &&
+            lib.units[i].file.describe(term.args[0]) == lib.units[i].file.describe(term.args[1]) {
+            hits.push(propose(g,s.revision,"refl","refl"))
+        }
+        for src in sources.installed {
+            if sources.project.any(|p| p.name == src.name) { continue }
+            let law = parse(src.text)?
+            let cost: Option<Preview> = .None
+            for lemma in law.lemmas {
+                let hit = suggest_lemma(g,s.revision,lib,env,root,src.name,law,lemma) ?? continue
+                if cost is .None { cost = preview(sources,src.name) }
+                hit.cost_preview = cost ?? continue
+                hits.push(move hit)
+            }
+        }
+    }
+    hits.sort_by(|x: Suggestion, y: Suggestion| -> Ordering {
+        if x.kind != y.kind { x.kind.cmp(y.kind) }
+        else if x.cost_preview.bytes != y.cost_preview.bytes { x.cost_preview.bytes.cmp(y.cost_preview.bytes) }
+        else { x.name.cmp(y.name) }
+    })
+    for j in 0..hits.len() { hits[j].rank = j+1 }
+    move hits
+}
+
+// Rank only after checking. Discovery cannot affect the context, the
+// certificate or the verdict, even if an optional catalog is unavailable.
+pub fn Snapshot.suggest(mut s: Snapshot, file: str, source: Source, sources: Sources) {
+    for i in 0..s.goals.len() {
+        let g = s.goals[i]
+        if g.file != file || !(g.status is .Hole | .Unproved) || s.focus is .Some(id) && g.id != id { continue }
+        let hits = s.discover(g.id,source,sources) ?? continue
+        let hints: Vec<str> = []
+        for hit in hits {
+            let hint = hit.method.clone()
+            if hit.requires_import is .Some(name) { hint.push(" (import $name)") }
+            if hit.unmet is .Some(need) { hint.push(" (missing $need)") }
+            hints.push(move hint)
+            if hints.len() == 3 { break }
+        }
+        s.goals[i].hints = move hints
+    }
+}
