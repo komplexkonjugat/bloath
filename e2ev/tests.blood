@@ -7,19 +7,48 @@ priv fn test_root() -> str needs { std.sys.Fs } {
 priv fn test_symbol(example: str) -> str {
     match example {
         "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
-        "border" | "signed_frame" => "frame", "xor_order" => "xorshift_next", "guarded" => "run_start", _ => example.clone()
+        "border" => "frame", "xor_order" => "xorshift_next", "guarded" => "run_start", _ => example.clone()
     }
 }
 
-priv fn run_producer(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
-    let result = std.sys.Process.run_status(cmd)?
-    if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result); assert false }
+priv fn check_producer(result: std.sys.Output) {
+    if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result.clone()); assert false }
 }
 
-priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Command)
-    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+priv fn run_producer(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
+    check_producer(std.sys.Process.run_status(cmd)?)
+}
+
+// Each export and translation independently checks the same pinned
+// source. Give concurrent producers disjoint databases and destinations.
+priv fn producer(root: str, example: str, task: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError }
+{
+    let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath")?
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd,"$root/$example")
+    let cpu = if task == "wasm" { "generic" } else { "x86-64-v3" }
+    let env: Vec<str> = ["BLOOD_DB=$root/$example-$task-db", "BLOOD_CPU=$cpu", "BLOOD_OFFLINE=1", "TMPDIR=$root"]
+    for key in ["PATH", "HOME", "BLOOD_CACHE_DIR", "BLOOD_CC", "BLOOD_WASM_LD", "BLOOD_OBJ_CACHE"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    cmd.env = .Some(move env)
+    cmd
+}
+
+priv fn run_producers(commands: Vec<std.sys.Command>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let results = std.sys.run_batch(commands,2)?
+    assert results.len() == commands.len()
+    for result in results { check_producer(result) }
+}
+
+priv fn test_sources(root: str, example: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
 {
     let dir = "$root/$example"
+    std.sys.Fs.make_dir_all(dir)?
+    let source = std.sys.Env.var("E2EV_EXAMPLES") ?? "${test_root()}/release-examples/ecosystem"
+    let cmd = producer(root,example,"so")?
     let symbol = test_symbol(example)
     if example is "prime" | "border" {
         let package = "$source/../$example"
@@ -40,10 +69,9 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
-    } else if symbol is "frame" | "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
+    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
         "shift" | "pack_signed" | "zigzag" | "masked" | "full_mask" | "wide_bits" | "u16_at" {
-        let package = if symbol == "frame" { "tiles" } else { "example" }
-        let manifest = "Package { name: \"$package\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
+        let manifest = "Package { name: \"example\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
         if example == "wide_bits" {
@@ -61,33 +89,22 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
         }
     }
+    let exports: Vec<std.sys.Command> = []
     for ext in ["oks","okp"] {
-        cmd.args = ["prove",".",symbol.clone(),"--budget","0","--out","$root/$example.$ext"]
-        if ext == "okp" { cmd.args.push("--emit-bir") }
-        run_producer(cmd)?
+        let job = producer(root,example,ext)?
+        job.args = ["prove",".",symbol.clone(),"--budget","0","--out","$root/$example.$ext"]
+        if ext == "okp" { job.args.push("--emit-bir") }
+        exports.push(move job)
     }
+    run_producers(exports)?
 }
 
-/// This producer runs only in the integration test. The checker receives
-/// two byte slices and an independently chosen symbol.
-priv fn compile_pair(root: str, example: str, ext: str) -> str
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+priv fn translation_command(root: str, example: str, ext: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError }
 {
-    let dir = "$root/$example"
     let output = "$root/$example-$ext"
-    let source = std.sys.Env.var("E2EV_EXAMPLES") ?? "${test_root()}/release-examples/ecosystem"
-    std.sys.Fs.make_dir_all(dir)?
-    let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath")?
-    let cmd = std.sys.command(exe)
-    std.sys.in_dir(mut cmd, dir)
+    let cmd = producer(root,example,ext)?
     let target = if ext == "so" { LINUX } else { WEB }
-    let cpu = if ext == "so" { "x86-64-v3" } else { "generic" }
-    let env: Vec<str> = ["BLOOD_DB=$root/$example-db", "BLOOD_CPU=$cpu", "BLOOD_OFFLINE=1", "TMPDIR=$root"]
-    for key in ["PATH", "HOME", "BLOOD_CACHE_DIR", "BLOOD_CC", "BLOOD_WASM_LD", "BLOOD_OBJ_CACHE"] {
-        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
-    }
-    cmd.env = .Some(move env)
-    if ext == "so" { test_sources(root, example, source, mut cmd)? }
     if example == "packed_nibble" {
         // The producer cannot edit the adapter's call and enum extraction.
         // Check the whole compiled export against the original Option BIR.
@@ -97,17 +114,38 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
         cmd.args = ["build", ".", "--release", "--translation", "--lto", "off", "--target", target.clone(),
                     "--compare", output.clone()]
     }
-    run_producer(cmd)?
-    if example == "packed_nibble" {
-        std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
+    cmd
+}
+
+/// This producer runs only in the integration test. The checker receives
+/// two byte slices and an independently chosen symbol.
+priv fn compile_targets(root: str, example: str, targets: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+{
+    if targets[0] == "so" { test_sources(root,example)? }
+    let commands: Vec<std.sys.Command> = []
+    for ext in targets { commands.push(translation_command(root,example,ext)?) }
+    if commands.len() == 1 { run_producer(commands[0])? } else { run_producers(commands)? }
+    for ext in targets {
+        let output = "$root/$example-$ext"
+        if example == "packed_nibble" {
+            std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
+        }
+        if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start" | "guarded" | "slots_of") {
+            // The native replay fixture needs the compiler's inlined TLS
+            // reset. Keep it separate from the no-LTO comparison images.
+            let cmd = producer(root,example,ext)?
+            cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]
+            run_producer(cmd)?
+        }
     }
-    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start" | "guarded" | "slots_of") {
-        // The native replay fixture needs the compiler's inlined TLS
-        // reset. Keep it separate from the no-LTO comparison images.
-        cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]
-        run_producer(cmd)?
-    }
-    output
+}
+
+priv fn compile_pair(root: str, example: str, ext: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+{
+    compile_targets(root,example,[ext.clone()])?
+    "$root/$example-$ext"
 }
 
 priv fn refused(r: Receipt, expected: Stage) -> u64 {
@@ -395,31 +433,100 @@ priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u6
     count
 }
 
-@timeout(ms: 240000)
-test "rebuild and validate the packed sieve, signed frame, views, option and record on both targets" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
-} {
+// Each example owns its build directory and its refusal count. Both
+// targets must finish before Wasm replay can check the host links.
+priv fn validate_shape(example: str, expected: u64)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal }
+{
     let temp = std.r#test.TempDir.with_prefix("e2ev-shapes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let count = 0u64
-    for example in ["prime","border","signed_frame","is_gif","packed_nibble","exit_code"] {
-        let symbol = test_symbol(example)
-        for ext in ["so","wasm"] {
-            let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
-            let dir = compile_pair(temp.path(),example,ext)?
-            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
-            let d = std.sys.Fs.read("$dir/optimized.$ext")?
-            let r = validate(bir,d,symbol,route)
-            if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
-            if example is "is_gif" | "packed_nibble" | "exit_code" {
-                let pin = ground_pin(ext == "wasm",false,symbol,bir,d)?
-                assert pin.verify(d,ground_evidence(pin,false)?,oath_kernel.WORK_CAP)? == r.instructions
-            }
-            // Only the release version has a pinned reference. The
-            // unrestricted export exercises the four overflow paths.
-            if example != "signed_frame" { differential_pair(temp.path(),example,ext,bir,d)? }
-            count += additional_controls(bir,d,symbol,route)?
+    let symbol = test_symbol(example)
+    let root = temp.path()
+    compile_targets(root,example,["so","wasm"])?
+    for ext in ["so","wasm"] {
+        let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
+        let dir = "$root/$example-$ext"
+        let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+        let d = std.sys.Fs.read("$dir/optimized.$ext")?
+        let r = validate(bir,d,symbol,route)
+        if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
+        if example is "is_gif" | "packed_nibble" | "exit_code" {
+            let pin = ground_pin(ext == "wasm",false,symbol,bir,d)?
+            assert pin.verify(d,ground_evidence(pin,false)?,oath_kernel.WORK_CAP)? == r.instructions
         }
+        differential_pair(root,example,ext,bir,d)?
+        count += additional_controls(bir,d,symbol,route)?
     }
-    assert count == 65
+    assert count == expected
+}
+
+@timeout(ms: 180000)
+test "rebuild and validate the packed sieve on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    validate_shape("prime",14)?
+}
+
+@timeout(ms: 180000)
+test "rebuild and validate the bounded tile border on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    validate_shape("border",16)?
+}
+
+@timeout(ms: 180000)
+test "rebuild and validate signed frame overflow on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-overflow")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    let dir = "$root/tiles"
+    std.sys.Fs.make_dir_all(dir)?
+    let manifest = "Package { name: \"tiles\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"frame\"] } }\n"
+    let src = std.sys.Fs.read_text("${test_root()}/e2ev/fixtures/signed_frame.blood.txt")?
+    std.sys.Fs.write_atomic("$dir/package.blood",manifest)?
+    std.sys.Fs.write_atomic("$dir/frame.blood",src)?
+    let cmd = producer(root,"tiles","so")?
+    cmd.args = ["build",".","--release","--translation","--lto","off","--compare","$root/checked"]
+    let out = std.sys.Process.run_status(cmd)?
+    assert (out.status is .Code { code: 1 }) && out.stderr.contains("REFUTED  tiles.frame: integer_overflow")
+    assert !std.sys.Fs.exists("$root/checked")?
+
+    // An unrestricted frame can trap. Check the stock compiler's four
+    // overflow branches against the real host link and its Wasm twin.
+    std.sys.Fs.write_atomic("$dir/frame.blood",src.replace("@oath\n",""))?
+    cmd.args = ["emit",".","tiles.frame","--out","$root/frame.bir"]
+    run_producer(cmd)?
+    let host = std.sys.Fs.read("$root/frame.bir")?
+    let web = signed_frame_web()
+    word_links(host,host,web,web,decode_bir(host)?,true,[],"")?
+    for (route,bir) in [(Route.X86_64,move host),(Route.Wasm32,move web)] {
+        let image = stock_export(root,dir,"frame",route == .Wasm32)?
+        let result = validate(bir,image,"frame",route)
+        if result.verdict != .VALIDATED { let _ = dbg(result); assert false }
+        assert additional_controls(bir,image,"frame",route)? == 4
+    }
+}
+
+@timeout(ms: 180000)
+test "rebuild and validate the GIF byte view on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    validate_shape("is_gif",16)?
+}
+
+@timeout(ms: 180000)
+test "rebuild and validate the packed nibble option on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    validate_shape("packed_nibble",7)?
+}
+
+@timeout(ms: 180000)
+test "rebuild and validate the exit code record on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    validate_shape("exit_code",4)?
 }

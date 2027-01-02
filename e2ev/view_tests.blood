@@ -61,6 +61,12 @@ priv fn compile_reader(root: str, name: str, web: bool) -> Vec<u8>
     let src = "namespace example\n@export(\"$name\")\npub fn $name(file: [u8]) -> $body\n"
     std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
     std.sys.Fs.write_atomic("$dir/entry.blood",std.bytes.of_str(src))?
+    stock_export(root,dir,name,web)?
+}
+
+priv fn stock_export(root: str, dir: str, name: str, web: bool) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Refusal }
+{
     let exe = std.sys.which("blood",.BinaryOnly) ?? fail ground_error("missing test compiler")
     let cmd = std.sys.command(exe)
     std.sys.in_dir(mut cmd,dir)
