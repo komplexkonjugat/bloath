@@ -4,27 +4,24 @@ In a prepared Blood workspace, copy examples/verify there and add
 "examples/verify" to the staged workspace.blood members. From that stage:
 
     blood build example_checks.main -o "$BIN/check-examples"
-    blood build oath.native.main -o "$BIN/native"
     blood build oath.main -o "$BIN/bloath"
-    BLOOD_STD_STORE="$BIN/native-store" "$BIN/native" build --std-store "$BIN/native-store"
     BLOOD_STD_STORE="$BIN/std-store-oath" "$BIN/bloath" build --std-store "$BIN/std-store-oath"
 
 Run from the checkout with the matching oath-replay on PATH and with BLOOD_STD_STORE
 unset or pointing at the store for bloath:
 
-    python3 examples/verify/verify.py --driver "$BIN/check-examples" \\
-        --pin "$BIN/bloath" --native "$BIN/native" --native-store "$BIN/native-store"
+    python3 examples/verify/verify.py --driver "$BIN/check-examples" --bloath "$BIN/bloath"
 
 Pass individual proof paths for focused checks. --output DIR also keeps
 certificates, statements and per-declaration charges for mathematical proofs.
 Their subjects are source fragments. The .roles files supply mathematical
-statements in the imported namespace. Only the native driver links Blood.
+statements in the imported namespace. Bloath links each ecosystem package
+against its actual pin and separately checks the standalone reference.
 """
 
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -155,7 +152,7 @@ def locked(directory, pin_driver):
     fresh = subprocess.run(cmd, check=True, stdout=subprocess.PIPE)
     if json.loads(fresh.stdout) != pin:
         raise ValueError(f"{directory}: regenerated signature differs from the pin")
-    return target, proof["text"]
+    return entry
 
 
 def replay_fuel(driver, statements, evidence, ticks):
@@ -171,42 +168,40 @@ def replay_fuel(driver, statements, evidence, ticks):
     print(f"{kind.upper()} {ticks} ticks, residual 0; rejected {ticks - 1}", flush=True)
 
 
-def linked(args, goal, path, prefix):
-    env = os.environ.copy()
-    if args.native_store:
-        env["BLOOD_STD_STORE"] = str(args.native_store)
-    report = subprocess.run([args.native, "check", *goal, path], env=env, stdout=subprocess.PIPE)
-    if report.returncode:
-        if report.stdout:
-            for target in json.loads(report.stdout)["targets"]:
-                for g in target["goals"]:
-                    result = g["result"]
-                    if result["status"] != "proved" and not g["blocked"]:
-                        print(f'{g["id"]}: {result["code"]} {result["detail"]}', file=sys.stderr)
-        report.check_returncode()
-    target, = json.loads(report.stdout)["targets"]
-    job, = (j for j in target["jobs"] if j["role"] == "target")
-    ticks = job["total"]["ticks"]
-    if (ticks <= 0 or target["residual"] or target["verdict"] != "PROVED" or not target["roots"]
-            or target["goals_proved"] != target["goals_total"]):
-        raise ValueError(f"{path}: incomplete target")
+def linked(args, source, function, path, prefix, mode, pin=None):
+    goal = [source, function, "--mode", mode, "--proof", path, "--budget", "0"]
+    if pin:
+        goal.extend(["--expect-oath", pin])
     oks = prefix.with_suffix(".oks")
+    ticks = None
     for kind in ("oks", "okp", "okc"):
         file = prefix.with_suffix("." + kind)
-        data = subprocess.run([args.native, kind, *goal, path], env=env, stdout=subprocess.PIPE, check=True)
+        cmd = [args.bloath, "check", *goal, "--out", file, "--json"]
+        report = subprocess.run(cmd, stdout=subprocess.PIPE)
+        if report.returncode:
+            print(report.stdout.decode(), file=sys.stderr)
+            report.check_returncode()
+        target, = json.loads(report.stdout)["targets"]
+        job, = (j for j in target["jobs"] if j["role"] == "target")
+        if ticks is None:
+            ticks = job["total"]["ticks"]
+        if (ticks <= 0 or job["total"]["ticks"] != ticks or target["residual"]
+                or target["name"] != function or target["oath_hash"] != pin or target["pinned"] != bool(pin)
+                or target["verdict"] != "PROVED" or not target["roots"]
+                or target["goals_proved"] != target["goals_total"]):
+            raise ValueError(f"{path}: incomplete or inconsistent target")
+        data = file.read_bytes()
         header = {"oks": b"OKS\x01N\x01", "okp": b"OKP1", "okc": b"OKC1\x01"}
-        if not data.stdout.startswith(header[kind]):
+        if not data.startswith(header[kind]):
             raise ValueError(f"{path}: incorrect {kind} framing")
-        if kind == "okc":
-            if data.stdout[13:21] != bytes(8):
-                raise ValueError(f"{path}: nonzero grant mask")
-        else:
-            expected = target["plan"] if kind == "oks" else job["certificate"]
-            if hashlib.sha256(data.stdout).hexdigest() != expected:
-                raise ValueError(f"{path}: {kind} differs from Check")
-        file.write_bytes(data.stdout)
+        if kind == "okc" and data[13:21] != bytes(8):
+            raise ValueError(f"{path}: nonzero grant mask")
+        if hashlib.sha256(oks.read_bytes()).hexdigest() != target["plan"]:
+            raise ValueError(f"{path}: statement differs from Check")
         if kind != "oks":
-            subprocess.run([args.native, "replay", *goal, oks, file], env=env, check=True)
+            if hashlib.sha256(data).hexdigest() != job["certificate"]:
+                raise ValueError(f"{path}: {kind} differs from Check")
+            subprocess.run([args.bloath, "replay", *goal, file], check=True)
             replay_fuel(args.replay, oks, file, ticks)
     subprocess.run([args.replay, "--okc", prefix.with_suffix(".okc")], check=True)
 
@@ -233,29 +228,33 @@ def check(args, path, output, temp):
         mathematical(args, path, prefix)
         return
     name = directory.name
-    target, baseline = locked(directory, args.pin)
-    ref = directory / "reference.blood"
+    entry = locked(directory, args.bloath)
+    target = entry["function"]
     if path.name == "oath.lock":
+        baseline = entry["proofs"][0]["text"]
         sibling = directory / "reference.proof"
         if sibling.exists() or name == "varint_len":
             if sibling.read_text() != baseline:
                 raise ValueError("reference attachment mismatch")
-        script = temp / (name + "-reference.proof")
+        # A standalone contract has no surrounding comparison lock.
+        original = temp / "standalone" / name
+        original.mkdir(parents=True)
+        ref = original / entry["source"]
+        ref.write_text(entry["baseline"][0]["text"])
+        script = original / entry["attachment"]
         script.write_text(baseline)
-        linked(args, ["contract", target, ref], script, prefix.parent / "reference")
+        linked(args, ref, target, script, prefix.parent / "reference", "contract")
         return
     if path.stem != name:
         raise ValueError("unknown linked proof")
     mode = "u64" if name in ("varint_len", "ilog") else "typed"
-    linked(args, [mode, target, ref, path.with_suffix(".blood")], path, prefix)
+    linked(args, directory, target, path, prefix, mode, entry["signature"]["oath_hash"])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--driver", type=Path, required=True)
-    parser.add_argument("--native", type=Path, default="native")
-    parser.add_argument("--native-store", type=Path)
-    parser.add_argument("--pin", type=Path, default="bloath")
+    parser.add_argument("--bloath", type=Path, default="bloath")
     parser.add_argument("--replay", type=Path, default="oath-replay")
     parser.add_argument("--output", type=Path)
     parser.add_argument("paths", type=Path, nargs="*")
