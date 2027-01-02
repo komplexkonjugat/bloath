@@ -25,9 +25,10 @@ test "native utilization exposes stable reason positions and isolated single-ste
     let s = check(src,r)?
     let id = "busy.proof:3:15"
     assert s.goals[1].id == id
-    let text = s.probe("busy.proof",src.text,id,"refl")?
+    let input = Source { name: "busy.proof", text: src.text.clone() }
+    let text = s.probe(input,id,"refl")?
     assert text == src.text.replace("?answer","refl")
-    assert (try s.probe("busy.proof",src.text,id,"refl; finish by refl")) is .Err
+    assert (try s.probe(input,id,"refl; finish by refl")) is .Err
     let revised = check(sample(text),r)?
     let wire = std.json.Value.parse(revised.json_v2())?.get("targets")?.at(0)?
     assert wire.get("goals_proved")?.as_u64() == .Some(1) && wire.get("goals_total")?.as_u64() == .Some(2)

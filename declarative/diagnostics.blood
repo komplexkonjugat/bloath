@@ -44,13 +44,14 @@ fn repair(code: str) -> str {
 
 /// Produce an in-memory revision. Parse the proposed reason in isolation
 /// first: a second command or a delimiter cannot change the continuation.
-pub fn Snapshot.probe(s: Snapshot, file: str, text: str, id: str, method: str) -> str fails { Diagnostic } {
+pub fn Snapshot.probe(s: Snapshot, source: Source, id: str, method: str) -> str fails { Diagnostic } {
     let bad = problem(Position {},"goal","expected one authored reason in the root proof")
     let index = s.unique_goal(id) ?? fail bad
     let g = s.goals[index]
     let start = g.at.offset
-    if g.file != file || start >= g.end || g.end > text.len || method.trim() != method ||
-       s.goals.any(|other| other.id != id && other.file == file && other.at.offset == start && other.end == g.end) {
+    let text = source.text
+    if g.file != source.name || start >= g.end || g.end > text.len || method.trim() != method ||
+       s.goals.any(|other| other.id != id && other.file == source.name && other.at.offset == start && other.end == g.end) {
         fail bad
     }
     let script = parse(text)?

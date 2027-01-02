@@ -56,6 +56,7 @@ pub struct Display {
     pub profile: Option<CaptureProfile> = .None
     pub skeleton: Option<str> = .None
     pub sites: Vec<str> = []
+    pub matches: Vec<Suggestion> = []
 }
 
 @derive(std.Json)
@@ -108,6 +109,7 @@ priv struct SnapshotV2 {
     changed: Vec<str>
     removed: Vec<str> = []
     targets: Vec<TargetV2>
+    matches: Vec<Suggestion> = []
     exit: u64
 }
 
@@ -253,7 +255,7 @@ pub fn Snapshot.json_v2(s: Snapshot, view: Display = Display {}) -> str {
     }
     target.stages.push(("replay",if ok { "ok" } else { "open" },if focus { "local" } else { "strict" }))
     std.json.encode(SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
-        focus: s.focus.clone(), changed, targets: [move target], exit: if ok { 0 } else { 2 } })
+        focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(), exit: if ok { 0 } else { 2 } })
 }
 
 pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {

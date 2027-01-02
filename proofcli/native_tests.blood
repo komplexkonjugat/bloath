@@ -15,3 +15,31 @@ test "native catalog binds all modules and installed edges stay in the installed
     let lib = src.sources.load(oath.declarative.Source { name: "work", text })?
     assert lib.units.len() == 4 && lib.units[2].installed
 }
+
+test "native utilization search ranks exact conclusions and one missing premise across the catalog" provide { std.sys.SystemFs } {
+    let text = "import order
+        lemma elapsed(slot,busy,total) ensures order.Le(busy,fork(nil,busy)); {
+            have same: select(total,busy,busy) == busy by ?;
+            finish by ?;
+        }"
+    let file = "elapsed.proof"
+    let subject = oath_kernel.Subject { target: .SourceFragment, entry: std.bytes.of_str("elapsed"),
+        original: std.bytes.of_str(text), candidate: [], released: [], linked: [], domain: [], observation: [],
+        edits: [], external_policy: [] }
+    let src = native_sources(file,text,true)?
+    let root = oath.declarative.Source { name: "elapsed", text }
+    let req = oath.declarative.Request { expected: subject.clone(), actual: subject, file: .Some(file),
+        sources: move src.sources }
+    let out = oath.declarative.check(root,req)?
+    let n = out.goals.len()
+    let matches = out.discover(out.goals[n-1].id,root,req.sources)?
+    assert matches.any(|m| m.name == "order.le_next" && m.kind == "exact")
+    assert matches.any(|m| m.name == "order.raise" && m.kind == "near_miss" && m.unmet == .Some("h: order.Le(busy, busy)"))
+    assert matches[0].kind == "exact"
+    let local = root.clone()
+    local.text = local.text.replace("import order","").replace("order.Le(busy,fork(nil,busy))","busy == busy")
+    let next = oath.declarative.check(local,req)?
+    let more = next.discover(next.goals[0].id,local,req.sources)?
+    assert more.any(|m| m.name == "order.constant_select" && m.requires_import == .Some("order") &&
+        m.patch.edits.len() == 2 && m.patch.rev == next.revision && m.cost_preview.modules == 3)
+}
