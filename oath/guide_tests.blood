@@ -1,6 +1,8 @@
 namespace oath
 
-test "native guide checks every positive cell, prelude name, command and flag" provide { std.sys.SystemFs, std.sys.SystemStdio } {
+test "native guide checks every positive cell, prelude name, command and flag" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
     let page = author_guide()
     let plain = page.render()
     let json = std.json.decode<AuthorGuide>(std.json.encode(page))?
@@ -15,6 +17,8 @@ test "native guide checks every positive cell, prelude name, command and flag" p
     let examples = [row.write.clone() for row in json.habits]
     examples.push(json.example.clone())
     let lib = oath.math.native_catalog() ?? fail std.Malformed { at: 2 }
+    let reverse = NativeGoal.Contract(boundary_program(REVERSE,"modular.bit_reverse")?)
+    let length = linked_pair("varint_len","example.pb_varint_len",false)?
     for example in examples {
         assert plain.contains(example)
         for token in ["proof 1;","attach :=","attach entry :=","fn(","fn (","derive","Sigma","Type",
@@ -34,10 +38,19 @@ test "native guide checks every positive cell, prelude name, command and flag" p
                     method.fields.all(|field| rule.fields.contains(field.name.text)))
             }
         }
-        if f.lemmas.len() != 0 {
+        let src = oath.declarative.Sources { installed: lib.clone() }
+        if f.attachments.len() != 0 {
+            let g = if f.prelude is .Some { length } else { reverse }
+            let a = g.attachment(g.describe("check",.None)?,"example.proof",.Some(example.clone()))?
+            let s = a.check(src,.None,.OKC1)?
+            if example.contains("?") {
+                assert s.verdict == .Unknown && s.goals.any(|row| row.status == .Hole)
+                assert s.goals.all(|row| row.status is .Hole | .Proved)
+            } else { assert s.verdict is .Proved }
+        } else {
+            assert f.lemmas.len() != 0
             let a = AuthorInput { source: oath.declarative.Source { name: "elapsed.proof", text: example.clone() },
                 name: "elapsed", display: oath.declarative.Display {} }
-            let src = oath.declarative.Sources { installed: lib.clone() }
             let s = a.check(src,.None,.OKC1)?
             if !(s.verdict is .Proved) {
                 std.sys.Stdio.write_err_bytes("unproved guide example: $example\n")?
