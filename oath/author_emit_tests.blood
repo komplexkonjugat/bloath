@@ -28,12 +28,27 @@ test "native emit exports bit reversal and an unmarked mutable Carbon shortcut w
         assert report.code == 0 && !report.text.contains("verdict") && receipt.status == "emitted"
         assert receipt.bir_path == dest && receipt.target == target && receipt.bir_bytes == raw.len()
         assert receipt.bir_sha256 == sha(raw.view_of()) && std.sys.Fs.read_text(file)? == text
+        let live = "$dir/live-$name.bir"
+        let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+        cmd.args = ["emit",file.clone(),name.clone(),"--out",live.clone(),"--json"]
+        let run = std.sys.Process.run_status(cmd)?
+        assert run.status is .Code { code: 0 } && !run.stdout.contains("verdict")
+        let meta = std.json.decode<Emission>(run.stdout)?
+        let bytes = std.sys.Fs.read(live)?
+        let wire = compiler.read_envelope(bytes.view_of(),33)?
+        assert meta.status == "emitted" && meta.target == target && meta.bir_path == live
+        assert meta.bir_bytes == bytes.len() && meta.bir_sha256 == sha(bytes.view_of())
+        assert wire.entry_abi is .Library && wire.module.functions[0].def == wire.module.entry
+        assert std.sys.Fs.read_text(file)? == text
     }
     let dest = "$dir/refused.bir"
     assert author_request(["emit",file.clone(),"rebind"]) is .None
     assert author_request(["emit","rebind","--out",dest.clone()]) is .Some(AuthorRequest { path: ".", function: "rebind" })
     let r = AuthorRequest { op: "emit", path: file.clone(), function: "missing", output: .Some(dest.clone()) }
     assert (try r.emit(mut tool,"$dir/unknown")) is .Err && !std.sys.Fs.exists(dest)?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    cmd.args = ["emit","$dir/absent.blood","bit_reverse","--out",dest.clone()]
+    assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 } && !std.sys.Fs.exists(dest)?
     r.function = "rebind"
     std.sys.Fs.write_atomic(file,"$text\nnamespace other\nfn rebind() {}")?
     assert (try r.emit(mut tool,"$dir/ambiguous")) is .Err && !std.sys.Fs.exists(dest)?
