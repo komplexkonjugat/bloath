@@ -187,6 +187,10 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
                 let (low,high) = b.literal_product(x,k)
                 let carry = b.scaled_product(x,k,low,high)
                 (move low,carry)
+            } else if !signed && b.literal_bits(x) is .Some(k) {
+                // A left literal has the same full-width product and
+                // overflow bit. Avoid expanding a general multiplier.
+                b.literal_product(y,k)
             } else { b.d.word_product(x,y,n,.Word(n,signed),checked) }
             if checked { checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow }) }
             out = move product

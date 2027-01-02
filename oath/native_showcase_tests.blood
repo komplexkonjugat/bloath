@@ -43,6 +43,24 @@ test "native linked format scan checks the carry and every low byte with high bi
     compare_showcase("value_size","0x10042108421","0x10042108420",[(std.u64.MAX-255)+k for k in 0..256],true)?
 }
 
+test "native value_size accepts a leading multiplier and preserves checked overflow" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = std.sys.Fs.read_text("release-examples/ecosystem/value_size/value_size.blood")?
+    let src = text.replace("((((format","2 * ((((format").replace("% 31) * 2","% 31)")
+    let name = "example.value_size"
+    let p = boundary_program(text,name)?
+    let q = boundary_program(src,name)?
+    let bad = boundary_program(src.replace("2 * (","0x8000000000000000 * ("),name)?
+    assert boundary_eval(p,[.Bits(3)])? == .Ok(4) && boundary_eval(q,[.Bits(3)])? == .Ok(4)
+    assert boundary_eval(bad,[.Bits(3)])? == .Err(.IntegerOverflow)
+    let goal = NativeGoal.Typed { reference: p.clone(), candidate: move q }
+    let changed = NativeGoal.Typed { reference: move p, candidate: move bad }
+    let proof = goal.authorize_native(.None)?
+    assert changed.replay(proof.artifact,proof.format) == .Unknown
+    assert (try changed.authorize_native(.None)) is .Err
+}
+
 @timeout(secs: 240)
 test "native linked slot count checks early return and the last admitted doubling" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
