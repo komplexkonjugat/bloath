@@ -379,9 +379,8 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
                 let attachment = first_sibling(choices)?
                 inputs.siblings.push((move choices,attachment.clone()))
-                let native = inputs.native_attachment(attachment,pr.native_check)?
-                if pr.native_check || native is .Some {
-                    if pr.translation { fail Problem { why: "native attachments require a source build" } }
+                if !pr.translation {
+                    let native = inputs.native_attachment(attachment)?
                     let opts = LinkOptions { single_file: false, typed: true, unit: .Some(row.id) }
                     tool.native_imports(mut read.sites,prog,link,opts.unit)?
                     let p = link_program(prog,link,read.sites,name,tool.id.image,library,opts)?
@@ -400,6 +399,15 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
                     // This proof concerns the original unit. Only a separate
                     // edit proof may authorize replacing any instruction.
                     continue
+                }
+                // Explicit translation capture has its own source and
+                // placement evidence. It cannot consume a native attachment.
+                if attachment is .Some(file) {
+                    let text = native_text(file) ?? fail Problem { why: "cannot read attachment $file" }
+                    if (try oath.declarative.parse(text)) is .Ok || !text.contains(":=") {
+                        fail Problem { why: "native attachments require a source build" }
+                    }
+                    inputs.pin(file,sha(text))?
                 }
                 let opts = LinkOptions { single_file: false, views: row.views, pin: target.pin is .Some, unit: .Some(row.id) }
                 let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)

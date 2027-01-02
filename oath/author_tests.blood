@@ -50,7 +50,7 @@ test "native build checks the captured bit reversal attachment and its complete 
     std.sys.Fs.write_atomic(file,text)?
     std.sys.Fs.write_atomic(law,bound)?
     let inputs = BuildInputs { lock: OathLock {}, cache: .None, observed: Map.new(), store: blood.drive.QueryStd {} }
-    let native = inputs.native_attachment(.Some(file.clone()),false)?
+    let native = inputs.native_attachment(.Some(file.clone()))?
     assert native is .Some && inputs.proofs.len() == 2 && inputs.native_catalog
     assert inputs.proofs.get_cloned(law) == .Some(sha(bound))
     assert inputs.siblings == [(["$dir/order.proof"],Option<str>.None)]
@@ -58,12 +58,15 @@ test "native build checks the captured bit reversal attachment and its complete 
     goal.authorize_native(native)?
     goal.authorize_native(.None)?
     std.sys.Fs.write_atomic(law,bound.replace("order.le_refl { a: x }","?"))?
-    assert (try inputs.native_attachment(.Some(file.clone()),false)) is .Err
+    assert (try inputs.native_attachment(.Some(file.clone()))) is .Err
     inputs.proofs = Map.new()
-    let changed = inputs.native_attachment(.Some(file.clone()),false)?
+    let changed = inputs.native_attachment(.Some(file.clone()))?
     assert (try goal.authorize_native(changed)) is .Err
     let bad = NativeGoal.Contract(boundary_program(REVERSE.replace("r < 256","r < 128"),"modular.bit_reverse")?)
     assert (try bad.authorize_native(native)) is .Err
+    inputs.proofs = Map.new()
+    std.sys.Fs.write_atomic(file,"attach entry := ?;")?
+    assert (try inputs.native_attachment(.Some(file.clone()))) is .Err
 }
 
 test "native consumer Replay requires an actual varint contract violation at the supplied point" provide {

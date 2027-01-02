@@ -16,7 +16,7 @@ Each target selects the same single @oath or pinned export. Structural x86-64 us
 Only checked entry.so or entry.wasm and their receipts are installed, together in one rename.
 Uses bloath-e2ev by default; set OATH_REPLAY to select an alternate checker such as oath-replay. A refused target exits 2.
 Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
-Headerless attachments select native Check. --native also requires native Check for roots without an attachment.
+Ordinary project builds use native Check and Replay with or without --native.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
 "
@@ -41,7 +41,6 @@ struct Project {
     explain: bool
     compare: bool
     translation: bool = false
-    native_check: bool = false
 }
 
 struct BuildRefuted { report: str }
@@ -83,6 +82,18 @@ fn project_command(args: Vec<str>) -> Option<u8>
     let native_check = 0u64
     let required: Vec<GroundRequest> = []
     let early_json = blood.drive.scan_format_choice(args,.Compact) is .Json
+    let version = false
+    for i in 0..argv.len() {
+        if argv[i] == "--" { break }
+        if argv[i] != "--json-version" { continue }
+        if version || argv.get_cloned(i+1) != .Some("2") {
+            return .Some(BuildReport { reason: "expected --json-version 2 once" }.print(early_json))
+        }
+        version = true
+        argv[i] = if early_json { "--no-color" } else { "--json" }
+        argv[i+1] = "--no-color"
+        early_json = true
+    }
     if args.contains("--require-translation") && blood.drive.scan_verb(args) == "build" {
         for i in 0..argv.len() {
             if argv[i] == "--" { break }
@@ -184,7 +195,6 @@ fn project_command(args: Vec<str>) -> Option<u8>
             ground_build(inv,dir,mut tool,count == 1,explicit_emit,required,mut report)?
         } else {
             let pr = resolve_project(mut inv,dir,tool.lib.dir,count == 1,compare == 1,explicit_emit,translation == 1)?
-            pr.native_check = native_check == 1
             let result = pr.compile_project(inv,mut tool)?
             report.details = result.details.clone()
             report.outputs = if pr.compare { [std.path.join(pr.out,file) for file in pr.outputs()] } else { [pr.out.clone()] }
