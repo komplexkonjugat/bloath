@@ -156,6 +156,37 @@ namespace aac
 }
 ```
 
+### Replay a safety certificate
+
+For `read.blood`, the guard must exclude `index == table.len()` before
+the read. Save the safety proof as a native `oath_kernel` certificate,
+then replay it offline against the same source:
+
+```sh
+bloath prove read.blood aac.table_entry --safety --out read.okp
+bloath replay read.blood aac.table_entry read.okp --safety --budget 0 --json
+```
+
+Use `read.okc` in both commands for the compact format. The consumer
+reconstructs the selected entry, linked code, safety obligation and any
+pinned oath hash. Replay checks the certificate with zero proof search.
+A changed entry or a certificate for a different mode fails Replay.
+`--assume` is for conditional inspection only. Bloath refuses to emit a
+certificate with it.
+
+To pass the same function to an external Lean tool, run:
+
+```sh
+bloath emit read.blood aac.table_entry --out read.bir --json
+```
+
+The [Lean decoder](../lean/Oath/BIR/Generic/Decode.lean) reads canonical
+linked BIR v33. [Export](SUPPORT.md#export-linked-bir) also works before
+the proof succeeds and outside the proof fragment. It runs no proof
+search and returns `emitted` on success, with no `PROVED` verdict.
+
+### Compare the two reads
+
 In `branch.blood` keep the same namespace, marker and signature and use
 `{ if index >= table.len() { 0 } else { table[index] } }` as the body.
 

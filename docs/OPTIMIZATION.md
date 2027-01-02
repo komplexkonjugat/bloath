@@ -46,7 +46,13 @@ alone never authorizes a rewrite.
 
 ## 4. Inspect the original program
 
+To inspect the compiler's input to optimization, export the canonical
+linked BIR v33. `bloath emit` works even when the proof is still open or
+the program falls outside the supported fragment. It runs no proof search.
+Only the separate `prove` command below can return `PROVED`.
+
 ```sh
+bloath emit prime example.prime_count_efficient --out prime.bir --json
 bloath prove prime --explain-opt --json > inventory.json
 jq '{verdict, oath_hash, optimization}' inventory.json
 ```
@@ -55,6 +61,12 @@ Require `PROVED` for the intended oath. Inspect the scope, original digest,
 locations, operations, proposed replacements and reasons for retaining
 checks. A failure at this stage leaves the corresponding edits unauthorized.
 The project interface also supports `--explain-opt` on source Replay.
+
+For a supported entry, `bloath prove [PATH] FUNCTION --safety --out FILE.okc`
+saves a [replayable safety certificate](OFFLINE.md#replay-a-safety-certificate).
+Conditional bounds supplied with `--assume` cannot authorize an edit or
+produce a certificate. Even after successful safety Replay, validate each
+requested edit against the original program.
 
 ## 5. Select the checks
 

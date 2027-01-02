@@ -46,6 +46,16 @@ example intentionally illustrates [an open result](goals/singleton.txt).
 Naming a function and recognizing its signature do not guarantee that a
 proof method can close it.
 
+## Export linked BIR
+
+`bloath emit [PATH] FUNCTION --out FILE.bir [--json]` exports the canonical
+linked Blood intermediate representation (BIR v33) for one function.
+The function must compile and link, but it can be unmarked, unproved or
+outside the supported proof fragment. Export runs no proof search and
+never reports `PROVED`. The JSON receipt gives `status: "emitted"`, the
+target, file path, byte count and SHA-256 digest. External Lean tools can
+read the file with [the linked BIR decoder](../lean/Oath/BIR/Generic/Decode.lean).
+
 ## Native coverage
 
 The native `B`, `P` and read-only `S` profiles describe the linked operations
@@ -102,25 +112,28 @@ scalar accesses. See [the cursor loop](../oath/native_packed_tests.blood).
 
 ```sh
 bloath goals release-examples/search/export.blood example.binary_search --safety --json
-bloath prove release-examples/search/export.blood example.binary_search --safety --json
 ```
 
 Inspect the individual operations, their source locations, remaining checks
-and `safety.open_sites`. A local safety result applies to the reported
-checks. It does not establish termination, the intended return value or
-whole-function equivalence. A function without arithmetic or bounds checks
-can still have unsupported operations.
+and `safety.open_sites`. A list of discharged sites alone establishes
+neither termination nor whole-function equivalence. A function without
+arithmetic or bounds checks can still have unsupported operations.
 
 * `--assume PARAM:LO:HI` supplies inclusive bounds for a zero-based argument
   during inspection. A result relying on those extra assumptions is
-  `CONDITIONAL` and cannot authorize a build edit.
+  `CONDITIONAL`. Bloath refuses certificate emission with `--assume`,
+  and conditional results cannot authorize a build edit.
 * `--plan-out NEW_DIR` exports the original BIR and a proposed safety plan.
   Check any edited image against the original and the selected sites.
   Keep the original guards for unresolved operations.
 
-The [safety reporter](../oath/safety_cli.blood) distinguishes open,
-conditional and discharged sites. [Proof-directed optimization](OPTIMIZATION.md)
-also requires validation of the proposed change.
+For a supported marked or pinned entry, use
+`bloath prove [PATH] FUNCTION --safety --out FILE.okp|FILE.okc` to save a
+consumer-bound native `oath_kernel` certificate. Choose one suffix and
+keep it for Replay: `bloath replay [PATH] FUNCTION FILE.okp --safety --budget 0`.
+See the [offline example](OFFLINE.md#replay-a-safety-certificate).
+[Proof-directed optimization](OPTIMIZATION.md) also requires validation
+of the proposed change.
 
 ## Interpret results
 

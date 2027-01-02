@@ -42,11 +42,14 @@ before the subtraction, even though the simplified answer is linear.
 
 ### Review and pin a snapshot
 
-Use the project CLI from the repository root. Start with a read-only
-inspection. `--hash-only` leaves `oath.lock` alone.
+Run from the repository root. `bloath emit` lets you inspect the linked
+Blood intermediate representation (BIR v33) before proving anything.
+It runs no proof search and never reports `PROVED`. The second command
+computes the candidate oath hash without changing `oath.lock`.
 
 ```sh
 d=release-examples/border
+bloath emit "$d/edges.blood" tiles.edges --out edges.bir --json
 bloath pin "$d/edges.blood" tiles.edges --witness 5 --hash-only --json
 ```
 
@@ -56,7 +59,7 @@ record the decision, run the following in a working copy:
 
 ```sh
 bloath pin "$d/edges.blood" tiles.edges --as tiles.frame --witness 5
-bloath prove "$d/frame.blood" tiles.frame --out border.okp --emit-bir
+bloath prove "$d/frame.blood" tiles.frame --out border.okp
 bloath replay "$d/frame.blood" tiles.frame border.okp
 ```
 
@@ -64,6 +67,11 @@ bloath replay "$d/frame.blood" tiles.frame border.okp
 For a separate candidate project, pass `--project DIR` when writing the
 pin. `--hash-only` cannot be combined with either option. Keep the resulting
 lock under independent review. Running `pin` again changes the baseline.
+
+For a separate safety check, `bloath prove [PATH] FUNCTION --safety --out FILE.okp`
+binds a certificate to the current implementation and any selected pin.
+It establishes safety on admitted inputs. Agreement with the reference
+still needs the comparison above. See [offline safety Replay](OFFLINE.md#replay-a-safety-certificate).
 
 The [lock reader](../oath/lock.blood) restores the saved source and proof
 inputs, recompiles the snapshot and recovers the signature. The lock

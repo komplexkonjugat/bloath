@@ -122,8 +122,8 @@ implementation. In a separate working copy, with `p=examples/primes` and
 
 ```sh
 bloath pin "$p/reference.blood" direct.trial --as demo.packed --witness 6
-bloath prove "$p/packed.blood" demo.packed --expect-oath "$approved" \
-  --out packed.okp --emit-bir
+bloath emit "$p/packed.blood" demo.packed --out packed.bir
+bloath prove "$p/packed.blood" demo.packed --expect-oath "$approved" --out packed.okp
 bloath replay "$p/packed.blood" demo.packed packed.okp --expect-oath "$approved"
 ```
 
