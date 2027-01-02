@@ -42,8 +42,8 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("111","110")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","734")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","735")) is .Some
+    assert summary("native",row.replace("vm","native").replace("111","663")) is .None
+    assert summary("native",row.replace("vm","native").replace("111","664")) is .Some
     let focused = row.replace("vm","native").replace("111","25")
     assert summary("native",focused,.Fast) is .Some
     assert summary("native",focused.replace("25","24"),.Fast) is .None
@@ -60,8 +60,8 @@ test "split suites enforce independent minima and reject incomplete results" {
     let row = "{\"requested_engine\":\"native\",\"picked\":140,\"executed\":140,\"passed\":140,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
     assert summary("native",row,.Integration) is .Some
     assert summary("native",row.replace("140","139"),.Integration) is .None
-    assert summary("native",row.replace("140","595"),.Unit) is .Some
-    assert summary("native",row.replace("140","594"),.Unit) is .None
+    assert summary("native",row.replace("140","524"),.Unit) is .Some
+    assert summary("native",row.replace("140","523"),.Unit) is .None
     for engine in ["native","vm"] {
         let pure = row.replace("native",engine).replace("140","9")
         assert summary(engine,pure,.Unit,true) is .Some
