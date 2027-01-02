@@ -1,0 +1,498 @@
+import addition
+import bounds
+import divisors
+import euclidean
+import marks
+import odds
+import order
+import primes
+import product
+import run
+import words
+
+// Before the cursor j use rows through p. From j onward only the
+// earlier rows count. This describes the contents of every cell,
+// including the interval between consecutive multiples.
+fn cross(slot,inner,p,j,t0) = select(order.le(j,t0),divisors.prefix(slot,inner,t0,p),divisors.prefix(slot,inner,t0,
+    words.inc(p)));
+pred Crossed(slot,inner,p,j,t0) = cross(slot,inner,p,j,t0)==words.one;
+pred Partial(slot,inner,n,p,j,v,t0) = order.Le(t0,n)&&v==cross(slot,inner,p,j,t0);
+
+lemma initial_point(g,r,x)
+ensures select(g,x,select(select(g,r,words.one),words.one,x)) == x; {
+    induction g {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma square_start(slot,inner,outer,frame,depth,p,t0)
+requires lo: order.Le(words.two,p);
+ensures cross(slot,inner,p,product.mul(slot,p,p),t0) == divisors.prefix(slot,inner,t0,p); {
+    rewrite marks.prefix_step forward at lhs;
+    finish by initial_point {g:order.le(product.mul(slot,p,p),t0),r:product.remainder(slot,t0,p),
+        x:divisors.prefix(slot,inner,t0,p)};
+}
+
+lemma at_square(slot,inner,outer,frame,depth,p,t0)
+requires lo: order.Le(words.two,p);
+requires h: Crossed(slot,inner,p,product.mul(slot,p,p),t0);
+ensures marks.Covered(slot,inner,p,t0); {
+    rewrite square_start backward at lhs;
+    finish by h;
+}
+
+lemma begin_row(slot,inner,outer,frame,depth,n,p,v,t0)
+requires lo: order.Le(words.two,p);
+requires h: marks.Rows(slot,inner,n,p,v,t0);
+ensures Partial(slot,inner,n,p,product.mul(slot,p,p),v,t0); {
+    rewrite square_start forward at goal;
+    finish by logic;
+}
+
+lemma row_done(slot,inner,outer,frame,depth,p,j,t0)
+requires stop: order.Lt(t0,j);
+ensures cross(slot,inner,p,j,t0) == divisors.prefix(slot,inner,t0,words.inc(p)); {
+    finish by order.fail_le {a:j,b:t0,x:divisors.prefix(slot,inner,t0,p),y:divisors.prefix(slot,inner,t0,words.inc(p))};
+}
+
+lemma end_row(slot,inner,outer,frame,depth,n,p,j,v,t0)
+requires stop: order.Lt(n,j);
+requires h: Partial(slot,inner,n,p,j,v,t0);
+ensures marks.Rows(slot,inner,n,words.inc(p),v,t0); {
+    have cut: order.Lt(t0,j) by words.smaller {x:t0,y:n,z:j};
+    rewrite row_done backward at goal;
+    finish by logic;
+}
+
+lemma row_stride(slot,inner,outer,frame,depth,p,j,q)
+requires row: primes.Composite(slot,j,p,q);
+ensures primes.Composite(slot,words.plus(j,p),p,words.inc(q)); {
+    have u: order.Le(p,words.inc(q)) by order.raise {a:p,b:q};
+    have e: product.mul(slot,p,q) == words.nat(j) by logic;
+    have prod: product.mul(slot,p,words.inc(q)) == words.nat(words.plus(j,p)) by {
+        rewrite words.mul_right {tag:nil,a:p,b:q} forward at lhs;
+        rewrite e forward at lhs;
+        rewrite words.sum_clean {x:p,y:j} forward at lhs;
+        rewrite words.comm {x:p,y:j} forward at lhs;
+        rewrite words.clean_sum {x:j,y:p} forward at rhs;
+        finish by refl;
+    };
+    finish by auto;
+}
+
+lemma stride_positive(slot,inner,outer,frame,depth,p,j)
+requires lo: order.Le(words.two,p);
+ensures order.Lt(j,words.plus(j,p)); {
+    have pos: order.Lt(nil,p) by order.weaken {a:words.one,b:p};
+    have lt: order.Lt(words.plus(j,nil),words.plus(j,p)) by words.plus_strict {a:j,b:nil,c:p};
+    have start: order.Le(j,words.plus(j,nil)) by {
+        rewrite words.sum_nil {x:j} forward at lhs;
+        rewrite words.right_le {a:j,b:j} forward at lhs;
+        finish by order.le_refl {a:j};
+    };
+    finish by words.smaller {x:j,y:words.plus(j,nil),z:words.plus(j,p)};
+}
+
+lemma crossed_here(slot,inner,outer,frame,depth,p,j,q)
+requires row: primes.Composite(slot,j,p,q);
+ensures Crossed(slot,inner,p,words.plus(j,p),j); {
+    rewrite row_done {j:words.plus(j,p),t0:j} forward at lhs where { stop by stride_positive; };
+    finish by marks.include_row {t0:j};
+}
+
+// For each of the tests below, fill the inactive arm with a point
+// known to satisfy the comparison. Distributing the comparison over
+// the selector proves the required implication as a residual equation.
+lemma lower_choice(slot,inner,outer,frame,depth,r,b,x,y)
+ensures order.le(b,select(r,x,y)) == select(r,order.le(b,x),order.le(b,y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,order.le(b,x),order.le(b,y)) == order.le(b,x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,order.le(b,x),order.le(b,y)) == order.le(b,y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma neg_choice(slot,inner,outer,frame,depth,r,x,y)
+ensures run.neg(select(r,x,y)) == select(r,run.neg(x),run.neg(y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,run.neg(x),run.neg(y)) == run.neg(x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,run.neg(x),run.neg(y)) == run.neg(y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma future(slot,inner,outer,frame,depth,j,b,t0)
+requires pos: order.Lt(j,b);
+ensures select(order.le(b,t0),order.le(j,t0),nil) == nil && select(order.le(b,t0),run.neg(order.le(t0,j)),nil) == nil; {
+    have lo: order.Le(b,select(order.le(b,t0),t0,b)) by {
+        rewrite lower_choice {r:order.le(b,t0),x:t0,y:b} forward at lhs;
+        rewrite order.le_refl {a:b} forward at lhs;
+        finish by primes.clear {c:order.le(b,t0)};
+    };
+    have lt: order.Lt(j,select(order.le(b,t0),t0,b)) by words.lt_le {a:j,c:select(order.le(b,t0),t0,b)};
+    have a: select(order.le(b,t0),order.le(j,t0),nil) == nil by {
+        have weak: order.Le(j,b) by order.weaken {a:j};
+        calc res {
+            from select(order.le(b,t0),order.le(j,t0),nil);
+            == select(order.le(b,t0),order.le(j,t0),order.le(j,b)) by congr using [weak];
+            == order.le(j,select(order.le(b,t0),t0,b)) by {
+            rewrite lower_choice {r:order.le(b,t0),b:j,x:t0,y:b} forward at rhs;
+            finish by refl;
+        };
+            == nil by order.weaken {a:j,b:select(order.le(b,t0),t0,b)};
+        }
+        finish by res;
+    };
+    have c: select(order.le(b,t0),run.neg(order.le(t0,j)),nil) == nil by {
+        have weak: run.neg(order.le(b,j)) == nil by order.fail_le {a:b,b:j,x:words.one,y:nil};
+        calc res {
+            from select(order.le(b,t0),run.neg(order.le(t0,j)),nil);
+            == select(order.le(b,t0),run.neg(order.le(t0,j)),run.neg(order.le(b,j))) by congr using [weak];
+            == run.neg(order.le(select(order.le(b,t0),t0,b),j)) by {
+            rewrite primes.upper_choice {c:order.le(b,t0),a:t0,k:j} forward at rhs;
+            rewrite neg_choice {r:order.le(b,t0),x:order.le(t0,j),y:order.le(b,j)} forward at rhs;
+            finish by refl;
+        };
+            == nil by order.fail_le {a:select(order.le(b,t0),t0,b),b:j,x:words.one,y:nil};
+        }
+        finish by res;
+    };
+    finish by congr using [a,c];
+}
+
+lemma opposite_arm(r)
+ensures select(r,nil,run.neg(r)) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma below(slot,inner,outer,frame,depth,t0,b)
+ensures select(order.le(b,t0),nil,order.lt(t0,b)) == nil; {
+    have miss: order.Le(words.one,order.le(select(order.le(b,t0),words.inc(t0),b),t0)) by {
+        rewrite order.bit {x:order.le(select(order.le(b,t0),words.inc(t0),b),t0)} forward at lhs;
+        rewrite primes.upper_choice {c:order.le(b,t0),a:words.inc(t0),k:t0} forward at lhs;
+        rewrite neg_choice {r:order.le(b,t0),x:order.lt(t0,t0),y:order.le(b,t0)} forward at lhs;
+        rewrite order.fail_lt {a:t0,b:t0,x:words.one,y:nil} forward at lhs where { h by order.le_refl {a:t0}; };
+        finish by opposite_arm {r:order.le(b,t0)};
+    };
+    have ok: order.Lt(t0,select(order.le(b,t0),words.inc(t0),b)) by order.not_le {a:select(order.le(b,t0),
+        words.inc(t0),b),b:t0};
+    have e: order.Lt(t0,words.inc(t0)) by bounds.next_lt {i:t0};
+    calc res {
+        from select(order.le(b,t0),nil,order.lt(t0,b));
+        == select(order.le(b,t0),order.lt(t0,words.inc(t0)),order.lt(t0,b)) by congr using [e];
+        == order.lt(t0,select(order.le(b,t0),words.inc(t0),b)) by {
+        rewrite lower_choice {r:order.le(b,t0),b:words.inc(t0),x:words.inc(t0),y:b} forward at rhs;
+        finish by refl;
+    };
+        == nil by ok;
+    }
+    finish by res;
+}
+
+lemma cut_hit(r,h,x)
+ensures select(r,nil,select(h,x,nil)) == select(h,select(r,nil,x),nil); {
+    induction r {
+        nil => {
+            induction h {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+        fork(label0,tail0) => {
+            induction h {
+                nil => { finish by compute; }
+                fork(label1,tail1) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma less_choice(slot,inner,outer,frame,depth,r,x,y,b)
+ensures order.lt(select(r,x,y),b) == select(r,order.lt(x,b),order.lt(y,b)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,order.lt(x,b),order.lt(y,b)) == order.lt(x,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,order.lt(x,b),order.lt(y,b)) == order.lt(y,b) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma gap_bound(slot,inner,outer,frame,depth,p,j,q,x,r)
+requires row: primes.Composite(slot,j,p,q);
+requires next_row: primes.Composite(slot,x,p,r);
+requires cut: order.Lt(x,words.plus(j,p));
+ensures order.Le(x,j); {
+    have bound: order.Lt(words.nat(x),addition.add(p,words.nat(j))) by {
+        rewrite words.comm {x:j,y:p} backward at lhs;
+        finish by words.clean_lt {a:x,b:words.plus(j,p)};
+    };
+    have adj: order.Le(words.nat(x),words.nat(j)) by primes.adjacent_multiples {t:words.nat(x),j:words.nat(j)};
+    finish by order.le_trans {a:x,b:words.nat(x),c:j} where { ab by {
+        rewrite words.right_le {a:x,b:x} forward at lhs;
+        finish by order.le_refl {a:x};
+    }; bc by {
+        rewrite words.right_le {a:words.nat(x),b:j} backward at lhs;
+        finish by adj;
+    }; };
+}
+
+fn check_at(slot,p,j,t0) = select(order.le(words.plus(j,p),t0),j,select(divisors.test(slot,t0,p),t0,j));
+
+lemma gap_test(slot,inner,outer,frame,depth,p,j,t0,q)
+requires row: primes.Composite(slot,j,p,q);
+ensures select(order.le(words.plus(j,p),t0),nil,select(divisors.test(slot,t0,p),order.le(t0,j),nil)) == nil; {
+    have yes: divisors.test(slot,j,p) == nil by divisors.pass {t0:j,d:p};
+    have hit: divisors.test(slot,check_at(slot,p,j,t0),p) == nil by {
+        rewrite marks.test_choice {r:order.le(words.plus(j,p),t0),x:j,y:select(divisors.test(slot,t0,p),t0,
+            j)} forward at lhs;
+        rewrite marks.test_choice {r:divisors.test(slot,t0,p),x:t0,y:j} forward at lhs;
+        rewrite yes forward at lhs;
+        rewrite primes.clear {c:divisors.test(slot,t0,p)} forward at lhs;
+        finish by order.constant_select {x:order.le(words.plus(j,p),t0),y:nil};
+    };
+    have cut: order.Lt(check_at(slot,p,j,t0),words.plus(j,p)) by {
+        rewrite less_choice {r:order.le(words.plus(j,p),t0),x:j,y:select(divisors.test(slot,t0,p),t0,j),
+            b:words.plus(j,p)} forward at lhs;
+        rewrite less_choice {r:divisors.test(slot,t0,p),x:t0,y:j,b:words.plus(j,p)} forward at lhs;
+        rewrite stride_positive forward at lhs;
+        rewrite cut_hit {r:order.le(words.plus(j,p),t0),h:divisors.test(slot,t0,p),x:order.lt(t0,words.plus(j,
+            p))} forward at lhs;
+        rewrite below {b:words.plus(j,p)} forward at lhs;
+        finish by order.constant_select {x:divisors.test(slot,t0,p),y:nil};
+    };
+    have lo: order.Le(check_at(slot,p,j,t0),j) by gap_bound {x:check_at(slot,p,j,t0),r:product.quotient(slot,
+        check_at(slot,p,j,t0),p)} where { next_row by marks.test_factor {t0:check_at(slot,p,j,t0)}; };
+    calc res {
+        from select(order.le(words.plus(j,p),t0),nil,select(divisors.test(slot,t0,p),order.le(t0,j),nil));
+        == order.le(check_at(slot,p,j,t0),j) by {
+        rewrite primes.upper_choice {c:order.le(words.plus(j,p),t0),a:j,b:select(divisors.test(slot,t0,p),t0,j),
+            k:j} forward at rhs;
+        rewrite primes.upper_choice {c:divisors.test(slot,t0,p),a:t0,b:j,k:j} forward at rhs;
+        rewrite order.le_refl {a:j} forward at rhs;
+        finish by refl;
+    };
+        == nil by lo;
+    }
+    finish by res;
+}
+
+lemma clean_test(slot,inner,outer,frame,depth,t0,p)
+ensures divisors.test(slot,words.nat(t0),p) == divisors.test(slot,t0,p); {
+    rewrite words.right_le {a:product.mul(slot,p,p),b:t0} forward at lhs;
+    rewrite euclidean.divmod_spine {n:t0,d:p} forward at lhs;
+    finish by refl;
+}
+
+lemma here_test(slot,inner,outer,frame,depth,p,j,t0,q)
+requires row: primes.Composite(slot,j,p,q);
+ensures select(odds.diff(t0,j),divisors.test(slot,t0,p),nil) == nil; {
+    have ok: divisors.test(slot,j,p) == nil by divisors.pass {t0:j,d:p};
+    calc res {
+        from select(odds.diff(t0,j),divisors.test(slot,t0,p),nil);
+        == select(odds.diff(t0,j),divisors.test(slot,t0,p),divisors.test(slot,j,p)) by congr using [ok];
+        == divisors.test(slot,select(odds.diff(t0,j),words.nat(t0),words.nat(j)),p) by {
+        rewrite marks.test_choice {r:odds.diff(t0,j),x:words.nat(t0),y:words.nat(j)} forward at rhs;
+        rewrite clean_test forward at rhs;
+        rewrite clean_test {t0:j} forward at rhs;
+        finish by refl;
+    };
+        == divisors.test(slot,j,p) by {
+        rewrite odds.substitute {x:t0,y:j} forward at lhs;
+        finish by clean_test {t0:j};
+    };
+        == nil by ok;
+    }
+    finish by res;
+}
+
+// Four guard equations rule out the impossible cells of the table:
+// a future point is beyond j, a row hit before j + p is at most j,
+// and the current point itself is a row hit.
+lemma combine(a,b,d,r,x)
+ensures select(select(select(d,a,words.one),r,nil),select(select(b,nil,select(r,d,nil)),select(select(b,run.neg(d),
+    nil),select(select(b,a,nil),select(b,x,select(r,words.one,x)),nil),nil),nil),nil) == select(select(select(d,a,
+    words.one),r,nil),select(select(b,nil,select(r,d,nil)),select(select(b,run.neg(d),nil),select(select(b,a,nil),
+    select(select(d,a,words.one),words.one,select(a,x,select(r,words.one,x))),nil),nil),nil),nil); {
+    induction a {
+        nil => {
+            induction b {
+                nil => {
+                    induction d {
+                        nil => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+                fork(label1,tail1) => {
+                    induction d {
+                        nil => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fork(label0,tail0) => {
+            induction b {
+                nil => {
+                    induction d {
+                        nil => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+                fork(label1,tail1) => {
+                    induction d {
+                        nil => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction r {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+lemma move(a,b,d,r,x)
+requires first: select(b,a,nil) == nil;
+requires second: select(b,run.neg(d),nil) == nil;
+requires gap: select(b,nil,select(r,d,nil)) == nil;
+requires here: select(select(d,a,words.one),r,nil) == nil;
+ensures select(b,x,select(r,words.one,x)) == select(select(d,a,words.one),words.one,select(a,x,select(r,words.one,x))); {
+    calc done {
+        from select(b,x,select(r,words.one,x));
+        == select(select(select(d,a,words.one),r,nil),select(select(b,nil,select(r,d,nil)),select(select(b,run.neg(d),
+            nil),select(select(b,a,nil),select(b,x,select(r,words.one,x)),nil),nil),nil),nil) by {
+        rewrite first forward at goal;
+        rewrite second forward at goal;
+        rewrite gap forward at goal;
+        rewrite here forward at goal;
+        finish by compute;
+    };
+        == select(select(select(d,a,words.one),r,nil),select(select(b,nil,select(r,d,nil)),select(select(b,run.neg(d),
+            nil),select(select(b,a,nil),select(select(d,a,words.one),words.one,select(a,x,select(r,words.one,x))),
+            nil),nil),nil),nil) by combine;
+        == select(select(d,a,words.one),words.one,select(a,x,select(r,words.one,x))) by {
+        rewrite first forward at goal;
+        rewrite second forward at goal;
+        rewrite gap forward at goal;
+        rewrite here forward at goal;
+        finish by compute;
+    };
+    }
+    finish by done;
+}
+
+lemma future_first(slot,inner,outer,frame,depth,j,b,t0)
+requires h: select(order.le(b,t0),order.le(j,t0),nil) == nil && select(order.le(b,t0),run.neg(order.le(t0,j)),nil)
+    == nil;
+ensures select(order.le(b,t0),order.le(j,t0),nil) == nil; { finish by logic; }
+
+lemma future_second(slot,inner,outer,frame,depth,j,b,t0)
+requires h: select(order.le(b,t0),order.le(j,t0),nil) == nil && select(order.le(b,t0),run.neg(order.le(t0,j)),nil)
+    == nil;
+ensures select(order.le(b,t0),run.neg(order.le(t0,j)),nil) == nil; { finish by logic; }
+
+lemma advance_cell(slot,inner,outer,frame,depth,p,j,t0,q)
+requires row: primes.Composite(slot,j,p,q);
+ensures cross(slot,inner,p,words.plus(j,p),t0) == marks.put(cross(slot,inner,p,j,t0),j,t0); {
+    have pos: order.Lt(j,words.plus(j,p)) by stride_positive;
+    have ahead: select(order.le(words.plus(j,p),t0),order.le(j,t0),nil) == nil && select(order.le(words.plus(j,p),t0),
+        run.neg(order.le(t0,j)),nil) == nil by future {b:words.plus(j,p)};
+    rewrite marks.prefix_step forward at goal;
+    finish by move {a:order.le(j,t0),b:order.le(words.plus(j,p),t0),d:order.le(t0,j),r:divisors.test(slot,t0,p),
+        x:divisors.prefix(slot,inner,t0,p)} where { first by future_first {b:words.plus(j,p)}; second
+        by future_second {b:words.plus(j,p)}; gap by gap_test; here by here_test; };
+}
+
+lemma crossed_before(slot,inner,outer,frame,depth,p,j,t0,q)
+requires row: primes.Composite(slot,j,p,q);
+requires neq: run.neg(odds.diff(t0,j)) == nil;
+requires h: Crossed(slot,inner,p,words.plus(j,p),t0);
+ensures Crossed(slot,inner,p,j,t0); {
+    rewrite marks.put_other {v:cross(slot,inner,p,j,t0)} backward at lhs;
+    rewrite advance_cell backward at lhs;
+    finish by h;
+}
+
+lemma write_byte(slot,inner,outer,frame,depth,n,p,j,v,t0,q)
+requires row: primes.Composite(slot,j,p,q);
+requires h: Partial(slot,inner,n,p,j,v,t0);
+ensures Partial(slot,inner,n,p,words.plus(j,p),marks.put(v,j,t0),t0); {
+    have e: v == cross(slot,inner,p,j,t0) by logic;
+    rewrite advance_cell forward at goal;
+    rewrite e forward at goal;
+    finish by logic;
+}
