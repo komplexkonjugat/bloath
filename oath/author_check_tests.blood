@@ -48,3 +48,53 @@ test "native check leaves unmarked packages and global flags to Blood until veri
     std.sys.Fs.write_atomic("$root/oath.lock","invalid")?
     assert std.sys.Process.run_status(cmd)?.status is .Code { code: 2 }
 }
+
+test "native check refuses misplaced markers even with a trait named oath" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-check-placement")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"ordinary\" }\n")?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["check"]
+    let marker = "trait oath {}\n@oath struct Marker { x: u8 }\n"
+    let trap = "@oath fn traps(x: u64) -> u64 { 1 / x }\n"
+    for (source,sibling,where) in [
+        ("$marker$trap","","struct Marker"),
+        (trap.clone(),marker.clone(),"struct Marker"),
+        ("@oath struct Bad { x: u8 }","","struct Bad"),
+        ("@oath const C: u8 = 1","","const C"),
+        ("trait Codec { @oath fn ping() -> u8 }","","member ping in trait Codec")
+    ] {
+        std.sys.Fs.write_atomic("$dir/main.blood","namespace ordinary\n$source")?
+        std.sys.Fs.write_atomic("$dir/extra.blood","namespace ordinary\n$sibling")?
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 2 } && out.stdout.contains("UNKNOWN")
+        assert out.stdout.contains("@oath on $where is unsupported")
+    }
+}
+
+test "native check keeps the selected workspace obligation when a sibling fails to load" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-check-member")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"pkg_a\",\"pkg_b\"] }\n")?
+    for name in ["pkg_a","pkg_b"] {
+        std.sys.Fs.make_dir_all("$dir/$name")?
+        std.sys.Fs.write_atomic("$dir/$name/package.blood","Package { name: \"$name\" }\n")?
+    }
+    std.sys.Fs.write_atomic("$dir/pkg_a/main.blood","namespace pkg_a\n@oath fn traps(x: u64) -> u64 { 1 / x }\n")?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["check","pkg_a"]
+    for broken in ["pub fn missing(", "@oath(0) pub fn bad_attr() -> u8 { 0 }"] {
+        std.sys.Fs.write_atomic("$dir/pkg_b/main.blood","namespace pkg_b\n$broken\n")?
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 2 } && out.stdout.contains("UNKNOWN")
+        assert out.stdout.contains("pkg_b/main.blood")
+    }
+}

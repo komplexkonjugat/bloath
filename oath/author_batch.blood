@@ -44,9 +44,13 @@ fn AuthorRequest.requests(r: AuthorRequest) -> Vec<AuthorRequest>
         let file = if prefix == "" { req.path } else { root }
         let input = match (try capture_path(file,dir,prefix)) {
             .Ok(input) => move input
-            .Err(e) => { if stock { return [] }; fail e }
+            .Err(e) => {
+                if e.misplaced_marker || !stock { fail e }
+                return []
+            }
         }
-        if stock && input.refusal != "" { return [] }
+        // A checkout-wide load error cannot cancel a selected obligation.
+        if stock && input.refusal != "" && !input.has_selected_marker { return [] }
         for t in input.select(.Edit,lock,"",file)? {
             let item = req.clone()
             item.function = t.name.clone()
