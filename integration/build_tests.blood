@@ -198,5 +198,7 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
 }
 
 priv fn archive_sample(name: str) -> bool {
-    name is "foundations" | "combined" || ECOSYSTEM.contains(name)
+    if name is "foundations" | "combined" { return true }
+    for package in ECOSYSTEM { if package == name { return true } }
+    false
 }
