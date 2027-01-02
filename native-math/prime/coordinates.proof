@@ -1,0 +1,138 @@
+import addition
+import bits
+import bounds
+import capacity
+import digits
+import euclidean
+import odds
+import order
+import primes
+import product
+import run
+import words
+
+// An odd index t is stored at byte t / 16 and bit (t / 2) % 8.
+// Retain the narrowing in the address calculation.
+fn addr(slot,t0) = product.quotient(slot,t0,bounds.sixteen);
+fn raw(slot,t0) = product.remainder(slot,odds.half(slot,t0),bounds.eight);
+fn pos(slot,t0) = words.narrow(slot,bounds.eight,raw(slot,t0));
+
+lemma small_bit(slot,inner,t0)
+ensures order.Lt(raw(slot,t0),bounds.eight); { finish by euclidean.small {n:odds.half(slot,t0),d:bounds.eight}; }
+
+lemma position(slot,inner,t0)
+ensures pos(slot,t0) == raw(slot,t0); {
+    have room: order.Lt(bounds.eight,capacity.pow2(slot,bounds.eight)) by {
+        finish by digits.digit_lt {a:bounds.eight,b:capacity.pow2(slot,bounds.eight),x:capacity.pow2(slot,
+            bounds.three),y:capacity.pow2(slot,bounds.eight)} where { h by words.power_fits {k:bounds.three,
+            w:bounds.eight}; };
+    };
+    have fit: order.Lt(raw(slot,t0),capacity.pow2(slot,bounds.eight)) by words.lt_le {a:raw(slot,t0),b:bounds.eight,
+        c:capacity.pow2(slot,bounds.eight)} where { h by small_bit; v by order.weaken {a:bounds.eight,
+        b:capacity.pow2(slot,bounds.eight)}; };
+    rewrite words.narrow_small {w:bounds.eight,x:raw(slot,t0)} forward at lhs;
+    finish by words.clean_rem {n:odds.half(slot,t0),d:bounds.eight};
+}
+
+lemma pos_ok(slot,inner,t0)
+ensures order.Lt(pos(slot,t0),bounds.eight); {
+    rewrite position forward at lhs;
+    finish by small_bit;
+}
+
+lemma odd_half(slot,inner,t0)
+requires h: odds.Odd(slot,t0);
+ensures bits.bit1(odds.half(slot,t0)) == words.nat(t0); { finish by odds.odd_repr {x:t0}; }
+
+lemma address(slot,inner,t0)
+ensures addr(slot,t0) == product.quotient(slot,odds.half(slot,t0),bounds.eight); {
+    have x: bounds.sixteen == product.mul(slot,words.two,bounds.eight) by compute;
+    rewrite x forward at lhs;
+    finish by words.q_parts {n:t0,a:words.two,b:bounds.eight};
+}
+
+lemma split_half(slot,inner,t0)
+ensures addition.add(product.mul(slot,bounds.eight,addr(slot,t0)),pos(slot,t0)) == odds.half(slot,t0); {
+    rewrite address forward at lhs;
+    rewrite position forward at lhs;
+    rewrite words.clean_rem {n:odds.half(slot,t0),d:bounds.eight} backward at lhs;
+    rewrite euclidean.divmod_eq {n:odds.half(slot,t0),d:bounds.eight} forward at lhs;
+    finish by words.clean_quot {n:t0,d:words.two};
+}
+
+fn index_of(slot,b,i) = addition.add(product.mul(slot,bounds.sixteen,b),bits.bit1(i));
+
+lemma pair_bytes(slot,inner,b)
+ensures product.mul(slot,bounds.sixteen,b) == bits.bit0(product.mul(slot,bounds.eight,b)); {
+    have x: bounds.sixteen == bits.bit0(bounds.eight) by compute;
+    rewrite x forward at lhs;
+    finish by digits.product0 {a:bounds.eight,c:product.mul(slot,bounds.eight,b)};
+}
+
+lemma location(slot,inner,t0)
+requires h: odds.Odd(slot,t0);
+ensures index_of(slot,addr(slot,t0),pos(slot,t0)) == words.nat(t0); {
+    rewrite pair_bytes {b:addr(slot,t0)} forward at lhs;
+    rewrite digits.sum01 {a:product.mul(slot,bounds.eight,addr(slot,t0)),b:pos(slot,t0),c:odds.half(slot,
+        t0)} forward at lhs where { h by split_half; };
+    finish by odd_half;
+}
+
+lemma same_location(slot,inner,t0,j)
+requires a: odds.Odd(slot,t0);
+requires b: odds.Odd(slot,j);
+requires byte: addr(slot,t0) == addr(slot,j);
+requires bit_eq: pos(slot,t0) == pos(slot,j);
+ensures words.nat(t0) == words.nat(j); {
+    rewrite location backward at lhs;
+    rewrite location {t0:j} backward at rhs;
+    rewrite byte forward at lhs;
+    rewrite bit_eq forward at lhs;
+    finish by refl;
+}
+
+// Reflect a strict comparison through a common factor. If the gap
+// between the coordinates were empty, so would be its scaled gap.
+lemma zero_gap(slot,inner,r,p)
+ensures select(r,product.mul(slot,r,p),nil) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma cancel_lt(slot,inner,p,x,y)
+requires h: order.Lt(product.mul(slot,p,x),product.mul(slot,p,y));
+ensures order.Lt(x,y); {
+    have nz: run.neg(order.le(y,x)) == nil by {
+        have u: run.bit(product.mul(slot,order.le(y,x),p)) == words.one by {
+            rewrite product.scale_gap {d:p,x:y,y:x} backward at lhs;
+            finish by order.fail_le {a:product.mul(slot,p,y),b:product.mul(slot,p,x),x:nil,y:words.one};
+        };
+        calc gap { from run.neg(order.le(y,x));
+            == select(order.le(y,x),run.bit(product.mul(slot,order.le(y,x),p)),nil) by congr using [u];
+            == run.bit(select(order.le(y,x),product.mul(slot,order.le(y,x),p),nil))
+                by primes.bit_choice {r:order.le(y,x),x:product.mul(slot,order.le(y,x),p)};
+            == nil by { rewrite zero_gap {r:order.le(y,x)} forward at lhs; finish by compute; };
+        }
+        finish by gap;
+    };
+    finish by order.not_le {a:y,b:x} where { miss by order.positive {r:order.le(y,x)}; };
+}
+
+lemma addr_ok(slot,inner,t0)
+requires h: odds.Odd(slot,t0);
+requires cap: bounds.Small(slot,t0);
+ensures order.Lt(addr(slot,t0),bounds.bytes(slot)); {
+    have lo: order.Lt(product.mul(slot,bounds.sixteen,addr(slot,t0)),t0) by {
+        rewrite words.right_le {a:words.inc(product.mul(slot,bounds.sixteen,addr(slot,t0))),b:t0} backward at lhs;
+        rewrite location backward at lhs;
+        rewrite addition.add_succ {a:product.mul(slot,bounds.sixteen,addr(slot,t0)),b:bits.bit0(pos(slot,
+            t0))} forward at lhs;
+        rewrite words.drop {x:product.mul(slot,bounds.sixteen,addr(slot,t0)),y:addition.add(product.mul(slot,
+            bounds.sixteen,addr(slot,t0)),bits.bit0(pos(slot,t0)))} forward at lhs;
+        finish by order.le_add {a:product.mul(slot,bounds.sixteen,addr(slot,t0)),b:bits.bit0(pos(slot,t0))};
+    };
+    finish by cancel_lt {p:bounds.sixteen,x:addr(slot,t0),y:bounds.bytes(slot)} where { h
+        by words.lt_le {a:product.mul(slot,bounds.sixteen,addr(slot,t0)),b:t0,c:bounds.limit(slot)}; };
+}
