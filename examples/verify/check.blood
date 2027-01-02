@@ -2,7 +2,7 @@
 /// certificate against the consumer's original subject and measured fuel.
 namespace example_checks
 
-priv fn subject(lib: oath.declarative.Library) -> oath_kernel.Subject {
+priv fn subject(lib: oath.declarative.Library, roles: str) -> oath_kernel.Subject {
     let root = lib.units[lib.units.len()-1]
     let linked: Vec<Vec<u8>> = []
     for u in lib.units {
@@ -14,7 +14,7 @@ priv fn subject(lib: oath.declarative.Library) -> oath_kernel.Subject {
     oath_kernel.Subject {
         target: .SourceFragment, entry: std.bytes.of_str(root.name), linked,
         original: source.clone(), edits: [], candidate: source.clone(), released: move source,
-        domain: [], observation: [], external_policy: []
+        domain: [], observation: std.bytes.of_str(roles), external_policy: []
     }
 }
 
@@ -23,15 +23,14 @@ priv fn subject(lib: oath.declarative.Library) -> oath_kernel.Subject {
 // Check the original attachment syntax and inventory first. Introduce
 // the consumer's quantified statements in that scope, keeping each
 // proof block intact. Linked BIR examples use the native driver instead.
-priv fn declarations(move root: oath.declarative.Source, roles: str) -> oath.declarative.Source
-    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+priv fn declarations(move root: oath.declarative.Source, file: oath.declarative.Script, roles: str)
+    -> oath.declarative.Source fails { std.Malformed, oath.declarative.Diagnostic }
 {
-    let file = oath.declarative.parse(root.text)?
-    if roles == "-" {
+    if roles == "" {
         if file.attachments.len() != 0 { fail std.Malformed { at: 10 } }
         return root
     }
-    let headers = std.sys.Fs.read_text(roles)?.trim().split("\n\n")
+    let headers = roles.trim().split("\n\n")
     if headers.len() != file.attachments.len() { fail std.Malformed { at: 11 } }
     let text = ""
     let start = 0u64
@@ -63,9 +62,15 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         sources.project.push(oath.declarative.Source { name: args[2*i].clone(), text })
     }
     let script = sources.project.pop() ?? fail std.Malformed { at: 1 }
-    let root = declarations(move script,args[1])?
+    // Pin the original file and the consumer declarations separately.
+    // Resolve the original source graph before introducing any headers.
+    let roles = if args[1] == "-" { "" } else { std.sys.Fs.read_text(args[1])? }
+    let original = sources.load(script)?
+    let expected = subject(original,roles)
+    let root = declarations(move script,original.units[original.units.len()-1].file,roles)?
     let lib = sources.load(root)?
-    let expected = subject(lib)
+    let required = lib.units[lib.units.len()-1].file.lemmas.len()
+    if required == 0 || lib.units.len() != original.units.len() { fail std.Malformed { at: 14 } }
     let edges = 0u64
     let depths: Vec<u64> = []
     let roots: Vec<str> = []
@@ -93,6 +98,9 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     }
     let b = out.bill ?? fail std.Malformed { at: 3 }
     let statement = oath.declarative.decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 4 }
+    let modules = statement.modules
+    if b.ticks == 0 || b.rows > oath_kernel.ROW_CAP || modules.len() == 0 || modules.len() > lib.units.len() ||
+       modules[modules.len()-1].frames.len() != required { fail std.Malformed { at: 15 } }
     let frames = 0u64
     for m in statement.modules {
         for f in m.frames {
@@ -104,10 +112,27 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 7 }
     let streams = oath_kernel.expand_graph(b.ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
         ?? fail std.Malformed { at: 8 }
-    if cert.mask != 0 || statement.expected != expected ||
+    if frames > roots.len() || cert.mask != 0 || statement.expected != expected ||
         oath_kernel.check_job(job,expected,b.ticks,streams.pin.view_of(),streams.proof.view_of(),
             |_leaf| false) != .Accepted([]) { fail std.Malformed { at: 9 } }
     if args[0] != "-" {
+        let pin = a.statements.view_of()
+        let proof = a.evidence.view_of()
+        if oath.declarative.replay_pinned(pin,expected,b.ticks-1,proof,.OKC1) { fail std.Malformed { at: 16 } }
+        let other = expected.clone()
+        other.observation.push(0)
+        if oath.declarative.replay_pinned(pin,other,b.ticks,proof,.OKC1) { fail std.Malformed { at: 17 } }
+        let charges = "declaration\trows\tticks\n"
+        let prefix = "${root.name}/"
+        let measured = 0u64
+        for g in out.goals {
+            if !g.id.starts_with(prefix) || !roots.contains(g.id) { continue }
+            let cost = g.bill ?? fail std.Malformed { at: 18 }
+            charges = "$charges${g.id}\t${cost.rows}\t${cost.ticks}\n"
+            measured += 1
+        }
+        if measured != required { fail std.Malformed { at: 19 } }
+        std.sys.Fs.write_atomic("${args[0]}.tsv",std.bytes.of_str(charges).view_of())?
         std.sys.Fs.write_atomic("${args[0]}.okc",a.evidence.view_of())?
         std.sys.Fs.write_atomic("${args[0]}.oks",a.statements.view_of())?
     }
