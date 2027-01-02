@@ -63,7 +63,9 @@ private theorem uniform_read (same : uniform c a b)
     exact ite_eq_left ⟨rfl,fits⟩
   apply Comparison.read c a b l r shape x inside
   dsimp only [Comparison.tests]
-  rw [projected one,projected two,eq,compareWord]
+  rw [projected one,projected two,eq,
+    show compareWord c.result.bits (some x) (some x) =
+      (true,true) :: digits c.result.bits x x from rfl]
   intro v mem
   rcases List.mem_cons.mp mem with rfl | mem
   · exact checked _ (.head _)
@@ -85,12 +87,14 @@ def Verified (src dst statements proof : List Nat) :=
   let p := program src
   let q := program dst
   let r := request c src dst statements proof
-  octets r.statement = statements ∧ octets (proof.map Nat.toUInt8) = proof ∧
+  check c src dst statements proof = true ∧
+    octets r.statement = statements ∧ octets (proof.map Nat.toUInt8) = proof ∧
     ∃ l u, V31.decodeModule src = some l.image ∧ V31.decodeModule dst = some u.image ∧
       Linked p c.reference l ∧ Linked q c.implementation u ∧
       Recursion.Direct.Adequate c l.image u.image l.signature u.signature
 
 theorem verified (ok : check c src dst statements proof) : Verified c src dst statements proof := by
+  refine ⟨ok,?_⟩
   obtain ⟨inputs,pass⟩ := Bool.and_eq_true_iff.mp ok
   obtain ⟨left,right,stmt,payload⟩ := of_decide_eq_true inputs
   refine ⟨stmt,payload,?_⟩
