@@ -124,6 +124,32 @@ test "distribution inventory selects both native formats and exactly five consum
     for name in GRAPHS { assert names.contains(name) }
 }
 
+test "distribution schedules the longest proofs first without changing the inventory" {
+    let cases = distribution()?
+    let order = lpt_order(cases)
+    let heavy = ["index","counter_index","access","search","sorting","probes","ties","counter_sorts","counter_search"]
+    assert order.len() == 28 && order.len() == cases.len()
+    for i in 0..heavy.len() { assert cases[order[i]].name == heavy[i] }
+    let produce = 0u64
+    let replay = 0u64
+    for i in 0..cases.len() {
+        assert order.contains(i)
+        produce += cases[i].formats(false).len()
+        replay += cases[i].formats(true).len()
+    }
+    assert produce == 89 && replay == 56
+    assert cases[0].name == "foundations"
+}
+
+test "distribution width uses the build override then Blood jobs within bounds" {
+    assert build_jobs("","") == 4
+    assert build_jobs("bad","7") == 7
+    assert build_jobs("","0") == 1
+    assert build_jobs("0","8") == 1
+    assert build_jobs("4","8") == 4
+    assert build_jobs("99","8") == 16
+}
+
 @timeout(secs: 240)
 test "an extracted offline distribution replays both native formats and requires the sealed store" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
@@ -152,6 +178,7 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
     assert exe.env == .Some(["PATH=/nonexistent"])
     let copy = "$stage/copy"
     std.sys.Fs.make_dir_all(copy)?
+    let sample = [e.clone() for e in distribution()? if archive_sample(e.name)]
     if std.sys.Fs.exists("$OUTPUT/proofs")? {
         let _ = run("tar",["-xzf","build/$archive","-C",copy.clone()])?
         require_same_package("$copy/bloath/proofs","$OUTPUT/proofs")?
@@ -160,11 +187,7 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
     } else {
         package_sources(root)?
         std.sys.Fs.make_dir_all("$root/proofs/combined")?
-        for e in distribution()? {
-            if !archive_sample(e.name) { continue }
-            for ext in ["oks","okp","okc"] { e.verify(root,ext,false)? }
-            if e.mode != "" { e.emit(root)? }
-        }
+        batch(stage,root,sample,false,1)?
         create_archive(stage,"$stage/$archive")?
         let _ = run("tar",["-xzf","$stage/$archive","-C",copy.clone()])?
     }
@@ -180,10 +203,7 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
         let expected = std.sys.Fs.read_text("integration/$manifest.sha256")?
         assert expected.contains(proof_sums(unpacked,[name.clone()])?)
     }
-    for e in distribution()? {
-        if !archive_sample(e.name) { continue }
-        for ext in ["okp","okc"] { e.verify(unpacked,ext,true)? }
-    }
+    batch(stage,unpacked,sample,true,1)?
     std.sys.Fs.rename("$unpacked/bin/std-store-oath","$stage/saved")?
     let (function,mode,pin) = pinned("frame_samples")?
     for op in ["prove","replay"] {

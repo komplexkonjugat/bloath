@@ -302,6 +302,7 @@ fn proof_sums(root: str, names: [str], linked: bool = false) -> str needs { std.
 
 fn Example.args(e: Example, ext: str, replay: bool) -> Vec<str> {
     let file = "${base(e.name)}.$ext"
+    if ext == "bir" { return ["emit",e.source.clone(),e.target.clone(),"--out",file,"--json"] }
     let args: Vec<str> = [if replay { "replay" } else { "prove" },e.source.clone()]
     if e.mode != "" { args.push(e.target.clone()) }
     if replay { args.push(file.clone()) } else { args.append_move(["--out",file.clone()]) }
@@ -312,15 +313,10 @@ fn Example.args(e: Example, ext: str, replay: bool) -> Vec<str> {
 
 // A producer's report is only a receipt. Reconstruct the job from
 // the unpacked sources for both encodings and compare the public bytes.
-fn Example.verify(e: Example, root: str, ext: str, replay: bool)
-    needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError }
+fn Example.verify_output(e: Example, root: str, ext: str, op: str, out: std.sys.Output)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError }
 {
-    let cmd = bundled_command(root,e.args(ext,replay))?
-    // Keep compiler scratch inside the private stage, including when
-    // running in a checkout with a read-only system temporary directory.
-    cmd.env = .Some(["PATH=/nonexistent","TMPDIR=${std.sys.Fs.resolve(root)?}"])
-    let out = std.sys.Process.run_status(cmd)?
-    let bad = Error { message: "${e.name} $ext: unexpected ${cmd.args[0]} receipt (${out.status}): ${out.stderr}" }
+    let bad = Error { message: "${e.name} $ext: unexpected $op receipt (${out.status}): ${out.stderr}" }
     if !(out.status is .Code { code: 0 }) {
         let detail = if out.stdout.len <= 4096 { out.stdout.clone() } else { "oversized report" }
         fail Error { message: "${bad.message} $detail" }
@@ -337,7 +333,7 @@ fn Example.verify(e: Example, root: str, ext: str, replay: bool)
         let job = jobs.at(jobs.len()-1)?
         let goals = t.get("goals_total")?.as_u64() ?? 0
         let total = job.get("total")?
-        targets.len() == 1 && r.get("exit")?.as_u64() == .Some(0) && r.get("op")?.as_str() == .Some(cmd.args[0].clone()) &&
+        targets.len() == 1 && r.get("exit")?.as_u64() == .Some(0) && r.get("op")?.as_str() == .Some(op.clone()) &&
             t.get("name")?.as_str() == .Some(e.target.clone()) && t.get("verdict")?.as_str() == .Some("PROVED") &&
             t.get("plan")?.as_str() == .Some(plan.clone()) && t.get("residual")?.len() == 0 &&
             goals > 0 && t.get("goals_proved")?.as_u64() == .Some(goals) &&
@@ -352,22 +348,72 @@ fn Example.verify(e: Example, root: str, ext: str, replay: bool)
     if !ok { fail bad }
 }
 
-fn Example.emit(e: Example, root: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+fn Example.emit_output(e: Example, root: str, out: std.sys.Output) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let path = "${base(e.name)}.bir"
-    let args: Vec<str> = ["emit",e.source.clone(),e.target.clone(),"--out",path.clone(),"--json"]
-    let cmd = bundled_command(root,move args)?
-    cmd.env = .Some(["PATH=/nonexistent","TMPDIR=${std.sys.Fs.resolve(root)?}"])
-    let text = checked(cmd)?
+    if !(out.status is .Code { code: 0 }) {
+        fail Error { message: "${e.name}: emit failed: ${out.stderr}${out.stdout}" }
+    }
     let hash = digest(root,path)?
     let raw = std.sys.Fs.read("$root/$path")?
     let ok = try {
-        let r = std.json.Value.parse(text)?
+        let r = std.json.Value.parse(out.stdout)?
         r.get("status")?.as_str() == .Some("emitted") && (try r.get("verdict")) is .Err &&
             r.get("target")?.as_str() == .Some(e.target.clone()) && r.get("bir_path")?.as_str() == .Some(path.clone()) &&
             r.get("bir_sha256")?.as_str() == .Some(hash.clone()) && r.get("bir_bytes")?.as_u64() == .Some(raw.len()) &&
             raw.len() > 5 && raw.view_of()[..5] == [66u8,73u8,82u8,1u8,33u8]
     } catch { std.json.Bad { .. } | std.NotFound {} => false }
     if !ok { fail Error { message: "${e.name}: invalid linked BIR" } }
+}
+
+fn build_jobs(oath: str, blood: str) -> u64 {
+    let jobs = oath.parse_u64() ?? (blood.parse_u64() ?? 4u64)
+    if jobs == 0 { 1u64 } else if jobs > 16 { 16u64 } else { jobs }
+}
+
+// Schedule the longest proof closures first. Only the execution order
+// changes: receipts and manifests follow the canonical distribution.
+fn lpt_order(cases: Vec<Example>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for name in ["index","counter_index","access","search","sorting","probes","ties","counter_sorts","counter_search"] {
+        for i in 0..cases.len() { if cases[i].name == name { order.push(i) } }
+    }
+    for i in 0..cases.len() { if !order.contains(i) { order.push(i) } }
+    order
+}
+
+fn Example.formats(e: Example, replay: bool) -> Vec<str> {
+    if replay { return ["okp","okc"] }
+    if e.mode == "" { ["oks","okp","okc"] } else { ["oks","okp","okc","bir"] }
+}
+
+fn batch(stage: str, root: str, cases: Vec<Example>, replay: bool, jobs: u64)
+    needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError }
+{
+    let cmds: Vec<std.sys.Command> = []
+    let offsets = [0u64 for _i in 0..cases.len()]
+    let phase = if replay { "r" } else { "p" }
+    let scratch = std.sys.Fs.resolve(stage)?
+    for i in lpt_order(cases) {
+        offsets[i] = cmds.len()
+        for ext in cases[i].formats(replay) {
+            let tmp = "$scratch/tmp-$phase-${cmds.len()}"
+            std.sys.Fs.create_dir_mode(tmp,448)?
+            let cmd = bundled_command(root,cases[i].args(ext,replay))?
+            cmd.env = .Some(["PATH=/nonexistent","TMPDIR=$tmp"])
+            cmds.push(move cmd)
+        }
+    }
+    // run_batch returns results in command order, independent of completion.
+    let outputs = std.sys.run_batch(cmds,jobs)?
+    if outputs.len() != cmds.len() { fail Error { message: "incomplete distribution batch" } }
+    for i in 0..cases.len() {
+        let slot = offsets[i]
+        for ext in cases[i].formats(replay) {
+            if ext == "bir" { cases[i].emit_output(root,outputs[slot])? }
+            else { cases[i].verify_output(root,ext,cmds[slot].args[0],outputs[slot])? }
+            slot += 1
+        }
+    }
 }
 
 fn manifests(root: str, linked: str, write: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
@@ -386,17 +432,15 @@ fn manifests(root: str, linked: str, write: bool) needs { std.sys.Fs } fails { E
     }
 }
 
-fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+fn bundle(stage: str, version: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/bloath"
     let name = archive_name(root,version)?
     for graph in GRAPHS { std.sys.Fs.make_dir_all("$root/proofs/$graph")? }
     package_sources(root)?
     let cases = distribution()?
-    let names: Vec<str> = []
-    for e in cases {
-        for ext in ["oks","okp","okc"] { e.verify(root,ext,false)? }
-        if e.mode != "" { e.emit(root)?; names.push(e.name.clone()) }
-    }
+    let jobs = build_jobs(std.sys.Env.var("OATH_BUILD_JOBS") ?? "",std.sys.Env.var("BLOOD_JOBS") ?? "")
+    batch(stage,root,cases,false,jobs)?
+    let names = [e.name.clone() for e in cases if e.mode != ""]
     let linked = proof_sums(root,names.view_of(),true)?
     manifests(root,linked,true)?
     let path = "$stage/$name"
@@ -409,9 +453,7 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
         fail Error { message: "unpacked linked proof files differ from original" }
     }
     manifests(unpacked,linked,false)?
-    for e in cases {
-        for ext in ["okp","okc"] { e.verify(unpacked,ext,true)? }
-    }
+    batch(stage,unpacked,cases,true,jobs)?
     if std.sys.Fs.exists("$root/bin/oath-replay")? {
         fail Error { message: "pure-Blood bloath archive must not bundle bin/oath-replay" }
     }
@@ -526,24 +568,15 @@ fn build_lean() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio 
     std.sys.Stdio.write_out("Verified build/$archive\n")?
 }
 
-fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
-        fail Error { message: "run this script from the Bloath repository root" }
-    }
-    let version = release_version()?
-    if !pinned_compiler(run("blood", ["--version"])?) {
-        fail Error { message: "put Blood $RELEASE on PATH first" }
-    }
-    std.sys.Fs.make_dir_all("build")?
-    let stage = "build/.stage-${std.sys.Process.pid()}"
-    std.sys.Fs.create_dir_mode(stage, 448)?
-    defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let replacing = std.sys.Fs.exists(OUTPUT)?
-    if replacing && !std.sys.Fs.exists("$OUTPUT/.oath-build")? {
-        fail Error { message: "refusing to replace an unmanaged $OUTPUT" }
-    }
-    let dest = "$stage/bloath/bin"
-    std.sys.Fs.make_dir_all(dest)?
+const NOTICES: [str; 3] = ["BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLOOD-UNICODE-LICENSE.txt"]
+
+@derive(Copy)
+enum Build { Dev, Release, Dist, DistFromBin }
+
+fn build_bin(stage: str, dest: str, version: str, mode: Build)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError }
+{
+    let profile = if mode is .Dev { "--dev" } else { "--release" }
     prepare(stage)?
     let exe = "$dest/bloath"
     let workspace = "$stage/workspace"
@@ -561,11 +594,48 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     seal.program = "$bin/bloath"
     let _ = checked(seal)?
     std.sys.Fs.write_atomic("$dest/std-store.current", "std-store-oath\n")?
-    for file in ["BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLOOD-UNICODE-LICENSE.txt"] {
+    for file in NOTICES {
         std.sys.Fs.write("$dest/$file", std.sys.Fs.read("compiler/$file")?)?
     }
     std.sys.Fs.write("$dest/LICENSE", std.sys.Fs.read("LICENSE")?)?
-    let archive = if dist {
+}
+
+// Recreate the pre-bundle layout of --dist. Never package the local
+// installation marker, previously generated proofs or unrelated tools.
+fn reuse_bin(dest: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    if !std.bytes.eq(std.sys.Fs.read_regular_bounded("$OUTPUT/.oath-build",64)?.view_of(),RELEASE) ||
+       !std.bytes.eq(std.sys.Fs.read_regular_bounded("$OUTPUT/std-store.current",64)?.view_of(),"std-store-oath\n") {
+        fail Error { message: "expected a managed Blood $RELEASE installation in $OUTPUT" }
+    }
+    let args: Vec<str> = ["-pR","$OUTPUT/bloath","$OUTPUT/bloath-e2ev","$OUTPUT/std-store-oath",
+                          "$OUTPUT/std-store.current","$OUTPUT/LICENSE"]
+    for file in NOTICES { args.push("$OUTPUT/$file") }
+    args.push(dest.clone())
+    let _ = run("cp",move args)?
+}
+
+fn build(mode: Build)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError }
+{
+    if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
+        fail Error { message: "run this script from the Bloath repository root" }
+    }
+    let version = release_version()?
+    if !pinned_compiler(run("blood", ["--version"])?) {
+        fail Error { message: "put Blood $RELEASE on PATH first" }
+    }
+    std.sys.Fs.make_dir_all("build")?
+    let stage = "build/.stage-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let replacing = std.sys.Fs.exists(OUTPUT)?
+    if replacing && !std.sys.Fs.exists("$OUTPUT/.oath-build")? {
+        fail Error { message: "refusing to replace an unmanaged $OUTPUT" }
+    }
+    let dest = "$stage/bloath/bin"
+    std.sys.Fs.make_dir_all(dest)?
+    if mode is .DistFromBin { reuse_bin(dest)? } else { build_bin(stage,dest,version,mode)? }
+    let archive = if mode is .Dist | .DistFromBin {
         std.sys.Stdio.write_out("Packaging and replaying linked functions and mathematical proofs…\n")?
         let name = bundle(stage,version)?
         // Keep the exact, replayed pairs for the local comparison suites.
@@ -573,11 +643,16 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
         std.sys.Fs.rename("$stage/unpacked/bloath/proofs", "$dest/proofs")?
         name
     } else { "" }
-    std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?
-    // A sysroot is sealed to one compiler image. Publish the pair together.
-    if replacing { std.sys.Fs.exchange(dest, OUTPUT)? } else { std.sys.Fs.rename(dest, OUTPUT)? }
-    std.sys.Stdio.write_out("Built $OUTPUT/bloath\n")?
-    if dist {
+    if mode is .DistFromBin {
+        if std.sys.Fs.exists("$OUTPUT/proofs")? { std.sys.Fs.exchange("$dest/proofs","$OUTPUT/proofs")? }
+        else { std.sys.Fs.rename("$dest/proofs","$OUTPUT/proofs")? }
+    } else {
+        std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?
+        // A sysroot is sealed to one compiler image. Publish the pair together.
+        if replacing { std.sys.Fs.exchange(dest, OUTPUT)? } else { std.sys.Fs.rename(dest, OUTPUT)? }
+        std.sys.Stdio.write_out("Built $OUTPUT/bloath\n")?
+    }
+    if mode is .Dist | .DistFromBin {
         std.sys.Fs.rename("$stage/$archive", "build/$archive")?
         std.sys.Fs.rename("$stage/$archive.sha256", "build/$archive.sha256")?
         std.sys.Stdio.write_out("Verified build/$archive\n")?
@@ -586,20 +661,21 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
-    let dist = args.len() == 1 && args[0] == "--dist"
-    let dist_lean = args.len() == 1 && args[0] == "--dist-lean"
     let workspace = args.len() > 1 && args[0] == "--workspace" && (args[1] is "lint" | "test" ||
         args.len() == 3 && args[1] == "run" && args[2] == "integration/replay.blood")
-    if !workspace && (args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist && !dist_lean)) {
-        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist|--dist-lean]
+    if !workspace && (args.len() > 1 || args.len() == 1 && !(args[0] is "--release" | "--dist" | "--dist-from-bin" | "--dist-lean")) {
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist|--dist-from-bin|--dist-lean]
        blood run integration/build.blood -- --workspace lint|test ARGS...
        blood run integration/build.blood -- --workspace run integration/replay.blood\n") ?? ()
         return 2
     }
     let message = try {
         if workspace { return verify_compiler([args[i].clone() for i in 1..args.len()])? }
-        if dist_lean { build_lean()? }
-        else { build(if args.len() == 0 { "--dev" } else { "--release" }, dist)? }
+        if args.len() == 0 { build(.Dev)? }
+        else if args[0] == "--dist-lean" { build_lean()? }
+        else if args[0] == "--dist-from-bin" { build(.DistFromBin)? }
+        else if args[0] == "--dist" { build(.Dist)? }
+        else { build(.Release)? }
         return 0
     } catch {
         Error { message } => message
