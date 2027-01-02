@@ -261,9 +261,8 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     true
 }
 
-priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
-                               prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
-    -> bool needs { std.sys.Fs } fails { Problem }
+priv fn BuildFunction.review(row: BuildFunction, sites: blood.drive.ImportSites, prog: blood.query.ClosedBundle)
+    -> (Vec<u8>,Source,Option<SafetyProof>,SafetyReview) fails { Problem }
 {
     let i = prog.unit_by_id.get_cloned(row.id) ?? fail Problem { why: "missing safety unit" }
     let original = safety_link(prog,i)?
@@ -274,6 +273,14 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     if source.file != row.file { fail Problem { why: "safety entry source changed" } }
     let suggestion = propose_safety(original.view_of(),image,image.entry_frame)?
     let review = review_safety(original.view_of(),image,source,suggestion)?
+    (move original,move source,move suggestion,move review)
+}
+
+priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
+                               prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
+    -> bool needs { std.sys.Fs } fails { Problem }
+{
+    let (original,source,suggestion,review) = row.review(sites,prog)?
     let complete = review.complete() && !row.clauses
     if required && !complete {
         fail Problem { why: "incomplete @oath safety proof\n${review.render(pr.root)}" }
@@ -446,7 +453,15 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
             if complete && !verified { checked.checked += 1 }
             if required && !complete { fail Problem { why: "no supported safety proof or contract" } }
         } catch {
-            Problem { why, ground } => fail ground_problem(ground ?? .Source,"$name ($path): $why")
+            Problem { why, ground } => {
+                // Keep local open checks visible on an unsupported root.
+                // This diagnostic can neither recover nor authorize an edit.
+                if pr.explain && !pr.translation && root is .Some && !row.clauses &&
+                   (try row.review(read.sites,prog)) is .Ok((_,_,_,review)) && !review.complete() {
+                    why.push("\nincomplete @oath safety proof\n${review.render(pr.root)}")
+                }
+                fail ground_problem(ground ?? .Source,"$name ($path): $why")
+            }
             _ => ?
         }
     }
