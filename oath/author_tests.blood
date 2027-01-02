@@ -148,6 +148,7 @@ test "native consumer Replay requires an actual varint contract violation at the
     assert confirmed.code == 1 && doc.get("exit")?.as_u64() == .Some(1) && target.get("verdict")?.as_str() == .Some("REFUTED")
     assert doc.get("counterexample")?.get("trap")?.as_str() == .Some("division_by_zero")
     assert target.get("goals")?.at(0)?.get("witness")?.get("kind")?.as_str() == .Some("consumer_replay")
+    assert target.get("goals")?.at(0)?.get("blame_layer")?.is_null() && target.get("goals")?.at(0)?.get("fix")?.is_null()
     std.sys.Fs.write_atomic(path,encode(p.key,.Violation([1])).view_of())?
     let rejected: Option<AuthorReport> = try r.consumer_replay(a)
     assert rejected is .None
