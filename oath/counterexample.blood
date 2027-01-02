@@ -175,6 +175,23 @@ fn contract_counter(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
     fail Problem { why: "no confirmed counterexample in the search budget" }
 }
 
+// The two searches share one allowance. The model only proposes a
+// point: both selected links must be executed again in blood.eval.
+fn disagreement(a: Trace, b: Trace, limit: u64) -> Vec<u64> fails { Problem } {
+    let words = a.directions()
+    let other = b.directions()
+    for i in 0..words.len() { for n in other[i].xs { words[i].add(n) } }
+    let plan = trials(a,limit,move words)
+    for k in 0..plan.total {
+        if plan.work == 0 { break }
+        let xs = plan.point(k)
+        let .Some(.Normal(expected)) = trial(a,xs,mut plan.work) else { continue }
+        let actual = trial(b,xs,mut plan.work) ?? continue
+        if actual is .Fault { kind: .Some, .. } || actual is .Normal(n) && n != expected { return xs }
+    }
+    fail Problem { why: "no confirmed counterexample in the search budget" }
+}
+
 priv fn coordinate(s: str) -> u64 fails { Problem } {
     let bad = Problem { why: "expected a decimal natural number" }
     if s.len == 0 || s.len > 20 { fail bad }

@@ -35,6 +35,36 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     std.sys.Fs.write_atomic(path,text.replace("settings.CTRL","settings.ALT"))?
     let changed = req.link(mut tool,"$dir/changed",path)?
     assert changed.goal is .Some(g) && g.replay(art,.OKC1) == .Unknown
+    let dest = "$dir/mods.ocv"
+    let refute = author_request(["refute",path.clone(),name.clone(),"--out",dest.clone(),"--json"])
+        ?? fail std.Malformed { at: 3 }
+    let selected = refute.link(mut tool,"$dir/negative",path)?
+    let result = refute.consumer_replay(selected)?
+    let doc = std.json.Value.parse(result.text)?
+    let row = doc.get("targets")?.at(0)?
+    assert result.code == 1 && row.get("pinned")?.as_bool() == .Some(true)
+    assert row.get("mode")?.as_str() == .Some("reference") && row.get("verdict")?.as_str() == .Some("REFUTED")
+    let v = doc.get("counterexample")?
+    assert v.get("expected")?.as_u64() == .Some(0) && v.get("observed")?.as_u64() == .Some(1)
+    let again = author_request(["refute",path.clone(),name.clone(),"--replay",dest.clone(),"--budget","0","--json"])
+        ?? fail std.Malformed { at: 4 }
+    let replay = author_request(["replay",path.clone(),name.clone(),dest.clone(),"--budget","0","--json"])
+        ?? fail std.Malformed { at: 5 }
+    for read in [again,replay.clone()] {
+        let fresh = read.link(mut tool,"$dir/again-${read.op}",path)?
+        let report = read.consumer_replay(fresh)?
+        assert report.code == 1 && std.json.Value.parse(report.text)?.get("counterexample")? == v
+    }
+    let stale: Option<AuthorReport> = try replay.consumer_replay(a)
+    assert stale is .None
+    let .Some(.Pinned(current)) = selected.goal else { fail std.Malformed { at: 6 } }
+    let key = current.counter_key(selected.lock)
+    let raw = std.sys.Fs.read(dest)?
+    let .Comparison { input, expected, fault, baseline } = decode(key,raw.view_of())? else { fail std.Malformed { at: 7 } }
+    baseline[baseline.len()-1] ^= 1
+    std.sys.Fs.write_atomic(dest,encode(key,.Comparison { input, expected, fault, baseline }).view_of())?
+    let invalid: Option<AuthorReport> = try replay.consumer_replay(selected)
+    assert invalid is .None
 }
 
 test "native build checks the captured bit reversal attachment and its complete sibling closure" provide {

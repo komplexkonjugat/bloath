@@ -1,0 +1,80 @@
+/// A point can refute a comparison only after the baseline has been
+/// checked on its whole domain. Neither an admission witness nor a
+/// certificate for the changed implementation establishes totality.
+namespace oath
+
+fn PinnedComparison.counter_key(pair: PinnedComparison, lock: str) -> blood.Hash {
+    let ids = ((pair.reference.key,pair.candidate.key),(pair.oath_hash.clone(),lock.clone()))
+    blood.digest("oath.pinned.counter.v1",blood.codec.pack(ids).view_of())
+}
+
+priv fn PinnedComparison.totality(pair: PinnedComparison, attachment: Option<NativeAttachment>,
+                                  supplied: Option<Vec<u8>>) -> Vec<u8> fails { Problem } {
+    let bad = Problem { why: "cannot check baseline totality; pin the original reference with its proof in oath.lock" }
+    let goal = NativeGoal.Pinned(PinnedComparison { reference: pair.reference.clone(),
+        candidate: pair.reference.clone(), oath_hash: pair.oath_hash.clone() })
+    if supplied is .Some(bytes) {
+        // Budget-zero Replay reconstructs the statement, without running
+        // tactics or accepting a statement from the counterexample file.
+        let job = goal.lower() ?? fail bad
+        let statement = job.statement() ?? fail bad
+        let raw = statement.encode() ?? fail bad
+        let _ = oath.declarative.replay_bill(raw.view_of(),job.subject,bytes.view_of(),.OKC1) ?? fail bad
+        return bytes.clone()
+    }
+    let proof = goal.authorize_native(attachment) ?? fail bad
+    move proof.artifact.evidence
+}
+
+priv fn compare_point(p: Program, a: Trace, q: Program, b: Trace, xs: Vec<u64>) -> (Observation,Violation)
+    fails { Problem }
+{
+    a.check_words(xs)?
+    b.check_words(xs)?
+    check_projection(p,a,xs)?
+    check_projection(q,b,xs)?
+    let expected = normal_value(p,a,xs,"pinned reference input")?
+    if b.observe(xs)? is .Fault {
+        let (v,at) = confirm_trap(q,b,xs,false)?
+        v.expected = .Some(expected)
+        return (attribution(b,xs,v,at)?,move v)
+    }
+    let observed = normal_value(q,b,xs,"implementation input")?
+    if observed == expected { fail Problem { why: "the implementation agrees with the pinned reference" } }
+    let v = Violation { kind: "mismatch", input: bindings(q,b,xs), expected: .Some(expected), observed: .Some(observed),
+        trap: "", at: q.sources[0].location(.None) }
+    (Observation.Mismatch { expected, observed },move v)
+}
+
+fn AuthorRequest.compare_counter(r: AuthorRequest, pair: PinnedComparison, key: blood.Hash,
+                                 attachment: Option<NativeAttachment>, record: Option<Vec<u8>>)
+    -> (Vec<u8>,Violation) fails { Problem }
+{
+    let bad = Problem { why: "counterexample differs from the reopened pin or selected implementation" }
+    let p = pair.reference
+    let q = pair.candidate
+    let a = trace(p,true)?
+    let b = trace(q,true)?
+    a.bind_report(p)?
+    b.bind_report(q)?
+    if p.image != q.image || p.platform != q.platform || p.library != q.library ||
+       a.certificate.params != b.certificate.params || a.certificate.result != b.certificate.result { fail bad }
+    let supplied: Option<Vec<u8>> = .None
+    let xs = if record is .Some(bytes) {
+        let .Comparison { input, baseline, .. } = decode(key,bytes.view_of())? else { fail bad }
+        supplied = .Some(move baseline)
+        move input
+    } else {
+        if r.deterministic { fail Problem { why: "no pinned counterexample to replay at budget zero" } }
+        if r.point is .Some(.Violation(input)) { input.clone() }
+        else if r.point is .Some { fail bad }
+        else { disagreement(a,b,std.num.min(MAX_SEARCH,r.search_limit))? }
+    }
+    let proof = pair.totality(attachment,supplied)?
+    let (fault,v) = compare_point(p,a,q,b,xs)?
+    if r.trap_only && v.kind != "trap" { fail bad }
+    let expected = v.expected ?? fail bad
+    let bytes = encode(key,.Comparison { input: move xs, expected, fault, baseline: move proof })
+    if bytes.len() > 16384 || record is .Some(raw) && bytes != raw { fail bad }
+    (move bytes,move v)
+}

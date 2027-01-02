@@ -52,6 +52,16 @@ pub struct CaptureProfile {
     pub requirements: Vec<(str,str)>
 }
 
+// A consumer can attach the evaluator observation to its single
+// confirmed negative verdict. Local failed goals never publish it.
+pub struct Refutation {
+    pub subject: str
+    pub format: str
+    pub evidence: Option<str>
+    pub cached: bool
+    pub counterexample: std.json.Value
+}
+
 pub struct Display {
     pub op: str = "check"
     pub pin: Option<str> = .None
@@ -60,7 +70,8 @@ pub struct Display {
     pub sites: Vec<str> = []
     pub matches: Vec<Suggestion> = []
     pub counterexample: Option<str> = .None
-    pub observation: Option<std.json.Value> = .None
+    pub observation: Option<Refutation> = .None
+    pub refusal: Option<str> = .None
     pub replay: Vec<Vec<str>> = []
 }
 
@@ -118,6 +129,18 @@ priv struct SnapshotV2 {
     exit: u64
     @std.Json(omit_empty: true)
     counterexample: Option<std.json.Value> = .None
+    @std.Json(omit_empty: true)
+    evidence: Option<str> = .None
+    @std.Json(omit_empty: true)
+    evidence_format: Option<str> = .None
+    @std.Json(omit_empty: true)
+    subject: Option<str> = .None
+    @std.Json(omit_empty: true)
+    cached: Option<bool> = .None
+    @std.Json(omit_empty: true)
+    verdict: Option<str> = .None
+    @std.Json(omit_empty: true)
+    reason: Option<str> = .None
 }
 
 priv fn Goal.span(g: Goal) -> Vec<std.json.Value> {
@@ -281,8 +304,19 @@ priv fn Snapshot.wire_v2(s: Snapshot, view: Display) -> SnapshotV2 {
     target.stages.push(("replay",if ok || refuted { "ok" } else { "open" },if focus { "local" } else { "strict" }))
     let inspect = view.op is "diagnose" | "goals" | "scaffold" | "search" | "explain"
     if inspect && !s.goals.any(|g| g.path == "" && g.code != "") { ok = true }
-    SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
+    let result = SnapshotV2 { op: view.op.clone(), rev: s.revision.clone(), scope: if focus { "focus" } else { "full" },
         focus: s.focus.clone(), changed, targets: [move target], matches: view.matches.clone(),
-        exit: if refuted { 1 } else if ok { 0 } else { 2 },
-        counterexample: if refuted { view.observation.clone() } else { .None } }
+        exit: if refuted { 1 } else if ok { 0 } else { 2 } }
+    if refuted && view.observation is .Some(obs) {
+        result.counterexample = .Some(obs.counterexample.clone())
+        result.evidence = obs.evidence.clone()
+        result.evidence_format = .Some(obs.format.clone())
+        result.subject = .Some(obs.subject.clone())
+        result.cached = .Some(obs.cached)
+        result.verdict = .Some("REFUTED")
+    } else if !focus && result.exit == 2 && view.refusal is .Some {
+        result.reason = view.refusal.clone()
+        result.verdict = .Some("UNKNOWN")
+    }
+    result
 }

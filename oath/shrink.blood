@@ -37,7 +37,7 @@ priv fn simpler(n: u64, mask: u64, signed: bool, boundaries: Vec<u64>) -> Vec<u6
 // OCV1 has no external domain. Check that projecting each supplied word
 // to its linked width preserves its exact digits in the fixed signature.
 // This proves representation only; the trap still requires eval_run.
-priv fn check_projection(p: Program, t: Trace, xs: Vec<u64>) fails { Problem } {
+fn check_projection(p: Program, t: Trace, xs: Vec<u64>) fails { Problem } {
     let subject = oath_kernel.Subject { target: .Bir33(std.bytes.of_str(p.platform)), entry: std.bytes.of_str(p.target),
         original: p.module.bytes.view_of().to_vec(), linked: [blood.codec.pack(p.key)], edits: [],
         candidate: [], released: [], domain: blood.codec.pack(xs), observation: std.bytes.of_str("word widths"),

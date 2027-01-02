@@ -8,6 +8,9 @@ struct Location { function: str, file: str, line: u32 = 0, column: u32 = 0, expr
 struct Violation {
     input: Vec<Binding>
     arguments: Option<str> = .None
+    kind: str = "trap"
+    expected: Option<u64> = .None
+    observed: Option<u64> = .None
     trap: str
     at: Location
     requires_at: Option<Location> = .None

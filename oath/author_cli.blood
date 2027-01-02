@@ -9,7 +9,7 @@ const AUTHOR_USAGE: str = "Native proof authoring:
   bloath try PATH [FUNCTION] --goal ID --by METHOD [--json]
   bloath prove PATH [FUNCTION] [--proof FILE | --safety] [--out FILE.okc|FILE.oks|FILE.okp] [--cache DIR] [--budget 0] [--json]
   bloath replay PATH [FUNCTION] FILE.okc|FILE.okp|FILE.ocv [--proof FILE | --safety] [--budget 0] [--json]
-  bloath refute PATH [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] [--counterexample INPUTS:trap] [--json]
+  bloath refute [PATH] [FUNCTION] [--replay FILE.ocv | --out FILE.ocv] [--counterexample INPUTS[:trap]] [--json]
 Use --emit-bir with prove or refute and --out to save the selected .bir and any .ref.bir.
 Refute can inspect one explicitly named unmarked function. Only a confirmed violation produces evidence.
 Use comma-separated words for INPUTS, or a JSON argument array for an immutable sequence entry.
@@ -41,6 +41,7 @@ struct AuthorRequest {
     emit_bir: bool = false
     counter: bool = false
     point: Option<Claim> = .None
+    trap_only: bool = false
     bounds: Vec<InputBound> = []
     plan_out: Option<str> = .None
     optimization: OptOptions = OptOptions {}
@@ -98,16 +99,18 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
         if flag == "--counterexample" && r.op is "prove" | "refute" {
             r.counter = true
             if i == args.len() || args[i].starts_with("--") { continue }
-            let split = std.text.split_once(args[i],":") ?? return .None
-            if split.after != "trap" || split.before.len > 8192 { return .None }
-            if split.before.starts_with("[") {
-                r.point = .Some(.Structured(split.before.clone()))
+            let raw = args[i]
+            r.trap_only = raw.ends_with(":trap")
+            let input = if r.trap_only { raw[..raw.len-5].clone() } else { raw.clone() }
+            if input.len > 8192 { return .None }
+            if input.starts_with("[") {
+                r.point = .Some(.Structured(move input))
                 i += 1
                 continue
             }
             let xs: Vec<u64> = []
-            if split.before != "" {
-                for n in split.before.split(",") {
+            if input != "" {
+                for n in input.split(",") {
                     if xs.len() >= 64 { return .None }
                     xs.push(coordinate(n) ?? return .None)
                 }
@@ -138,7 +141,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
             "--reference" => r.reference = .Some(move value)
             "--reference-fn" => r.reference_fn = .Some(move value)
             "--expect-oath" if value.len == 64 => r.expected = .Some(move value)
-            "--cache" if r.op is "prove" | "check" => r.cache = .Some(move value)
+            "--cache" if r.op is "prove" | "check" | "refute" => r.cache = .Some(move value)
             "--budget" if value == "0" && r.op is "prove" | "check" | "replay" | "refute" => r.deterministic = true
             "--budget" if r.op is "prove" | "check" | "refute" => {
                 r.search_limit = value.parse_u64() ?? return .None
@@ -170,7 +173,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
     }
     r.counter = r.counter || r.op == "refute" || r.evidence is .Some(e) && e.ends_with(".ocv")
     if r.output is .Some(out) && out.ends_with(".ocv") != r.counter { return .None }
-    if r.counter && (r.cache is .Some || r.safety || r.focus is .Some || r.point is .Some && r.evidence is .Some) {
+    if r.counter && (r.safety || r.focus is .Some || r.point is .Some && r.evidence is .Some) {
         return .None
     }
     if r.evidence is .Some(path) {
@@ -198,7 +201,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
            r.mode != "" || r.reference is .Some || r.ground.len() != 0 && r.optimization.explain { return .None }
     }
     if r.counter && (r.path.ends_with(".proof") || source is .Some || r.proof is .Some || r.mode != "" ||
-        r.expected is .Some || r.reference is .Some || r.deterministic && r.evidence is .None) { return .None }
+        r.reference is .Some) { return .None }
     if r.path.ends_with(".proof") && r.proof is .Some { return .None }
     if source is .Some(path) {
         if !r.path.ends_with(".proof") || r.op == "scaffold" { return .None }
@@ -317,7 +320,9 @@ fn AuthorRequest.evaluate(r: AuthorRequest, move a: AuthorInput) -> (oath.declar
 
 fn AuthorRequest.failure(r: AuthorRequest, d: oath.declarative.Diagnostic) -> AuthorReport {
     let s = oath.declarative.diagnostic_snapshot(r.proof.clone() ?? r.path.clone(),d,r.focus)
-    r.report(s,oath.declarative.Display { op: r.op.clone() })
+    let view = oath.declarative.Display { op: r.op.clone() }
+    if r.counter { view.refusal = .Some(d.message.clone()) }
+    r.report(s,view)
 }
 
 pub fn author_command(args: Vec<str>) -> Option<u8>

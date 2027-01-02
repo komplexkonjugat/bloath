@@ -4,12 +4,14 @@ const FORMAT: str = oath.math.FORMAT
 const MAX_SEARCH: u64 = 200000
 const VIOLATION: str = "OCV1"
 
-/// A separate negative-only format. No tag in it can carry a proof.
+/// Negative evidence only. A pinned record carries a certificate for
+/// the baseline alone. It cannot certify the current implementation.
 @derive(bind.Pack)
 enum Claim {
     Violation(Vec<u64>) // Original point-only records.
     Attributed { input: Vec<u64>, fault: Observation }
     Structured(str)
+    Comparison { input: Vec<u64>, expected: u64, fault: Observation, baseline: Vec<u8> }
 }
 
 fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
@@ -40,6 +42,7 @@ fn replay_counter(p: Program, bytes: [u8]) -> Violation fails { Problem } {
     let input = match claim {
         .Violation(xs) | .Attributed { input: xs, .. } => xs.clone()
         .Structured(text) => return replay_view(p,text)?
+        .Comparison => fail Problem { why: "expected a contract counterexample" }
     }
     let (fault,v) = contract_fault(p,trace(p,true)?,input)?
     if claim is .Attributed { fault: recorded, .. } && recorded != fault {
