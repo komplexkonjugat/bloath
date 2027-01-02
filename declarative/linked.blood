@@ -101,6 +101,31 @@ pub fn Statement.replay_linked(s: Statement, actual: oath_kernel.Subject, budget
     s.linked(bytes) && replay_pinned(bytes,actual,budget,artifact.evidence.view_of(),format)
 }
 
+// OKP1 carries no descriptor. An independent consumer of a pinned graph
+// also checks the final frame's closed name and descriptor commitment.
+// Intern the literal tree so local row numbering and sharing do not matter.
+pub fn Statement.binds_entry(s: Statement, name: str) -> bool {
+    if s.modules.len() == 0 { return false }
+    let frames = s.modules[s.modules.len()-1].frames
+    if frames.len() == 0 { return false }
+    let f = frames[frames.len()-1]
+    let d = Dag.new()
+    let expected = d.entry_identity("$name/entry",s.expected,true)
+    if expected == INVALID { return false }
+    let ids: Vec<u32> = []
+    for node in f.nodes {
+        let row = node.row
+        let id = match row.op {
+            0 => d.add(.Nil)
+            2 if row.a.to_u64() < ids.len() && row.b.to_u64() < ids.len() =>
+                d.add(.Fork(ids[row.a.to_u64()],ids[row.b.to_u64()]))
+            _ => INVALID
+        }
+        ids.push(id)
+    }
+    ids.get_cloned(f.subject.to_u64()) == .Some(expected)
+}
+
 pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64, file: Option<str> = .None,
                     focus: Option<str> = .None, sources: Sources = Sources {}, deterministic: bool = false,
                     search_limit: u64 = oath_kernel.WORK_CAP)

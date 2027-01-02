@@ -1,295 +1,62 @@
-/// Reconstruct direct reference statements over the two checked library
-/// modules. All instruction guards are retained, including inferred sites.
+/// Independent comparison of the selected word programs and closed
+/// Replay of the consumer's native reference statement.
 namespace e2ev
-
-priv fn Shapes.fold_bits(mut g: Shapes, tag: u64, width: u32, a: u32, b: u32) -> u32 {
-    let nat = g.prim(.Nat)
-    let zero = g.num(0)
-    let one = g.num(1)
-    let two = g.num(2)
-    let x = g.var(1)
-    let y = g.var(0)
-    let ax = g.call("remainder",[x,two])
-    let by = g.call("remainder",[y,two])
-    let left = g.call("same",[ax,one])
-    let right = g.call("same",[by,one])
-    let predicate = if tag == 9 { g.call("both",[left,right]) } else {
-        let boolean = g.prim(.Bool)
-        let yes = g.prim(.True)
-        g.call("Choose",[boolean,right,yes,left])
-    }
-    let u = g.call("quotient",[x,two])
-    let v = g.call("quotient",[y,two])
-    let rec = g.var(2)
-    let partial = g.app(rec,u)
-    let high = g.app(partial,v)
-    let even = g.call("add",[high,high])
-    let odd = g.prim(.Succ,[even])
-    let choose = g.call("Choose",[nat,predicate,odd,even])
-    let arrow = g.pi(nat,nat)
-    let binary = g.pi(nat,arrow)
-    let motive = g.lam(nat,binary)
-    let init = g.lam(nat,zero)
-    let base = g.lam(nat,init)
-    let step = g.lam(nat,choose)
-    step = g.lam(nat,step)
-    step = g.lam(binary,step)
-    step = g.lam(nat,step)
-    g.prim(.NatElim,[motive,base,step,width,a,b])
-}
 
 priv fn plain_tag(tag: u64) -> u64 {
     match tag { 27 | 28 | 29 | 30 | 31 => tag-27, 32 | 33 => tag-20, _ => tag }
 }
 
-priv fn Shapes.op(mut g: Shapes, mut guards: Vec<u32>, raw: u64, bits: u64, a: u32, b: u32)
-    -> u32 fails { Refusal }
-{
-    let tag = plain_tag(raw)
-    let w = g.num(bits)
-    let cap = g.call("capacity",[w])
-    if tag == 0 || tag == 2 {
-        let value = g.call(if tag == 0 { "add" } else { "mul" },[a,b])
-        guards.push(g.call("le",[value,cap]))
-        return value
-    }
-    if tag == 1 {
-        guards.push(g.call("le",[b,a]))
-        return g.call("sub",[a,b])
-    }
-    if tag is 3 | 4 {
-        let zero = g.num(0)
-        guards.push(g.call("lt",[zero,b]))
-        return g.call(if tag == 3 { "quotient" } else { "remainder" },[a,b])
-    }
-    if tag is 9 | 10 { return g.fold_bits(tag,w,a,b) }
-    if tag is 12 | 13 {
-        guards.push(g.call("lt",[b,w]))
-        let k = g.call("capacity",[b])
-        let scale = g.prim(.Succ,[k])
-        if tag == 13 { return g.call("quotient",[a,scale]) }
-        let product = g.call("mul",[a,scale])
-        let modulus = g.prim(.Succ,[cap])
-        return g.call("remainder",[product,modulus])
-    }
-    if tag is 21 | 22 {
-        let same = g.call("same",[a,b])
-        return if tag == 21 { same } else { g.call("neg",[same]) }
-    }
-    if tag is 23 | 24 | 25 | 26 {
-        return g.call(if tag is 23 | 25 { "lt" } else { "le" },if tag <= 24 { [a,b] } else { [b,a] })
-    }
-    fail ground_error("reference operation")
+// The two compiler keys are opaque consumer data. Check their canonical
+// framing and target names; the entry identity commits to both keys.
+priv fn linked_key(bytes: [u8], name: str) fails { Refusal } {
+    let r = Reader { stage: .Bir, end: bytes.len }
+    if text(mut r,bytes)? != name { fail ground_error("reference link name") }
+    for _ in 0..4 { let _ = leb(mut r,bytes,64,false)? }
+    finish(r,bytes)?
 }
 
-priv fn Shapes.guard_all(mut g: Shapes, guards: [u32], body: u32) -> u32 {
-    let run = body
-    for i in 0..guards.len { run = g.call("guard",[guards[guards.len-i-1],run]) }
-    run
-}
-
-priv fn Shapes.family(mut g: Shapes, bits: u64, body: u32) -> u32 {
-    let nat = g.prim(.Nat)
-    let w = g.num(bits)
-    let cap = g.call("capacity",[w])
-    let arg = g.var(2)
-    let condition = g.call("le",[arg,cap])
-    let checked = g.call("guard",[condition,body])
-    g.lam(nat,checked)
-}
-
-fn Shapes.equal_runs(mut g: Shapes, lo: u64, hi: u64, first: u32, second: u32) -> u32 {
-    let nat = g.prim(.Nat)
-    let x = g.var(0)
-    let a = g.num(lo)
-    let b = g.num(hi)
-    let lower = g.call("le",[a,x])
-    let upper = g.call("le",[x,b])
-    let both = g.call("both",[lower,upper])
-    let holds = g.call("Holds",[both])
-    let runs = g.call("EqualRuns",[first,second])
-    let implication = g.pi(holds,runs)
-    g.pi(nat,implication)
-}
-
-// State is the right-associated product of live word slots. The entry
-// argument is immutable and remains available under the two step binders.
-priv fn Shapes.state_type(mut g: Shapes, size: u64) -> u32 {
-    let nat = g.prim(.Nat)
-    let ty = nat
-    for _ in 1..size { ty = g.call("And",[nat,ty]) }
-    ty
-}
-
-priv fn Shapes.pair(mut g: Shapes, values: [u32]) -> u32 {
-    let nat = g.prim(.Nat)
-    let x = values[values.len-1]
-    for k in 1..values.len {
-        let t = g.state_type(k)
-        let motive = g.lam(nat,t)
-        x = g.prim(.Pair,[nat,motive,values[values.len-k-1],x])
-    }
-    x
-}
-
-priv fn Shapes.components(mut g: Shapes, size: u64) -> Vec<u32> {
-    let state = g.var(1)
-    let words: Vec<u32> = []
-    let nat = g.prim(.Nat)
-    for i in 1..size {
-        let t = g.state_type(size-i)
-        let motive = g.lam(nat,t)
-        words.push(g.prim(.First,[nat,motive,state]))
-        state = g.prim(.Second,[nat,motive,state])
-    }
-    words.push(state)
-    words
-}
-
-priv fn Shapes.visits(mut g: Shapes, initial: [u32], body: u32) -> u32 {
-    let ty = g.state_type(initial.len)
-    let run = g.call("Run",[])
-    let next = g.pi(ty,run)
-    let inner = g.lam(next,body)
-    let step = g.lam(ty,inner)
-    let fuel = g.var(0)
-    let start = g.pair(initial)
-    g.call("visits",[ty,step,fuel,start])
-}
-
-priv struct Flow {
-    slots: Vec<u32>, regs: Vec<u32>, cut: u64, carried: Vec<u64> = []
-}
-
-priv fn Flow.state(f: Flow) -> Vec<u32> fails { Refusal } {
-    let xs = [f.slots[i] for i in f.carried]
-    if xs.len() == 0 || xs.any(|x| x == 0) { fail ground_error("undefined loop state") }
-    xs
-}
-
-// Find the first repeated block on the selected single-loop path. A
-// second cycle or an unaccounted state transition exhausts the walk.
-priv fn first_loop(s: Subject) -> u64 {
-    let seen = Set.new<u64>()
-    let pc = 0u64
-    while seen.insert(pc) {
-        let b = s.blocks[pc]
-        if b.exit > 1 { return s.blocks.len() }
-        pc = b.yes
-    }
-    pc
-}
-
-priv fn translate(mut g: Shapes, s: Subject, move f: Flow, pc: u64, mut budget: u64, depth: u64)
-    -> u32 fails { Refusal }
-{
-    let bad = ground_error("unsupported reference flow")
-    if depth > 64 || budget == 0 { fail bad }
-    budget -= 1
-    if pc == f.cut {
-        if f.carried.len() != 0 {
-            let values = f.state()?
-            let next = g.var(0)
-            let state = g.pair(values)
-            return g.app(next,state)
-        }
-        // A live slot must be read before the next write on some path.
-        // Entries which merely initialize the loop or hold unit are dead.
-        for i in 1..f.slots.len() {
-            if f.slots[i] == 0 || s.slots[i] == 0 { continue }
-            let todo: Vec<u64> = [pc]
-            let seen = Set.new<u64>()
-            let live = false
-            while todo.len() != 0 {
-                let k = todo.pop() ?? fail bad
-                if !seen.insert(k) { continue }
-                let block = s.blocks[k]
-                let killed = false
-                for row in block.rows {
-                    if row.op == 35 && row.dst == i { killed = true; break }
-                    if (row.op is 34 | 37) && row.x == i { live = true; break }
-                }
-                if live { break }
-                if killed { continue }
-                if block.exit <= 1 { todo.push(block.yes) }
-                if block.exit == 1 { todo.push(block.no) }
-            }
-            if live { f.carried.push(i) }
-        }
-        if f.carried.len() == 0 || f.carried.len() > 8 { fail bad }
-        let initial = f.state()?
-        f.regs = Vec.filled(s.regs.len(),0u32)
-        f.slots = Vec.filled(s.slots.len(),0u32)
-        f.slots[0] = g.var(4)
-        let xs = g.components(f.carried.len())
-        for i in 0..xs.len() { f.slots[f.carried[i]] = xs[i] }
-        let body = translate_block(mut g,s,move f,pc,mut budget,depth)?
-        return g.visits(initial,body)
-    }
-    translate_block(mut g,s,move f,pc,mut budget,depth)?
-}
-
-priv fn translate_block(mut g: Shapes, s: Subject, move f: Flow, pc: u64, mut budget: u64, depth: u64)
-    -> u32 fails { Refusal }
-{
-    let b = s.blocks[pc]
-    let guards: Vec<u32> = []
-    let bad = ground_error("reference row")
-    for i in b.rows {
-        if i.projection != 0 { fail bad }
-        if i.op == 35 {
-            if f.regs[i.x] == 0 { fail bad }
-            f.slots[i.dst] = f.regs[i.x]
-            continue
-        }
-        let value = match i.op {
-            0 => g.num(i.x)
-            34 | 37 => f.slots[i.x]
-            3 => f.regs[i.x]
-            6 if i.tag == 1 => f.regs[i.x]
-            5 => {
-                if f.regs[i.x] == 0 || f.regs[i.y] == 0 { fail bad }
-                g.op(mut guards,i.tag,s.regs[i.x],f.regs[i.x],f.regs[i.y])?
-            }
-            _ => fail bad
-        }
-        if value == 0 { fail bad }
-        if i.op == 37 { f.slots[i.x] = 0 }
-        f.regs[i.dst] = value
-    }
-    let run = match b.exit {
-        0 => translate(mut g,s,move f,b.yes,mut budget,depth+1)?
-        1 if f.regs[b.reg] != 0 => {
-            let predicate = f.regs[b.reg]
-            let yes = translate(mut g,s,f.clone(),b.yes,mut budget,depth+1)?
-            let no = translate(mut g,s,move f,b.no,mut budget,depth+1)?
-            g.call("branch",[predicate,yes,no])
-        }
-        3 if f.regs[b.reg] != 0 => g.call("returned",[f.regs[b.reg]])
-        4 if b.reg == 4 => g.call("fault",[])
-        _ => fail bad
-    }
-    g.guard_all(guards,run)
-}
-
-priv fn bir_run(mut g: Shapes, s: Subject) -> u32 fails { Refusal } {
-    if s.args.len() != 1 || s.input > 64 || s.output > 64 ||
-        s.slots.any(|t| t > 64) || s.regs.any(|t| t > 64) { fail ground_error("reference word ABI") }
-    let f = Flow { slots: Vec.filled(s.slots.len(),0u32), regs: Vec.filled(s.regs.len(),0u32), cut: first_loop(s) }
-    f.slots[0] = g.var(2)
-    let budget = 256u64
-    let body = translate(mut g,s,move f,0,mut budget,0)?
-    g.family(s.input,body)
-}
-
-priv fn check_runs(baseline: Subject, current: Subject, lo: u64, hi: u64,
+priv fn check_runs(reference: [u8], candidate: [u8], name: str, hash: str, lo: u64, hi: u64,
                    statements: [u8], proof: [u8]) fails { Refusal } {
     let bad = ground_error("reference conclusion")
-    if baseline.input != current.input || baseline.output != current.output ||
-        lo > hi || current.input > 64 || hi > mask(current.input) { fail bad }
-    let g = Shapes {}
-    let root = reference_graph(statements,proof,mut g)?
-    let left = bir_run(mut g,baseline)?
-    let right = bir_run(mut g,current)?
-    if g.equal_runs(lo,hi,left,right) != root { fail bad }
+    let baseline = decode_bir(reference)?
+    let current = decode_bir(candidate)?
+    if baseline.abi != 2 || current.abi != 2 || baseline.platform != LINUX || current.platform != LINUX ||
+       baseline.args.len() != 1 || current.args.len() != 1 || baseline.signed || current.signed ||
+       baseline.input != current.input || baseline.output != current.output ||
+       !(current.input is 8 | 32 | 64) || !(current.output is 32 | 64) ||
+       lo > hi || hi > mask(current.input) || hash.len() != 64 { fail bad }
+
+    // Reconstruct the exact normal input set and result independently of
+    // the graph. The shared decision diagram compares all input bits and
+    // both contract exits. Any incomplete symbolic execution refuses.
+    let g = new_dag()
+    let input = argument(mut g,current.input)?
+    let lower = compare(mut g,26,input,literal(lo,current.input))?
+    let upper = compare(mut g,24,input,literal(hi,current.input))?
+    let domain = gate(mut g,AND,lower,upper)?
+    let left = source_meaning(mut g,baseline)?
+    let right = source_meaning(mut g,current)?
+    if left.returned != domain || right.returned != domain ||
+       left.trapped != right.trapped || left.value.bits != right.value.bits { fail bad }
+
+    let statement = oath.declarative.decode_statement(statements) ?? fail bad
+    let links = statement.expected.linked
+    if links.len() != 3 || links[2] != std.bytes.of_str("pinned:$hash") { fail bad }
+    linked_key(links[0],name)?
+    linked_key(links[1],name)?
+    let shift = statement.expected.domain == std.bytes.of_str("all u64")
+    if shift && (current.input != 64 || current.output != 64 || domain != 1) { fail bad }
+    let actual = oath_kernel.Subject {
+        target: .Bir33(std.bytes.of_str(LINUX)), entry: std.bytes.of_str(name), linked: links.clone(),
+        original: reference.to_vec(), edits: [], candidate: candidate.to_vec(), released: candidate.to_vec(),
+        domain: std.bytes.of_str(if shift { "all u64" } else { "typed inputs satisfying their declared invariants" }),
+        observation: std.bytes.of_str(if shift { "normal return with the same shift count" }
+            else { "equal exits and owner state, valid outputs; only an outer requires rejection may trap" }),
+        external_policy: []
+    }
+    if statement.expected != actual || !statement.binds_entry(name) { fail bad }
+    let streams = oath.declarative.decode_proof(proof,oath_kernel.WORK_CAP) ?? fail bad
+    if !statement.accepts(actual,oath_kernel.WORK_CAP,streams.pin.view_of(),streams.proof.view_of()) {
+        fail ground_error("reference proof")
+    }
 }

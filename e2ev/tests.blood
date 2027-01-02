@@ -60,8 +60,11 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
         }
     }
-    cmd.args = ["prove",".",symbol,"--budget","0","--emit-bir","--out","$root/$example.okp"]
-    run_producer(cmd)?
+    for ext in ["oks","okp"] {
+        cmd.args = ["prove",".",symbol.clone(),"--budget","0","--out","$root/$example.$ext"]
+        if ext == "okp" { cmd.args.push("--emit-bir") }
+        run_producer(cmd)?
+    }
 }
 
 /// This producer runs only in the integration test. The checker receives
@@ -244,17 +247,22 @@ test "validate all five ecosystem translations on both targets" provide {
             assert s.input == (if example == "frame_samples" { 8 } else { 64 })
             if ext == "so" {
                 let path = "${temp.path()}/$example"
-                let baseline = decode_bir(std.sys.Fs.read("$path.ref.bir")?)?
-                let host = decode_bir(std.sys.Fs.read("$path.bir")?)?
+                let baseline = std.sys.Fs.read("$path.ref.bir")?
+                let host = std.sys.Fs.read("$path.bir")?
+                let lock = std.json.decode<Lock>(std.sys.Fs.read_text("$path/oath.lock")?) ?? fail ground_error("lock")
+                let hash = lock.entries[0].signature.oath_hash
+                let name = "example.$symbol"
                 let statements = std.sys.Fs.read("$path.oks")?
                 let proof = std.sys.Fs.read("$path.okp")?
                 let hi = if example == "slots_of" { 3458764513820540928u64 } else { mask(s.input) }
-                check_runs(baseline,host,0,hi,statements,proof)?
+                check_runs(baseline,host,name,hash,0,hi,statements,proof)?
                 if example == "varint_len" {
                     // Same ABI and a valid proof, with a different subject.
-                    let other = decode_bir(std.sys.Fs.read("${temp.path()}/ilog.bir")?)?
-                    assert (try check_runs(baseline,other,0,hi,statements,proof)).is_err()
-                    assert (try check_runs(baseline,host,1,hi,statements,proof)).is_err()
+                    let other = std.sys.Fs.read("${temp.path()}/ilog.bir")?
+                    assert (try check_runs(baseline,other,name,hash,0,hi,statements,proof)).is_err()
+                    assert (try check_runs(baseline,host,name,hash,1,hi,statements,proof)).is_err()
+                    assert (try check_runs(baseline,host,name,hash,0,hi,statements,
+                                           replace_byte(proof,0,proof[0]^1))).is_err()
                 }
             }
             let artifact = std.sys.Fs.read("$dir/optimized.$ext")?
