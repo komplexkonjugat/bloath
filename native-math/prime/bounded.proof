@@ -1,0 +1,45 @@
+import agreement
+import candidates
+import counting
+
+// Keep both entry checks outside the loop bodies. Each trace records
+// its own fuel. Neither proof requires the other run to take as many
+// steps, or to have the same fuel.
+fn trial_body(slot,inner,outer,n,k) = candidates.trial_body(slot,inner,outer,n,k);
+fn packed_body(slot,inner,outer,frame,depth,index,n,load_op,store_op,k) = agreement.body(slot,inner,outer,frame,depth,
+    index,n,load_op,store_op,k);
+
+lemma independent(slot,inner,outer,frame,depth,index,marker,n,i,j)
+requires trial: agreement.Covers(counting.trial_visits(n),i);
+requires packed: agreement.Covers(counting.packed_visits(slot,n),j);
+ensures counting.EqualRuns(trial_body(slot,inner,outer,n,i),packed_body(slot,inner,outer,frame,depth,index,n,
+    agreement.read_op,agreement.write_op,j)); {
+    finish by counting.compare {a:trial_body(slot,inner,outer,n,i),b:packed_body(slot,inner,outer,frame,depth,index,n,
+        agreement.read_op,agreement.write_op,j)} where { x by candidates.trial_body_ok {k:i}; y
+        by agreement.body_ok {k:j}; };
+}
+
+lemma guarded_agreement(slot,inner,outer,frame,depth,index,marker,n)
+requires cap: agreement.InRange(slot,n);
+ensures counting.EqualRuns(candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),agreement.compiled(slot,
+    inner,outer,frame,depth,index,n,agreement.read_op,agreement.write_op,counting.packed_visits(slot,n))); {
+    finish by agreement.agreement {other:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n))}
+        where { ok by candidates.trial_total; };
+}
+
+lemma bounded_agreement(slot,inner,outer,frame,depth,index,marker,n)
+requires cap: agreement.InRange(slot,n);
+ensures counting.EqualRuns(trial_body(slot,inner,outer,n,counting.trial_visits(n)),packed_body(slot,inner,outer,frame,
+    depth,index,n,agreement.read_op,agreement.write_op,counting.packed_visits(slot,n))); {
+    finish by counting.remove_guards {i:counting.trial_visits(n),j:counting.packed_visits(slot,n),a:trial_body(slot,
+        inner,outer,n,counting.trial_visits(n)),b:packed_body(slot,inner,outer,frame,depth,index,n,agreement.read_op,
+        agreement.write_op,counting.packed_visits(slot,n))} where { eq by guarded_agreement; };
+}
+
+lemma common_bound(slot,inner,outer,frame,depth,index,marker,n)
+requires cap: agreement.InRange(slot,n);
+ensures counting.EqualRuns(trial_body(slot,inner,outer,n,counting.fuel(n)),packed_body(slot,inner,outer,frame,depth,
+    index,n,agreement.read_op,agreement.write_op,counting.fuel(n))); {
+    finish by independent {i:counting.fuel(n),j:counting.fuel(n)} where { trial by counting.trial_bound; packed
+        by counting.packed_bound; };
+}

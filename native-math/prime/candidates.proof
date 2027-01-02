@@ -1,0 +1,111 @@
+import bounds
+import counting
+import divisors
+
+// Evaluate the nested loops by folds on their inclusive prefixes.
+// The inner fold latches its first successful divisor. The outer fold
+// starts counting at two and visits each remaining candidate once.
+pred candidate(slot,inner,outer,frame,n,s) = counting.Tally(slot,inner,outer,frame,n,right(s),fst(s));
+fn uncounted(n,s) = bounds.left(n,right(s));
+fn is_prime(slot,inner,t0) = select(bounds.le(bounds.two,bounds.nat(t0)),bounds.neg(divisors.hit(slot,inner,t0)),nil);
+fn divide(slot,inner,c,t0) = bounds.bump(is_prime(slot,inner,t0),c);
+fn candidates(slot,inner,outer,n) = fold(n,nil,cell,divide(slot,inner,right(right(cell)),bounds.inc(right(fst(cell)))));
+
+lemma candidates_next(slot,inner,outer,frame,label,n)
+ensures candidates(slot,inner,outer,fork(label,n)) == divide(slot,inner,candidates(slot,inner,outer,n),bounds.inc(n)); {
+    have idx: right(fst(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
+        n))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
+        n))))) == candidates(slot,inner,outer,n) by compute;
+    have expand: candidates(slot,inner,outer,fork(label,n)) == divide(slot,inner,right(right(fork(fork(label,n),
+        fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,n))))),
+        bounds.inc(right(fst(fork(fork(label,n),fork(candidates(slot,inner,outer,label),candidates(slot,inner,outer,
+        n))))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma candidates_zero(slot,inner,outer,frame)
+ensures candidates(slot,inner,outer,nil) == nil; { finish by compute; }
+
+lemma decide(slot,inner,outer,frame,depth,t0)
+ensures is_prime(slot,inner,t0) == counting.prime(slot,inner,outer,t0); {
+    rewrite divisors.decision forward at lhs;
+    finish by refl;
+}
+
+lemma back_edge(slot,inner,outer,frame,depth,n,c,t0)
+requires h: counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0));
+requires rank: bounds.Lt(bounds.left(n,bounds.inc(t0)),bounds.left(n,t0));
+requires safe: bounds.I64Nat(slot,bounds.inc(c));
+requires inc: bounds.I64Nat(slot,bounds.inc(t0));
+ensures counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0)) && bounds.Lt(bounds.left(n,
+    bounds.inc(t0)),bounds.left(n,t0)) && bounds.I64Nat(slot,bounds.inc(c)) && bounds.I64Nat(slot,
+    bounds.inc(t0)); { finish by logic; }
+
+lemma candidate_progress(slot,inner,outer,frame,depth,n,c,t0)
+requires h: counting.Tally(slot,inner,outer,frame,n,t0,c);
+requires go: bounds.Le(t0,n);
+requires cap: bounds.Small(slot,n);
+ensures counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0)) && bounds.Lt(bounds.left(n,
+    bounds.inc(t0)),bounds.left(n,t0)) && bounds.I64Nat(slot,bounds.inc(c)) && bounds.I64Nat(slot,bounds.inc(t0)); {
+    have e: c == counting.count(slot,inner,outer,frame,right(t0)) by logic;
+    have value: divide(slot,inner,c,t0) == counting.count(slot,inner,outer,frame,t0) by {
+        rewrite decide forward at lhs;
+        rewrite e forward at lhs;
+        rewrite counting.step forward at rhs;
+        finish by refl;
+    };
+    have keep: counting.Tally(slot,inner,outer,frame,n,bounds.inc(t0),divide(slot,inner,c,t0))
+        by counting.advance_count {x:divide(slot,inner,c,t0)};
+    have rank: bounds.Lt(bounds.left(n,bounds.inc(t0)),bounds.left(n,t0)) by bounds.decreases {i:t0,
+        j:bounds.inc(t0)} where { step by bounds.next_lt {i:t0}; };
+    have safe: bounds.I64Nat(slot,bounds.inc(c)) by counting.count_safe;
+    have inc: bounds.I64Nat(slot,bounds.inc(t0)) by bounds.increment_ok {i:t0} where { h by bounds.smaller {i:t0}; };
+    finish by back_edge;
+}
+
+lemma trial_count(slot,inner,outer,frame,depth,n)
+ensures candidates(slot,inner,outer,n) == counting.count(slot,inner,outer,frame,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite candidates_next {label:tag,n:j} forward at lhs;
+            rewrite decide {t0:bounds.inc(j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            have eq: bounds.nat(n) == bounds.nat(bounds.inc(j)) by compute;
+            rewrite eq forward at rhs;
+            rewrite counting.step {t0:bounds.inc(j)} forward at rhs;
+            have prev: right(bounds.inc(j)) == j by compute;
+            rewrite prev forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+// There are n - 1 candidates, with saturated subtraction, and one
+// exit. The inner fold for t examines at most t - 1 divisors.
+fn trial_body(slot,inner,outer,n,k) = counting.observe(counting.trial_visits(n),k,candidates(slot,inner,outer,n));
+fn trial_run(slot,inner,outer,n,k) = counting.enter(slot,n,k,trial_body(slot,inner,outer,n,k));
+
+lemma trial_body_ok(slot,inner,outer,frame,depth,n,k)
+requires enough: bounds.Le(counting.trial_visits(n),k);
+ensures counting.Finite(slot,inner,outer,frame,n,trial_body(slot,inner,outer,n,k)); {
+    finish by counting.bounded {visits:counting.trial_visits(n),x:candidates(slot,inner,outer,n)} where { eq
+        by trial_count; };
+}
+
+lemma trial_finite(slot,inner,outer,frame,depth,n,k)
+requires cap: bounds.Small(slot,n);
+requires enough: bounds.Le(counting.trial_visits(n),k);
+ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,k)); {
+    finish by counting.entry_guard {r:trial_body(slot,inner,outer,n,k)} where { ok by trial_body_ok; };
+}
+
+lemma trial_total(slot,inner,outer,frame,depth,n)
+requires cap: bounds.Small(slot,n);
+ensures counting.Finite(slot,inner,outer,frame,n,trial_run(slot,inner,outer,n,counting.trial_visits(n))); {
+    finish by trial_finite {k:counting.trial_visits(n)} where { enough by bounds.le_refl {a:counting.trial_visits(n)}; };
+}

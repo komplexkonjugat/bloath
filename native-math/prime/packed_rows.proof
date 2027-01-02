@@ -1,0 +1,494 @@
+import bounds
+import crossing
+import divisors
+import marks
+import odds
+import packed_bits
+
+// The packed invariant is pointwise on odd t in range. Bits outside
+// that domain are unconstrained. Each covered bit still has the
+// explicit divisor and cofactor recovered from the prefix.
+pred Flag(b,r) = b==bounds.bit(r);
+
+lemma change_flag(b,r,s)
+requires h: Flag(b,r);
+requires eq: bounds.bit(r) == bounds.bit(s);
+ensures Flag(b,s); {
+    rewrite eq backward at rhs;
+    finish by h;
+}
+
+pred Packed(slot,inner,n,p,v,t0) = bounds.Le(t0,n)&&odds.Odd(slot,t0)&&Flag(packed_bits.seen(slot,v,t0),
+    marks.prior(slot,inner,p,t0));
+
+lemma even_multiple(slot,inner,outer,frame,depth,x,p,q)
+requires e: odds.Even(slot,p);
+requires row: bounds.Composite(slot,x,p,q);
+ensures odds.Even(slot,x); {
+    have prod: bounds.mul(slot,p,q) == bounds.nat(x) by logic;
+    have eq: bounds.nat(x) == bounds.bit0(bounds.mul(slot,odds.half(slot,p),q)) by {
+        rewrite prod backward at lhs;
+        rewrite bounds.mul_left {a:p,b:q} backward at lhs;
+        rewrite odds.even_repr {x:p} backward at lhs;
+        finish by bounds.product0 {a:odds.half(slot,p),b:q,c:bounds.mul(slot,odds.half(slot,p),q)};
+    };
+    finish by odds.even_of {y:bounds.mul(slot,odds.half(slot,p),q)};
+}
+
+lemma no_hit_even(slot,inner,outer,frame,depth,p,t0)
+requires lo: bounds.Le(bounds.two,p);
+requires e: odds.Even(slot,p);
+requires ot: odds.Odd(slot,t0);
+ensures bounds.neg(divisors.test(slot,t0,p)) == nil; {
+    have pass_test: divisors.test(slot,select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),p) == nil
+        by marks.force_test;
+    have square_row: bounds.Composite(slot,bounds.mul(slot,p,p),p,p) by marks.square;
+    have other: odds.low(slot,bounds.mul(slot,p,p)) == nil by even_multiple {x:bounds.mul(slot,p,p),q:p};
+    have row: bounds.Composite(slot,select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),p,bounds.quotient(slot,
+        select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),p))
+        by marks.test_factor {t0:select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p))};
+    have z: odds.low(slot,select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p))) == nil
+        by even_multiple {x:select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),q:bounds.quotient(slot,
+        select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p)),p)};
+    calc res {
+        from bounds.neg(divisors.test(slot,t0,p));
+        == select(divisors.test(slot,t0,p),odds.low(slot,t0),odds.low(slot,bounds.mul(slot,p,p))) by congr using [ot,
+            other];
+        == odds.low(slot,select(divisors.test(slot,t0,p),t0,bounds.mul(slot,p,p))) by {
+        rewrite odds.low_choice {r:divisors.test(slot,t0,p),x:t0,y:bounds.mul(slot,p,p)} forward at rhs;
+        finish by refl;
+    };
+        == nil by z;
+    }
+    finish by res;
+}
+
+lemma even_prefix(slot,inner,outer,frame,depth,p,t0)
+requires lo: bounds.Le(bounds.two,p);
+requires e: odds.Even(slot,p);
+requires ot: odds.Odd(slot,t0);
+ensures divisors.prefix(slot,inner,t0,bounds.inc(p)) == divisors.prefix(slot,inner,t0,p); {
+    rewrite marks.prefix_step forward at lhs;
+    rewrite bounds.reverse_test {r:divisors.test(slot,t0,p),x:bounds.one,y:divisors.prefix(slot,inner,t0,
+        p)} forward at lhs;
+    rewrite bounds.one_gap {x:divisors.test(slot,t0,p)} forward at lhs;
+    rewrite no_hit_even forward at lhs;
+    finish by packed_bits.choose_here {x:divisors.prefix(slot,inner,t0,p),y:bounds.one};
+}
+
+lemma skip_even(slot,inner,outer,frame,depth,n,p,v,t0)
+requires lo: bounds.Le(bounds.two,p);
+requires e: odds.Even(slot,p);
+requires h: Packed(slot,inner,n,p,v,t0);
+ensures Packed(slot,inner,n,bounds.inc(p),v,t0); {
+    rewrite even_prefix forward at goal;
+    finish by logic;
+}
+
+lemma empty_packed(slot,inner,outer,frame,depth,n,t0)
+requires go: bounds.Le(t0,n);
+requires ot: odds.Odd(slot,t0);
+ensures Packed(slot,inner,n,bounds.three,nil,t0); {
+    have e: bounds.three == bounds.inc(bounds.two) by compute;
+    rewrite e forward at goal;
+    rewrite even_prefix {p:bounds.two} forward at goal;
+    rewrite bounds.zero_bit {i:packed_bits.offset(slot,t0)} forward at goal;
+    finish by compute;
+}
+
+lemma past_self(slot,inner,outer,frame,depth,p)
+requires lo: bounds.Le(bounds.two,p);
+ensures bounds.Lt(p,bounds.mul(slot,p,p)); {
+    have pos: bounds.Lt(nil,p) by bounds.weaken {a:bounds.one,b:p};
+    have lt: bounds.Lt(bounds.mul(slot,p,bounds.one),bounds.mul(slot,p,p)) by bounds.times_strict {d:p,x:bounds.one,y:p};
+    have start: bounds.Le(p,bounds.mul(slot,p,bounds.one)) by {
+        rewrite bounds.mul_one {a:p} forward at lhs;
+        rewrite bounds.right_le {a:p,b:p} forward at lhs;
+        finish by bounds.le_refl {a:p};
+    };
+    finish by bounds.below_upper {x:p,y:bounds.mul(slot,p,bounds.one),z:bounds.mul(slot,p,p)};
+}
+
+lemma last_probe(slot,inner,outer,frame,depth,p)
+requires lo: bounds.Le(bounds.two,p);
+ensures divisors.prefix(slot,inner,p,p) == divisors.hit(slot,inner,p); {
+    have lt: bounds.Lt(p,bounds.mul(slot,p,p)) by past_self;
+    have tail: right(bounds.inc(p)) == p by compute;
+    have end_probe: divisors.prefix(slot,inner,p,bounds.inc(p)) == divisors.hit(slot,inner,p) by {
+        rewrite tail forward at lhs;
+        finish by refl;
+    };
+    rewrite end_probe backward at rhs;
+    rewrite marks.prefix_step {t0:p} forward at rhs;
+    rewrite bounds.fail_le {a:bounds.mul(slot,p,p),b:p,x:bounds.remainder(slot,p,p),y:bounds.one} forward at rhs;
+    finish by compute;
+}
+
+lemma read_candidate(slot,inner,outer,frame,depth,p,v)
+requires lo: bounds.Le(bounds.two,p);
+requires h: packed_bits.seen(slot,v,p) == divisors.prefix(slot,inner,p,p);
+ensures packed_bits.clear(slot,inner,v,p) == bounds.neg(divisors.composite(slot,inner,outer,p)); {
+    rewrite packed_bits.clear_test {t0:p} forward at lhs;
+    rewrite h forward at lhs;
+    rewrite last_probe forward at lhs;
+    rewrite divisors.decision {t0:p} forward at lhs;
+    finish by refl;
+}
+
+lemma empty(x)
+ensures select(bounds.neg(x),nil,x) == nil; {
+    induction x {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma zero_of_neg(x)
+requires h: bounds.neg(x) == bounds.one;
+ensures x == nil; {
+    calc res {
+        from x;
+        == select(bounds.one,nil,x) by compute;
+        == select(bounds.neg(x),nil,x) by congr using [h];
+        == nil by empty;
+    }
+    finish by res;
+}
+
+lemma clear_prime(slot,inner,outer,frame,depth,n,p,v)
+requires lo: bounds.Le(bounds.two,p);
+requires h: Packed(slot,inner,n,p,v,p);
+requires yes: packed_bits.clear(slot,inner,v,p) == bounds.one;
+ensures bounds.Le(bounds.two,bounds.nat(p)) && divisors.composite(slot,inner,outer,p) == nil; {
+    have eq: bounds.neg(divisors.composite(slot,inner,outer,p)) == bounds.one by {
+        rewrite read_candidate backward at lhs;
+        finish by yes;
+    };
+    have off: divisors.composite(slot,inner,outer,p) == nil by zero_of_neg {x:divisors.composite(slot,inner,outer,p)};
+    have up: bounds.Le(bounds.two,bounds.nat(p)) by {
+        rewrite bounds.right_le {a:bounds.two,b:p} forward at lhs;
+        finish by lo;
+    };
+    finish by congr using [up,off];
+}
+
+lemma struck(slot,inner,outer,frame,depth,n,p,v)
+requires h: Packed(slot,inner,n,p,v,p);
+requires no: packed_bits.clear(slot,inner,v,p) == nil;
+ensures marks.Covered(slot,inner,p,p); {
+    have e: packed_bits.seen(slot,v,p) == divisors.prefix(slot,inner,p,p) by logic;
+    have none: bounds.neg(divisors.prefix(slot,inner,p,p)) == nil by {
+        rewrite e backward at lhs;
+        rewrite packed_bits.clear_test {t0:p} backward at lhs;
+        finish by no;
+    };
+    finish by bounds.positive_bit {r:marks.prior(slot,inner,p,p)};
+}
+
+lemma skip_struck(slot,inner,outer,frame,depth,n,p,v,t0)
+requires lo: bounds.Le(bounds.two,p);
+requires h: Packed(slot,inner,n,p,v,t0);
+requires f: marks.Covered(slot,inner,p,p);
+ensures Packed(slot,inner,n,bounds.inc(p),v,t0); {
+    rewrite marks.skip forward at goal;
+    finish by logic;
+}
+
+pred Striking(slot,inner,n,p,j,v,t0) = bounds.Le(t0,n)&&odds.Odd(slot,t0)&&packed_bits.seen(slot,v,
+    t0)==crossing.cross(slot,inner,p,j,t0);
+
+lemma first_strike(slot,inner,outer,frame,depth,n,p,v,t0)
+requires lo: bounds.Le(bounds.two,p);
+requires h: Packed(slot,inner,n,p,v,t0);
+ensures Striking(slot,inner,n,p,bounds.mul(slot,p,p),v,t0); {
+    rewrite crossing.square_start forward at goal;
+    finish by logic;
+}
+
+lemma last_strike(slot,inner,outer,frame,depth,n,p,j,v,t0)
+requires stop: bounds.Lt(n,j);
+requires h: Striking(slot,inner,n,p,j,v,t0);
+ensures Packed(slot,inner,n,bounds.inc(p),v,t0); {
+    have cut: bounds.Lt(t0,j) by bounds.below_upper {x:t0,y:n,z:j};
+    rewrite crossing.row_done backward at goal;
+    finish by logic;
+}
+
+lemma two_steps(slot,inner,outer,frame,depth,j,p)
+ensures odds.stride(slot,j,p) == bounds.plus(bounds.plus(j,p),p); {
+    rewrite odds.doubled {x:p} forward at lhs;
+    rewrite bounds.assoc {x:j,y:p,z:p} forward at rhs;
+    finish by refl;
+}
+
+lemma next_multiple(slot,inner,outer,frame,depth,j,p,q)
+requires row: bounds.Composite(slot,j,p,q);
+ensures bounds.Composite(slot,odds.stride(slot,j,p),p,bounds.inc(bounds.inc(q))); {
+    rewrite two_steps forward at goal;
+    finish by crossing.row_stride {j:bounds.plus(j,p),q:bounds.inc(q)} where { row by crossing.row_stride; };
+}
+
+lemma keep(a,b,r,x)
+ensures select(select(b,a,nil),select(select(a,bounds.bit(x),select(r,bounds.one,bounds.bit(x))),nil,select(b,bounds.bit(x),
+    select(r,bounds.one,bounds.bit(x)))),nil) == select(select(b,a,nil),select(a,bounds.bit(x),select(r,bounds.one,
+    bounds.bit(x))),nil); {
+    induction a {
+        nil => {
+            induction b {
+                nil => {
+                    induction r {
+                        nil => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+                fork(label1,tail1) => {
+                    induction r {
+                        nil => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fork(label0,tail0) => {
+            induction b {
+                nil => {
+                    induction r {
+                        nil => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+                fork(label1,tail1) => {
+                    induction r {
+                        nil => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                        fork(label2,tail2) => {
+                            induction x {
+                                nil => { finish by compute; }
+                                fork(label3,tail3) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+lemma passed_residual(a,b,r,x)
+requires future: select(b,a,nil) == nil;
+requires old: select(a,bounds.bit(x),select(r,bounds.one,bounds.bit(x))) == bounds.one;
+ensures select(b,bounds.bit(x),select(r,bounds.one,bounds.bit(x))) == bounds.one; {
+    calc eq {
+        from select(b,bounds.bit(x),select(r,bounds.one,bounds.bit(x)));
+        == select(select(b,a,nil),select(select(a,bounds.bit(x),select(r,bounds.one,bounds.bit(x))),nil,select(b,bounds.bit(x),
+            select(r,bounds.one,bounds.bit(x)))),nil) by {
+        rewrite old forward at rhs;
+        rewrite future forward at rhs;
+        finish by compute;
+    };
+        == select(select(b,a,nil),select(a,bounds.bit(x),select(r,bounds.one,bounds.bit(x))),nil) by keep;
+        == bounds.one by {
+        rewrite old forward at lhs;
+        rewrite future forward at lhs;
+        finish by compute;
+    };
+    }
+    finish by eq;
+}
+
+lemma passed(slot,inner,outer,frame,depth,j,p,t0)
+requires lo: bounds.Le(bounds.two,p);
+requires h: crossing.Crossed(slot,inner,p,j,t0);
+ensures crossing.Crossed(slot,inner,p,bounds.plus(j,p),t0); {
+    have u: bounds.Lt(j,bounds.plus(j,p)) by crossing.stride_positive;
+    have v: select(bounds.le(bounds.plus(j,p),t0),bounds.le(j,t0),nil) == nil && select(bounds.le(bounds.plus(j,p),t0),
+        bounds.neg(bounds.le(t0,j)),nil) == nil by crossing.future {b:bounds.plus(j,p)};
+    have a: select(bounds.le(bounds.plus(j,p),t0),bounds.le(j,t0),nil) == nil by crossing.future_first {b:bounds.plus(j,p)};
+    rewrite marks.prefix_step forward at lhs;
+    finish by passed_residual {a:bounds.le(j,t0),b:bounds.le(bounds.plus(j,p),t0),r:divisors.test(slot,t0,p),
+        x:marks.prior(slot,inner,p,t0)} where { old by {
+        rewrite marks.prefix_step backward at lhs;
+        finish by h;
+    }; };
+}
+
+// One packed store discharges two ordinary row steps. The second
+// point is even and is invisible to every observed odd t.
+lemma write_point(slot,inner,outer,frame,depth,p,j,t0,q,x)
+requires row: bounds.Composite(slot,j,p,q);
+requires op: odds.Odd(slot,p);
+requires oj: odds.Odd(slot,j);
+requires ot: odds.Odd(slot,t0);
+ensures crossing.row_bit(slot,p,odds.stride(slot,j,p),t0,x) == marks.put(crossing.row_bit(slot,p,j,t0,x),j,t0); {
+    have row2: bounds.Composite(slot,bounds.plus(j,p),p,bounds.inc(q)) by crossing.row_stride;
+    have even: odds.Even(slot,bounds.plus(j,p)) by odds.even_between;
+    have neq: bounds.neg(odds.diff(t0,bounds.plus(j,p))) == nil by odds.distinct_parity {u:bounds.plus(j,p)};
+    rewrite two_steps forward at lhs;
+    rewrite crossing.advance_bit {j:bounds.plus(j,p),q:bounds.inc(q)} forward at lhs;
+    rewrite marks.put_other {v:crossing.row_bit(slot,p,bounds.plus(j,p),t0,x),j:bounds.plus(j,p)} forward at lhs;
+    finish by crossing.advance_bit;
+}
+
+lemma skip_middle(slot,inner,outer,frame,depth,p,j,t0,q)
+requires row: bounds.Composite(slot,j,p,q);
+requires op: odds.Odd(slot,p);
+requires oj: odds.Odd(slot,j);
+requires ot: odds.Odd(slot,t0);
+ensures crossing.cross(slot,inner,p,odds.stride(slot,j,p),t0) == marks.put(crossing.cross(slot,inner,p,j,t0),j,t0); {
+    rewrite marks.prefix_step forward at goal;
+    finish by write_point {x:divisors.prefix(slot,inner,t0,p)};
+}
+
+lemma write_bit(slot,inner,outer,frame,depth,n,p,j,v,t0,q)
+requires row: bounds.Composite(slot,j,p,q);
+requires op: odds.Odd(slot,p);
+requires oj: odds.Odd(slot,j);
+requires h: Striking(slot,inner,n,p,j,v,t0);
+ensures Striking(slot,inner,n,p,odds.stride(slot,j,p),packed_bits.paint(slot,inner,v,j,packed_bits.address(slot,t0)),t0); {
+    have e: packed_bits.seen(slot,v,t0) == crossing.cross(slot,inner,p,j,t0) by logic;
+    rewrite packed_bits.paint_update forward at goal;
+    rewrite skip_middle forward at goal;
+    rewrite e forward at goal;
+    finish by logic;
+}
+
+// Index the odd candidates from three. Canonicalizing the indices
+// keeps the progression independent of tags on fold inputs.
+lemma odd_at_ok(slot,inner,outer,frame,depth,k)
+ensures odds.Odd(slot,bounds.odd_at(k)); { finish by odds.odd_digit {x:bounds.inc(k)}; }
+
+lemma odd_at_next(slot,inner,outer,frame,depth,h,k)
+ensures bounds.odd_at(fork(h,k)) == bounds.inc(bounds.inc(bounds.odd_at(k))); {
+    rewrite bounds.bit0_next {x:fork(h,k),tag:nil} forward at lhs;
+    rewrite bounds.bit0_next {x:k,tag:h} forward at lhs;
+    rewrite bounds.bit0_next {x:k,tag:nil} forward at rhs;
+    finish by refl;
+}
+
+lemma odd_at_lo(slot,inner,outer,frame,depth,k)
+ensures bounds.Le(bounds.three,bounds.odd_at(k)); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite odd_at_next {h:tag,k:j} forward at lhs;
+            finish by bounds.raise {a:bounds.three,b:bounds.inc(bounds.odd_at(j))} where { h
+                by bounds.raise {a:bounds.three,b:bounds.odd_at(j)}; };
+        }
+    }
+}
+
+lemma odd_at_big(slot,inner,outer,frame,depth,k)
+ensures bounds.Le(bounds.two,bounds.odd_at(k)); {
+    finish by bounds.weaken {a:bounds.two,b:bounds.odd_at(k)} where { h by odd_at_lo; };
+}
+
+lemma factor_here(slot,inner,outer,frame,depth,k,i)
+ensures bounds.Composite(slot,bounds.multiple(slot,k,i),bounds.odd_at(k),bounds.co(k,i)); {
+    have u: bounds.Le(bounds.two,bounds.odd_at(k)) by odd_at_big;
+    have v: bounds.Le(bounds.odd_at(k),bounds.co(k,i)) by bounds.sum_le {x:bounds.odd_at(k),y:bounds.bit0(i)};
+    rewrite bounds.clean_mul {x:bounds.odd_at(k),y:bounds.co(k,i)} forward at goal;
+    finish by auto;
+}
+
+lemma first_multiple(slot,inner,outer,frame,depth,k)
+ensures bounds.multiple(slot,k,nil) == bounds.mul(slot,bounds.odd_at(k),bounds.odd_at(k)); {
+    have z: bounds.bit0(nil) == nil by compute;
+    rewrite z forward at lhs;
+    rewrite bounds.sum_nil {x:bounds.odd_at(k)} forward at lhs;
+    finish by bounds.mul_clean {a:bounds.odd_at(k),b:bounds.odd_at(k)};
+}
+
+lemma next_at(slot,inner,outer,frame,depth,k,h,i)
+ensures bounds.multiple(slot,k,fork(h,i)) == odds.stride(slot,bounds.multiple(slot,k,i),bounds.odd_at(k)); {
+    rewrite bounds.bit0_next {x:i,tag:h} forward at lhs;
+    rewrite bounds.sum_fork {tag:nil,x:bounds.odd_at(k),y:bounds.inc(bounds.bit0(i))} forward at lhs;
+    rewrite bounds.sum_fork {tag:nil,x:bounds.odd_at(k),y:bounds.bit0(i)} forward at lhs;
+    rewrite bounds.mul_right {tag:nil,a:bounds.odd_at(k),b:bounds.inc(bounds.co(k,i))} forward at lhs;
+    rewrite bounds.mul_right {tag:nil,a:bounds.odd_at(k),b:bounds.co(k,i)} forward at lhs;
+    rewrite two_steps {j:bounds.multiple(slot,k,i),p:bounds.odd_at(k)} forward at rhs;
+    rewrite bounds.comm {x:bounds.odd_at(k),y:bounds.plus(bounds.odd_at(k),bounds.multiple(slot,k,i))} forward at lhs;
+    rewrite bounds.comm {x:bounds.odd_at(k),y:bounds.multiple(slot,k,i)} forward at lhs;
+    finish by refl;
+}
+
+lemma multiple_odd(slot,inner,outer,frame,depth,k,i)
+ensures odds.Odd(slot,bounds.multiple(slot,k,i)); {
+    induction i {
+        nil => {
+            rewrite first_multiple forward at goal;
+            finish by odds.odd_square {p:bounds.odd_at(k)} where { h by odd_at_ok; };
+        }
+        fork(tag,j) => {
+            rewrite next_at {h:tag,i:j} forward at goal;
+            finish by odds.odd_stride {j:bounds.multiple(slot,k,j),p:bounds.odd_at(k)};
+        }
+    }
+}
+
+// The ith strike is already beyond the ith odd candidate. Thus a
+// projection at that candidate needs at most i stores and one exit.
+lemma from_three(slot,inner,outer,frame,depth,i)
+ensures bounds.odd_at(i) == bounds.plus(bounds.three,bounds.bit0(i)); {
+    rewrite bounds.bit0_next {x:i,tag:nil} forward at lhs;
+    rewrite bounds.clean_sum {x:i,y:i} forward at rhs;
+    finish by compute;
+}
+
+lemma beyond(slot,inner,outer,frame,depth,k,i)
+ensures bounds.Lt(bounds.odd_at(i),bounds.multiple(slot,k,i)); {
+    have big: bounds.Le(bounds.three,bounds.odd_at(k)) by odd_at_lo;
+    have leq: bounds.Le(bounds.odd_at(i),bounds.co(k,i)) by {
+        rewrite from_three forward at lhs;
+        finish by bounds.plus_mono {a:bounds.three,b:bounds.bit0(i),c:bounds.odd_at(k),d:bounds.bit0(i)} where { bd
+            by bounds.le_refl {a:bounds.bit0(i)}; };
+    };
+    have enough: bounds.Le(bounds.two,bounds.odd_at(i)) by odd_at_big {k:i};
+    have nz: bounds.Lt(nil,bounds.co(k,i)) by bounds.lt_le {a:nil,b:bounds.odd_at(i),c:bounds.co(k,i)} where { h
+        by bounds.weaken {a:bounds.one,b:bounds.odd_at(i)}; };
+    have bottom: bounds.Le(bounds.co(k,i),bounds.mul(slot,bounds.co(k,i),bounds.one)) by {
+        rewrite bounds.mul_one {a:bounds.co(k,i)} forward at lhs;
+        rewrite bounds.right_le {a:bounds.co(k,i),b:bounds.co(k,i)} forward at lhs;
+        finish by bounds.le_refl {a:bounds.co(k,i)};
+    };
+    have lo: bounds.Le(bounds.two,bounds.odd_at(k)) by odd_at_big;
+    have lt: bounds.Lt(bounds.mul(slot,bounds.co(k,i),bounds.one),bounds.mul(slot,bounds.co(k,i),
+        bounds.odd_at(k))) by bounds.times_strict {d:bounds.co(k,i),x:bounds.one,y:bounds.odd_at(k)};
+    rewrite bounds.mul_comm {a:bounds.odd_at(k),b:bounds.co(k,i)} forward at lhs;
+    finish by bounds.below_upper {x:bounds.odd_at(i),y:bounds.mul(slot,bounds.co(k,i),bounds.one),z:bounds.mul(slot,
+        bounds.co(k,i),bounds.odd_at(k))} where { a by bounds.le_trans {a:bounds.odd_at(i),b:bounds.co(k,i),
+        c:bounds.mul(slot,bounds.co(k,i),bounds.one)}; };
+}

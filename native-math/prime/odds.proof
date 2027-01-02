@@ -1,0 +1,343 @@
+import bounds
+
+// Odd and even numbers have canonical half witnesses. The equations
+// use right-spine lengths and make no assumptions about head fields.
+fn half(slot,x) = bounds.quotient(slot,x,bounds.two);
+fn low(slot,x) = bounds.remainder(slot,x,bounds.two);
+pred Odd(slot,x) = low(slot,x)==bounds.one;
+pred Even(slot,x) = low(slot,x)==nil;
+
+lemma doubled(slot,inner,x)
+ensures bounds.mul(slot,bounds.two,x) == bounds.bit0(x); { finish by bounds.twice; }
+
+lemma odd_repr(slot,inner,x)
+requires h: Odd(slot,x);
+ensures bounds.bit1(half(slot,x)) == bounds.nat(x); {
+    have d: bounds.digit(low(slot,x),half(slot,x)) == bounds.bit1(half(slot,x)) by {
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    rewrite d backward at lhs;
+    finish by bounds.recombine;
+}
+
+lemma even_repr(slot,inner,x)
+requires h: Even(slot,x);
+ensures bounds.bit0(half(slot,x)) == bounds.nat(x); {
+    have d: bounds.digit(low(slot,x),half(slot,x)) == bounds.bit0(half(slot,x)) by {
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    rewrite d backward at lhs;
+    finish by bounds.recombine;
+}
+
+lemma even_digit(slot,inner,x)
+ensures low(slot,bounds.bit0(x)) == nil; {
+    rewrite bounds.even_pair forward at lhs;
+    finish by compute;
+}
+
+lemma even_of(slot,inner,x,y)
+requires eq: bounds.nat(x) == bounds.bit0(y);
+ensures Even(slot,x); {
+    rewrite bounds.divmod_spine {n:x,d:bounds.two} backward at lhs;
+    rewrite eq forward at lhs;
+    finish by even_digit {x:y};
+}
+
+lemma odd_digit(slot,inner,x)
+ensures low(slot,bounds.bit1(x)) == bounds.one; {
+    rewrite bounds.odd_pair forward at lhs;
+    finish by compute;
+}
+
+lemma odd_of(slot,inner,x,y)
+requires eq: bounds.nat(x) == bounds.bit1(y);
+ensures Odd(slot,x); {
+    rewrite bounds.divmod_spine {n:x,d:bounds.two} backward at lhs;
+    rewrite eq forward at lhs;
+    finish by odd_digit {x:y};
+}
+
+lemma odd_step(slot,inner,p)
+requires h: Odd(slot,p);
+ensures Odd(slot,bounds.inc(bounds.inc(p))); {
+    have u: bounds.nat(bounds.inc(bounds.inc(p))) == bounds.inc(bounds.inc(bounds.nat(p))) by compute;
+    have eq: bounds.nat(bounds.inc(bounds.inc(p))) == bounds.bit1(bounds.inc(half(slot,p))) by {
+        rewrite u forward at lhs;
+        rewrite odd_repr {x:p} backward at lhs;
+        rewrite bounds.bit0_next {x:half(slot,p),tag:nil} forward at rhs;
+        finish by refl;
+    };
+    finish by odd_of {x:bounds.inc(bounds.inc(p)),y:bounds.inc(half(slot,p))};
+}
+
+lemma odd_square(slot,inner,p)
+requires h: Odd(slot,p);
+ensures Odd(slot,bounds.mul(slot,p,p)); {
+    have eq: bounds.nat(bounds.mul(slot,p,p)) == bounds.bit1(bounds.add(half(slot,p),bounds.mul(slot,half(slot,p),
+        bounds.bit1(half(slot,p))))) by {
+        rewrite bounds.clean_mul {x:p,y:p} forward at lhs;
+        rewrite bounds.mul_left {a:p,b:p} backward at lhs;
+        rewrite bounds.mul_clean {a:bounds.nat(p),b:p} backward at lhs;
+        rewrite odd_repr {x:p} backward at lhs;
+        finish by bounds.product1 {a:half(slot,p),b:bounds.bit1(half(slot,p)),c:bounds.mul(slot,half(slot,p),
+            bounds.bit1(half(slot,p))),d:bounds.bit1(bounds.add(half(slot,p),bounds.mul(slot,half(slot,p),
+            bounds.bit1(half(slot,p)))))} where { e by bounds.sum10 {a:half(slot,p),b:bounds.mul(slot,half(slot,p),
+            bounds.bit1(half(slot,p))),c:bounds.add(half(slot,p),bounds.mul(slot,half(slot,p),bounds.bit1(half(slot,
+            p))))}; };
+    };
+    finish by odd_of {x:bounds.mul(slot,p,p),y:bounds.add(half(slot,p),bounds.mul(slot,half(slot,p),
+        bounds.bit1(half(slot,p))))};
+}
+
+fn stride(slot,j,p) = bounds.plus(j,bounds.mul(slot,bounds.two,p));
+
+lemma odd_stride(slot,inner,j,p)
+requires h: Odd(slot,j);
+ensures Odd(slot,stride(slot,j,p)); {
+    have eq: bounds.nat(stride(slot,j,p)) == bounds.bit1(bounds.add(half(slot,j),p)) by {
+        rewrite bounds.clean_sum {x:j,y:bounds.mul(slot,bounds.two,p)} forward at lhs;
+        rewrite bounds.clean_mul {x:bounds.two,y:p} forward at lhs;
+        rewrite doubled {x:p} forward at lhs;
+        rewrite bounds.add_zero {n:j,b:bounds.bit0(p)} backward at lhs;
+        rewrite odd_repr {x:j} backward at lhs;
+        finish by bounds.sum10 {a:half(slot,j),b:p,c:bounds.add(half(slot,j),p)};
+    };
+    finish by odd_of {x:stride(slot,j,p),y:bounds.add(half(slot,j),p)};
+}
+
+lemma even_next(slot,inner,p)
+requires h: Odd(slot,p);
+ensures Even(slot,bounds.inc(p)); {
+    have eq: bounds.nat(bounds.inc(p)) == bounds.bit0(bounds.inc(half(slot,p))) by {
+        have u: bounds.nat(bounds.inc(p)) == bounds.inc(bounds.nat(p)) by compute;
+        rewrite u forward at lhs;
+        rewrite odd_repr {x:p} backward at lhs;
+        rewrite bounds.bit0_next {x:half(slot,p),tag:nil} forward at rhs;
+        finish by refl;
+    };
+    finish by even_of {x:bounds.inc(p),y:bounds.inc(half(slot,p))};
+}
+
+lemma even_between(slot,inner,j,p)
+requires a: Odd(slot,j);
+requires b: Odd(slot,p);
+ensures Even(slot,bounds.plus(j,p)); {
+    have eq: bounds.nat(bounds.plus(j,p)) == bounds.bit0(bounds.inc(bounds.add(half(slot,j),half(slot,p)))) by {
+        rewrite bounds.clean_sum {x:j,y:p} forward at lhs;
+        rewrite bounds.add_zero {n:j,b:bounds.nat(p)} backward at lhs;
+        rewrite odd_repr {x:j} backward at lhs;
+        rewrite odd_repr {x:p} backward at lhs;
+        finish by bounds.sum11 {a:half(slot,j),b:half(slot,p),c:bounds.inc(bounds.add(half(slot,j),half(slot,p)))};
+    };
+    finish by even_of {x:bounds.plus(j,p),y:bounds.inc(bounds.add(half(slot,j),half(slot,p)))};
+}
+
+// A nil residual means that both lengths agree. This form of the
+// equality test can also transport a conditional byte read.
+fn diff(x,y) = select(bounds.le(x,y),bounds.le(y,x),bounds.one);
+
+lemma self(slot,inner,x)
+ensures diff(x,x) == nil; {
+    rewrite bounds.le_refl {a:x} forward at lhs;
+    finish by compute;
+}
+
+lemma same_nat(slot,inner,x,y)
+requires h: diff(x,y) == nil;
+ensures bounds.nat(x) == bounds.nat(y); {
+    have a: bounds.le(x,y) == nil by bounds.first_ok {a:bounds.le(x,y),b:bounds.le(y,x)};
+    have b: bounds.le(y,x) == nil by bounds.second_ok {a:bounds.le(x,y),b:bounds.le(y,x)};
+    finish by bounds.le_antisym {a:x,b:y};
+}
+
+lemma first(slot,inner,r,s)
+ensures select(select(r,s,bounds.one),r,nil) == nil; {
+    induction r {
+        nil => { finish by bounds.constant_select {x:select(nil,s,bounds.one),y:nil}; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma second(slot,inner,r,s)
+ensures select(select(r,s,bounds.one),s,nil) == nil; {
+    induction r {
+        nil => {
+            have u: select(nil,s,bounds.one) == s by compute;
+            rewrite u forward at lhs;
+            finish by bounds.clear {c:s};
+        }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma nat_choice(slot,inner,r,x,y)
+ensures bounds.nat(select(r,x,y)) == select(r,bounds.nat(x),bounds.nat(y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,bounds.nat(x),bounds.nat(y)) == bounds.nat(x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,bounds.nat(x),bounds.nat(y)) == bounds.nat(y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma substitute(slot,inner,x,y)
+ensures select(diff(x,y),bounds.nat(x),bounds.nat(y)) == bounds.nat(y); {
+    have a: bounds.Le(select(diff(x,y),x,y),y) by {
+        rewrite bounds.upper_choice {c:diff(x,y),a:x,b:y,k:y} forward at lhs;
+        rewrite bounds.le_refl {a:y} forward at lhs;
+        finish by first {r:bounds.le(x,y),s:bounds.le(y,x)};
+    };
+    have b: bounds.Le(y,select(diff(x,y),x,y)) by {
+        rewrite bounds.guard_pair {c:diff(x,y),b:y} forward at lhs;
+        rewrite bounds.le_refl {a:y} forward at lhs;
+        finish by second {r:bounds.le(x,y),s:bounds.le(y,x)};
+    };
+    rewrite nat_choice {r:diff(x,y)} backward at lhs;
+    finish by bounds.le_antisym {a:select(diff(x,y),x,y),b:y};
+}
+
+lemma low_choice(slot,inner,r,x,y)
+ensures low(slot,select(r,x,y)) == select(r,low(slot,x),low(slot,y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,low(slot,x),low(slot,y)) == low(slot,x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,low(slot,x),low(slot,y)) == low(slot,y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma distinct_parity(slot,inner,t0,u)
+requires h: Odd(slot,t0);
+requires k: Even(slot,u);
+ensures bounds.neg(diff(t0,u)) == nil; {
+    have a: low(slot,bounds.nat(t0)) == bounds.one by {
+        rewrite bounds.divmod_spine {n:t0,d:bounds.two} forward at lhs;
+        finish by h;
+    };
+    have b: low(slot,bounds.nat(u)) == nil by {
+        rewrite bounds.divmod_spine {n:u,d:bounds.two} forward at lhs;
+        finish by k;
+    };
+
+    calc test { from select(diff(t0,u),bounds.one,nil);
+        == select(diff(t0,u),low(slot,bounds.nat(t0)),low(slot,bounds.nat(u))) by congr using [a,b];
+        == low(slot,select(diff(t0,u),bounds.nat(t0),bounds.nat(u))) by { rewrite low_choice {r:diff(t0,u),
+            x:bounds.nat(t0),y:bounds.nat(u)} forward at rhs; finish by refl; };
+        == low(slot,bounds.nat(u)) by { rewrite substitute {x:t0,y:u} forward at lhs; finish by refl; };
+        == nil by b;
+    }
+    finish by test;
+}
+
+lemma no_even_factor(slot,inner,t0,d,q)
+requires h: Odd(slot,t0);
+requires k: Even(slot,d);
+requires f: bounds.Composite(slot,t0,d,q);
+ensures nil == bounds.one; {
+    have prod: bounds.mul(slot,d,q) == bounds.nat(t0) by logic;
+    have eq: bounds.nat(t0) == bounds.bit0(bounds.mul(slot,half(slot,d),q)) by {
+        rewrite prod backward at lhs;
+        rewrite bounds.mul_left {a:d,b:q} backward at lhs;
+        rewrite even_repr {x:d} backward at lhs;
+        finish by bounds.product0 {a:half(slot,d),b:q,c:bounds.mul(slot,half(slot,d),q)};
+    };
+    have no: Even(slot,t0) by even_of {x:t0,y:bounds.mul(slot,half(slot,d),q)};
+    rewrite no backward at lhs;
+    finish by h;
+}
+
+lemma even_composite(slot,inner,t0)
+requires h: Even(slot,t0);
+requires lo: bounds.Le(bounds.four,t0);
+ensures bounds.Composite(slot,t0,bounds.two,half(slot,t0)); {
+    have eq: bounds.mul(slot,bounds.two,half(slot,t0)) == bounds.nat(t0) by {
+        rewrite doubled {x:half(slot,t0)} forward at lhs;
+        finish by even_repr {x:t0};
+    };
+    have p: bounds.Le(bounds.mul(slot,bounds.two,bounds.two),bounds.mul(slot,bounds.two,half(slot,t0))) by {
+        rewrite eq forward at lhs;
+        rewrite bounds.right_le {a:bounds.mul(slot,bounds.two,bounds.two),b:t0} forward at lhs;
+        have four: bounds.mul(slot,bounds.two,bounds.two) == bounds.four by compute;
+        rewrite four forward at lhs;
+        finish by lo;
+    };
+    have q: bounds.Le(bounds.two,half(slot,t0)) by bounds.times_cancel_le {d:bounds.two,x:bounds.two,y:half(slot,t0)};
+    finish by auto;
+}
+
+// Use the complement of the non-strict comparison both for the
+// interval between writes and for the one-hot bit mask.
+lemma neg_choice(slot,inner,r,x,y)
+ensures bounds.neg(select(r,x,y)) == select(r,bounds.neg(x),bounds.neg(y)); {
+    induction r {
+        nil => {
+            have arm0: select(r,x,y) == x by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(x) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            have arm0: select(r,x,y) == y by compute;
+            rewrite arm0 forward at lhs;
+            have arm: select(r,bounds.neg(x),bounds.neg(y)) == bounds.neg(y) by compute;
+            rewrite arm forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma opposite_arm(r)
+ensures select(r,nil,bounds.neg(r)) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(label0,tail0) => { finish by compute; }
+    }
+}
+
+lemma below(slot,inner,t0,b)
+ensures select(bounds.le(b,t0),nil,bounds.lt(t0,b)) == nil; {
+    have miss: bounds.Le(bounds.one,bounds.le(select(bounds.le(b,t0),bounds.inc(t0),b),t0)) by {
+        rewrite bounds.one_gap {x:bounds.le(select(bounds.le(b,t0),bounds.inc(t0),b),t0)} forward at lhs;
+        rewrite bounds.upper_choice {c:bounds.le(b,t0),a:bounds.inc(t0),k:t0} forward at lhs;
+        rewrite neg_choice {r:bounds.le(b,t0),x:bounds.lt(t0,t0),y:bounds.le(b,t0)} forward at lhs;
+        rewrite bounds.fail_lt {a:t0,b:t0,x:bounds.one,y:nil} forward at lhs where { h by bounds.le_refl {a:t0}; };
+        finish by opposite_arm {r:bounds.le(b,t0)};
+    };
+    have ok: bounds.Lt(t0,select(bounds.le(b,t0),bounds.inc(t0),b)) by bounds.not_le {a:select(bounds.le(b,t0),
+        bounds.inc(t0),b),b:t0};
+    have e: bounds.Lt(t0,bounds.inc(t0)) by bounds.next_lt {i:t0};
+    calc res {
+        from select(bounds.le(b,t0),nil,bounds.lt(t0,b));
+        == select(bounds.le(b,t0),bounds.lt(t0,bounds.inc(t0)),bounds.lt(t0,b)) by congr using [e];
+        == bounds.lt(t0,select(bounds.le(b,t0),bounds.inc(t0),b)) by {
+        rewrite bounds.guard_pair {c:bounds.le(b,t0),b:bounds.inc(t0),x:bounds.inc(t0),y:b} forward at rhs;
+        finish by refl;
+    };
+        == nil by ok;
+    }
+    finish by res;
+}

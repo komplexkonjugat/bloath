@@ -1,8 +1,8 @@
 {
   "name": "bloath-proof-language",
   "displayName": "Bloath Proof",
-  "description": "Syntax highlighting and editor behavior for Bloath .proof scripts.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting for headerless declarative Bloath .proof files.",
+  "version": "0.10.0",
   "publisher": "bloath-local",
   "engines": {
     "vscode": "^1.80.0"

@@ -1,0 +1,296 @@
+import bounds
+import loops
+import primes
+
+fn total(slot,inner,outer,frame,n) = primes.prime_count(slot,inner,outer,frame,n);
+fn count(slot,inner,outer,frame,n) = total(slot,inner,outer,frame,bounds.nat(n));
+fn prime(slot,inner,outer,n) = primes.prime(slot,inner,outer,bounds.nat(n));
+pred Prime(slot,inner,outer,n) = primes.Prime(slot,inner,outer,bounds.nat(n));
+fn Answer(slot,inner,outer,frame,n) = loops.equal_to(count(slot,inner,outer,frame,n));
+
+// Before t the accumulator counts through t - 1. Clipping that index
+// at the input expresses the independent exit clause, including n = 0.
+pred Tally(slot,inner,outer,frame,n,t0,c) = bounds.Le(bounds.two,t0)&&c==count(slot,inner,outer,frame,
+    right(t0))&&c==total(slot,inner,outer,frame,bounds.clip(right(t0),n));
+
+lemma initial(slot,inner,outer,frame,depth,n)
+ensures Tally(slot,inner,outer,frame,n,bounds.two,nil); {
+    have u: bounds.Le(bounds.clip(right(bounds.two),n),right(bounds.two)) by bounds.clip_bound {k:right(bounds.two)};
+    have v: bounds.Lt(bounds.clip(right(bounds.two),n),bounds.two) by {
+        rewrite bounds.drop {x:bounds.clip(right(bounds.two),n),y:bounds.one} forward at lhs;
+        finish by bounds.le_trans {a:bounds.clip(right(bounds.two),n),b:right(bounds.two),c:bounds.one};
+    };
+    have stop: nil == total(slot,inner,outer,frame,bounds.clip(right(bounds.two),n))
+        by primes.count_start {index:depth,n:bounds.clip(right(bounds.two),n)};
+    rewrite stop backward at goal;
+    finish by compute;
+}
+
+lemma exit_value(slot,inner,outer,frame,depth,n,t0,c)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires stop: bounds.Lt(n,t0);
+ensures c == count(slot,inner,outer,frame,n); {
+    have small: bounds.Le(n,right(t0)) by bounds.below_tail;
+    have e: c == total(slot,inner,outer,frame,bounds.clip(right(t0),n)) by logic;
+    rewrite bounds.outside {k:right(t0)} backward at rhs;
+    finish by e;
+}
+
+// The proof language reserves finish for closing a goal.
+lemma finish_count(slot,inner,outer,frame,depth,n,t0,c)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires stop: bounds.Lt(n,t0);
+ensures loops.Returns(Answer(slot,inner,outer,frame,n),bounds.returned(c)); {
+    rewrite exit_value forward at lhs;
+    finish by loops.returned {n:count(slot,inner,outer,frame,n)};
+}
+
+lemma advance_count(slot,inner,outer,frame,depth,n,t0,x)
+requires lo: bounds.Le(bounds.two,t0);
+requires go: bounds.Le(t0,n);
+requires next: x == count(slot,inner,outer,frame,t0);
+ensures Tally(slot,inner,outer,frame,n,bounds.inc(t0),x); {
+    have u: right(bounds.inc(t0)) == t0 by compute;
+    have v: bounds.Le(bounds.two,bounds.inc(t0)) by bounds.raise {a:bounds.two,b:t0};
+    rewrite u forward at goal;
+    rewrite bounds.inside {k:t0} forward at goal;
+    finish by auto;
+}
+
+lemma count_safe(slot,inner,outer,frame,depth,n,t0,c)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires go: bounds.Le(t0,n);
+requires cap: bounds.Small(slot,n);
+ensures bounds.I64Nat(slot,bounds.inc(c)); {
+    have e: c == count(slot,inner,outer,frame,right(t0)) by logic;
+    have a: bounds.Le(c,right(t0)) by {
+        rewrite e forward at lhs;
+        finish by bounds.le_trans {a:count(slot,inner,outer,frame,right(t0)),b:bounds.nat(right(t0)),c:right(t0)}
+            where { ab by primes.count_bound {index:depth,n:bounds.nat(right(t0))}; bc by bounds.drop_add {a:right(t0),
+            b:nil}; };
+    };
+    have b: bounds.Le(c,t0) by bounds.le_trans {a:c,b:right(t0),c:t0} where { bc by bounds.tail_bound; };
+    have low: bounds.Small(slot,t0) by bounds.smaller {i:t0};
+    finish by bounds.increment_ok {i:c} where { h by bounds.smaller {i:c,n:t0}; };
+}
+
+lemma step(slot,inner,outer,frame,depth,t0)
+ensures count(slot,inner,outer,frame,t0) == primes.bump(prime(slot,inner,outer,t0),count(slot,inner,outer,frame,
+    right(t0))); {
+    rewrite primes.prime_step {index:depth,t:bounds.nat(t0)} forward at lhs;
+    rewrite bounds.drop_unary {x:t0} backward at rhs;
+    finish by refl;
+}
+
+lemma yes_count(slot,inner,outer,frame,depth,n,t0,c)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires yes: Prime(slot,inner,outer,t0);
+ensures bounds.inc(c) == count(slot,inner,outer,frame,t0); {
+    have e: c == count(slot,inner,outer,frame,right(t0)) by logic;
+    rewrite e forward at lhs;
+    rewrite step forward at rhs;
+    rewrite primes.prime_true {t:bounds.nat(t0)} forward at rhs;
+    finish by compute;
+}
+
+lemma no_count(slot,inner,outer,frame,depth,n,t0,c)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires no: prime(slot,inner,outer,t0) == nil;
+ensures c == count(slot,inner,outer,frame,t0); {
+    have e: c == count(slot,inner,outer,frame,right(t0)) by logic;
+    rewrite e forward at lhs;
+    rewrite step forward at rhs;
+    rewrite no forward at rhs;
+    finish by compute;
+}
+
+lemma not_prime(slot,inner,outer,frame,depth,t0,d,q)
+requires f: primes.Composite(slot,t0,d,q);
+ensures prime(slot,inner,outer,t0) == nil; {
+    finish by primes.prime_false {t:bounds.nat(t0)} where { h by {
+        rewrite bounds.clean {n:t0} forward at goal;
+        finish by f;
+    }; };
+}
+
+// Continuations are addressed by both fields. Again is the instance
+// at the resumed count x; its caller supplies the new tally.
+fn resume(t0,x,k) = loops.resume_at(k,fork(x,bounds.inc(t0)));
+pred Again(slot,inner,outer,frame,n,t0,k,x) = Tally(slot,inner,outer,frame,n,bounds.inc(t0),
+    x)&&loops.Returns(Answer(slot,inner,outer,frame,n),resume(t0,x,k));
+fn tick(slot,t0,x,k) = bounds.guard(bounds.I64NatBool(slot,bounds.inc(t0)),resume(t0,x,k));
+fn bump(slot,t0,c,k) = bounds.guard(bounds.I64NatBool(slot,bounds.inc(c)),tick(slot,t0,bounds.inc(c),k));
+
+lemma guard(slot,inner,x,r)
+requires ok: bounds.I64Nat(slot,x);
+ensures bounds.guard(bounds.I64NatBool(slot,x),r) == r; {
+    have eq: bounds.le(x,bounds.ceiling(slot,bounds.width(slot))) == nil by ok;
+    rewrite eq forward at lhs;
+    finish by compute;
+}
+
+lemma join_resume(slot,inner,outer,frame,depth,n,t0,k,x)
+requires ready: Tally(slot,inner,outer,frame,n,bounds.inc(t0),x);
+requires ok: loops.Returns(Answer(slot,inner,outer,frame,n),resume(t0,x,k));
+ensures Again(slot,inner,outer,frame,n,t0,k,x) && loops.Returns(Answer(slot,inner,outer,frame,n),resume(t0,x,
+    k)); { finish by logic; }
+
+lemma add_prime(slot,inner,outer,frame,depth,n,t0,c,k)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires go: bounds.Le(t0,n);
+requires cap: bounds.Small(slot,n);
+requires yes: Prime(slot,inner,outer,t0);
+requires again: loops.Returns(Answer(slot,inner,outer,frame,n),resume(t0,bounds.inc(c),k));
+ensures Again(slot,inner,outer,frame,n,t0,k,bounds.inc(c)) && loops.Returns(Answer(slot,inner,outer,frame,n),bump(slot,
+    t0,c,k)); {
+    have eq: bounds.inc(c) == count(slot,inner,outer,frame,t0) by yes_count;
+    have keep: Tally(slot,inner,outer,frame,n,bounds.inc(t0),bounds.inc(c)) by advance_count {x:bounds.inc(c)};
+    have u: bounds.I64Nat(slot,bounds.inc(c)) by count_safe;
+    have v: bounds.I64Nat(slot,bounds.inc(t0)) by bounds.increment_ok {i:t0} where { h by bounds.smaller {i:t0}; };
+    rewrite guard {x:bounds.inc(c),r:tick(slot,t0,bounds.inc(c),k)} forward at goal;
+    rewrite guard {x:bounds.inc(t0),r:resume(t0,bounds.inc(c),k)} forward at goal;
+    finish by join_resume {x:bounds.inc(c)};
+}
+
+lemma skip_value(slot,inner,outer,frame,depth,n,t0,c,k,d,q)
+requires h: Tally(slot,inner,outer,frame,n,t0,c);
+requires go: bounds.Le(t0,n);
+requires cap: bounds.Small(slot,n);
+requires no: primes.Composite(slot,t0,d,q);
+requires again: loops.Returns(Answer(slot,inner,outer,frame,n),resume(t0,c,k));
+ensures Again(slot,inner,outer,frame,n,t0,k,c) && loops.Returns(Answer(slot,inner,outer,frame,n),tick(slot,t0,c,k)); {
+    have eq: c == count(slot,inner,outer,frame,t0) by no_count where { no by not_prime; };
+    have keep: Tally(slot,inner,outer,frame,n,bounds.inc(t0),c) by advance_count {x:c};
+    have v: bounds.I64Nat(slot,bounds.inc(t0)) by bounds.increment_ok {i:t0} where { h by bounds.smaller {i:t0}; };
+    rewrite guard {x:bounds.inc(t0),r:resume(t0,c,k)} forward at goal;
+    finish by join_resume {x:c};
+}
+
+// Visits include the final failed loop condition. Trial division starts
+// at two. The packed scan returns immediately below two and otherwise
+// visits every odd candidate from three. The two traces carry their
+// own fuel, and a short trace faults before returning a value.
+fn trial_visits(n) = bounds.inc(right(n));
+fn packed_visits(slot,n) = select(bounds.le(bounds.two,n),bounds.inc(bounds.quotient(slot,
+    bounds.inc(bounds.nat(right(right(n)))),bounds.two)),nil);
+fn fuel(n) = bounds.inc(bounds.inc(n));
+
+// The original common bound n + 2 still covers both witnesses. Each
+// trial division gets the same fuel as the surrounding scan.
+lemma trial_bound(slot,inner,n)
+ensures bounds.Le(trial_visits(n),fuel(n)); {
+    rewrite bounds.drop {x:right(n),y:bounds.inc(n)} forward at lhs;
+    finish by bounds.raise {a:right(n),b:n} where { h by bounds.tail_bound {t0:n}; };
+}
+
+lemma inner_bound(slot,inner,t0,n)
+requires go: bounds.Le(t0,n);
+ensures bounds.Le(trial_visits(t0),trial_visits(n)); {
+    have z: bounds.le(bounds.le(right(t0),right(n)),nil) == bounds.le(right(t0),right(n)) by compute;
+    rewrite bounds.drop {x:right(t0),y:right(n)} forward at lhs;
+    rewrite z backward at lhs;
+    rewrite bounds.trim_pair {x:t0,y:n,z:nil} forward at lhs;
+    rewrite go forward at lhs;
+    have u: bounds.le(nil,nil) == nil by compute;
+    have v: right(nil) == nil by compute;
+    rewrite u forward at lhs;
+    rewrite v forward at lhs;
+    finish by bounds.constant_select {x:n,y:nil};
+}
+
+lemma half_bound(slot,inner,x)
+ensures bounds.Le(bounds.quotient(slot,x,bounds.two),x); {
+    have fit: bounds.Le(bounds.quotient(slot,x,bounds.two),bounds.mul(slot,bounds.two,bounds.quotient(slot,x,
+        bounds.two))) by {
+        rewrite bounds.mul_comm {a:bounds.two,b:bounds.quotient(slot,x,bounds.two)} forward at lhs;
+        finish by primes.below_product {d:bounds.quotient(slot,x,bounds.two),q:bounds.two};
+    };
+    rewrite bounds.right_le {a:bounds.quotient(slot,x,bounds.two),b:x} backward at lhs;
+    rewrite bounds.divmod_eq {n:x,d:bounds.two} backward at lhs;
+    finish by bounds.le_trans {a:bounds.quotient(slot,x,bounds.two),b:bounds.mul(slot,bounds.two,bounds.quotient(slot,
+        x,bounds.two)),c:bounds.plus(bounds.mul(slot,bounds.two,bounds.quotient(slot,x,bounds.two)),
+        bounds.remainder(slot,x,bounds.two))} where { bc by bounds.sum_le {x:bounds.mul(slot,bounds.two,
+        bounds.quotient(slot,x,bounds.two)),y:bounds.remainder(slot,x,bounds.two)}; };
+}
+
+lemma packed_bound(slot,inner,n)
+ensures bounds.Le(packed_visits(slot,n),fuel(n)); {
+    have tail: bounds.Le(right(right(n)),n) by bounds.le_trans {a:right(right(n)),b:right(n),c:n} where { ab
+        by bounds.tail_bound {t0:right(n)}; bc by bounds.tail_bound {t0:n}; };
+    have inc: bounds.Le(bounds.inc(bounds.nat(right(right(n)))),bounds.inc(n)) by {
+        rewrite bounds.drop {x:bounds.nat(right(right(n))),y:n} forward at lhs;
+        finish by bounds.clean_le {a:right(right(n)),b:n};
+    };
+    have ok: bounds.Le(bounds.inc(bounds.quotient(slot,bounds.inc(bounds.nat(right(right(n)))),bounds.two)),fuel(n)) by {
+        rewrite bounds.drop {x:bounds.quotient(slot,bounds.inc(bounds.nat(right(right(n)))),bounds.two),
+            y:bounds.inc(n)} forward at lhs;
+        finish by bounds.le_trans {a:bounds.quotient(slot,bounds.inc(bounds.nat(right(right(n)))),bounds.two),
+            b:bounds.inc(bounds.nat(right(right(n)))),c:bounds.inc(n)} where { ab
+            by half_bound {x:bounds.inc(bounds.nat(right(right(n))))}; };
+    };
+    rewrite primes.upper_choice {c:bounds.le(bounds.two,n),a:bounds.inc(bounds.quotient(slot,
+        bounds.inc(bounds.nat(right(right(n)))),bounds.two)),b:nil,k:fuel(n)} forward at lhs;
+    rewrite ok forward at lhs;
+    rewrite bounds.zero_le {x:fuel(n)} forward at lhs;
+    finish by bounds.constant_select {x:bounds.le(bounds.two,n),y:nil};
+}
+
+fn observe(visits,k,x) = loops.trace(k,select(bounds.le(visits,k),bounds.returned(x),bounds.fault));
+pred Finite(slot,inner,outer,frame,n,r) = loops.Finite(Answer(slot,inner,outer,frame,n),r);
+pred EqualRuns(a,b) = loops.EqualRuns(a,b);
+fn enter(slot,n,k,r) = loops.trace(k,bounds.guard(bounds.I64NatBool(slot,n),right(r)));
+
+lemma start_result(x,y)
+ensures select(nil,x,y) == x; { finish by compute; }
+
+lemma bounded(slot,inner,outer,frame,depth,n,visits,k,x)
+requires enough: bounds.Le(visits,k);
+requires eq: x == count(slot,inner,outer,frame,n);
+ensures Finite(slot,inner,outer,frame,n,observe(visits,k,x)); {
+    rewrite loops.observe {t0:select(bounds.le(visits,k),bounds.returned(x),bounds.fault)} forward at lhs;
+    rewrite enough forward at lhs;
+    rewrite start_result {x:bounds.returned(x),y:bounds.fault} forward at lhs;
+    rewrite eq forward at lhs;
+    finish by loops.returned {n:count(slot,inner,outer,frame,n)};
+}
+
+lemma short(slot,inner,outer,frame,depth,visits,k,x)
+requires low: bounds.Lt(k,visits);
+ensures right(observe(visits,k,x)) == bounds.fault; {
+    rewrite loops.observe {t0:select(bounds.le(visits,k),bounds.returned(x),bounds.fault)} forward at lhs;
+    finish by bounds.fail_le {a:visits,b:k,x:bounds.returned(x),y:bounds.fault};
+}
+
+lemma entry_guard(slot,inner,outer,frame,depth,n,k,r)
+requires cap: bounds.Small(slot,n);
+requires ok: Finite(slot,inner,outer,frame,n,r);
+ensures Finite(slot,inner,outer,frame,n,enter(slot,n,k,r)); {
+    rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
+    rewrite guard {x:n,r:right(r)} forward at lhs where { ok by bounds.input_ok; };
+    finish by ok;
+}
+
+lemma entered(slot,inner,outer,frame,depth,n,k,r)
+requires cap: bounds.Small(slot,n);
+ensures right(enter(slot,n,k,r)) == right(r); {
+    rewrite loops.observe {t0:bounds.guard(bounds.I64NatBool(slot,n),right(r))} forward at lhs;
+    finish by guard {x:n,r:right(r)} where { ok by bounds.input_ok; };
+}
+
+lemma remove_guards(slot,inner,outer,frame,depth,n,i,j,a,b)
+requires cap: bounds.Small(slot,n);
+requires eq: EqualRuns(enter(slot,n,i,a),enter(slot,n,j,b));
+ensures EqualRuns(a,b); {
+    rewrite entered {k:i,r:a} backward at goal;
+    rewrite entered {k:j,r:b} backward at goal;
+    finish by eq;
+}
+
+lemma compare(slot,inner,outer,frame,depth,n,a,b)
+requires x: Finite(slot,inner,outer,frame,n,a);
+requires y: Finite(slot,inner,outer,frame,n,b);
+ensures EqualRuns(a,b); { finish by loops.substitute {n:count(slot,inner,outer,frame,n)}; }
+
+// Continuations act on the entire loop state, including the byte.
+fn resume_at(k,s) = loops.resume_at(k,s);
+pred Returns(p,r) = loops.Returns(p,r);
