@@ -1,15 +1,15 @@
 # Which Blood programs can Bloath 2027.1.0 verify?
 
-Choose the observation before choosing the proof. A safe read, a correct
-search result, agreement with a pinned algorithm and a checked binary are
+Choose the observation before choosing the proof. Safe arithmetic, a correct
+byte count, agreement with a pinned algorithm and a checked binary are
 four different requests.
 
 | If you need to establish… | Start here |
 |---|---|
 | A marked function respects its inline contract | [Typed entry and exits](BRIDGE.md#typed-entry-and-exits) |
 | An implementation preserves an approved behavior | [Pinned oaths](OATHS.md) and [typed comparison](BRIDGE.md#what-replay-establishes) |
-| A loop or recursive call makes progress | [Continuation folds](BRIDGE.md#scalar-loops) and [the example libraries](../math/oaths/) |
-| Bounds, termination or search results over borrowed inputs | [Read-only slices](SLICES.md) |
+| A loop or recursive call makes progress | [Continuation folds](BRIDGE.md#scalar-loops) and [a shift loop](BRIDGE.md#one-bounded-loop) |
+| A borrowed read stays within bounds | [Immutable inputs](BRIDGE.md#immutable-library-entries) |
 | A runtime check can be removed | [Inspect local checks](#inspect-local-checks) and [optimization](OPTIMIZATION.md) |
 | A delivered binary matches the selected program | [Binary checkers](#binary-checkers) |
 
@@ -24,8 +24,9 @@ outside the verification and rewrite scope.
 From the repository root, inspect a specific entry:
 
 ```sh
-bloath diagnose examples/midpoint.blood example.midpoint --json
-bloath goals examples/midpoint.blood example.midpoint --safety --json
+d=release-examples/ecosystem/varint_len
+bloath diagnose "$d" example.pb_varint_len --json
+bloath goals "$d" example.pb_varint_len --json
 ```
 
 The [project interface](../oath/main.blood) accepts a file, a package or a
@@ -35,16 +36,16 @@ short name is ambiguous. `diagnose` inspects the selection without writing
 a proof, lock or cache. Only `pin` updates the reference in `oath.lock`.
 
 To inspect an explicit attachment, select the function and pass the file
-to `bloath check`. Add `--json` for a [goal report](PROOFS.md#inspect-proof-costs):
+to `bloath check`. Add `--json` for a goal report:
 
 ```sh
-bloath check examples/midpoint.blood example.singleton --mode contract --proof exits.proof --json
+bloath check "$d" example.pb_varint_len --mode u64 --proof "$d/varint_len.proof" --json
 ```
 
-Here `exits.proof` contains `attach entry { finish by exits; }`. This
-example intentionally illustrates [an open result](goals/singleton.txt).
-Naming a function and recognizing its signature do not guarantee that a
-proof method can close it.
+The [attachment](../release-examples/ecosystem/varint_len/varint_len.proof)
+summarizes the reference loop before comparing the result. Inspect the
+selected function, `pinned`, `oath_hash`, `verdict` and `residual` in
+`targets[0]`. A completed local step can leave other goals open.
 
 ## Export linked BIR
 
@@ -76,8 +77,8 @@ instruction. Checked, wrapping and widened arithmetic can have different
 results. A signed division needs a nonzero divisor and exclusion of the
 minimum value divided by `-1`. The same overflow case matters for the
 checked remainder. A guard may be discharged by the path that leads to the
-operation. The [signed examples](../oath/native_guard_tests.blood) remove
-each necessary clause separately to check this distinction.
+operation. In [`slots_of`](../release-examples/ecosystem/slots_of/),
+the early return excludes zero on the path that subtracts one.
 
 ### Calls, nominal types and owners
 
@@ -95,8 +96,8 @@ observable, including fields that should be unchanged. Compare the
 
 ### Progress and views
 
-[Loop and recursion tests](../oath/native_progress_tests.blood) cover a
-bit-reversal loop, typed state and a recursive alternative. The walker
+The [original `ilog`](../release-examples/ecosystem/ilog/reference.blood)
+right-shifts until no bits remain, taking at most 64 iterations. The walker
 retains the live caller, registers and slots at a cut. Reaching a pending
 continuation on a permitted path prevents a proof.
 
@@ -106,16 +107,18 @@ library's little- and big-endian reads (`LoadLe` and the `LoadBe` operation
 expressed using byte swaps) share byte-span obligations. In the linked
 [packed-read implementation](../oath/native_storage.blood), four- and
 eight-byte little-endian reads use `LoadLe`; 16-bit reads use checked
-scalar accesses. See [the cursor loop](../oath/native_packed_tests.blood).
+scalar accesses.
 
 ## Inspect local checks
 
 ```sh
-bloath goals release-examples/search/export.blood example.binary_search --safety --json
+d=release-examples/ecosystem/varint_len
+bloath goals "$d/varint_len.blood" example.pb_varint_len --safety --json
 ```
 
 Inspect the individual operations, their source locations, remaining checks
-and `safety.open_sites`. A list of discharged sites alone establishes
+and any `safety.open_sites`. A sibling proof can still require verification.
+A list of discharged sites alone establishes
 neither termination nor whole-function equivalence. A function without
 arithmetic or bounds checks can still have unsupported operations.
 
@@ -147,27 +150,38 @@ of the proposed change.
 Use **Evidence** only for the union of **certificates** (`.okp` or `.okc`)
 and **counterexamples** (`.ocv`), as in fields such as `evidence_id` that
 can refer to either kind of artifact. A refused certificate supplies no
-counterexample. In a [native goal report](PROOFS.md#inspect-proof-costs),
+counterexample. In a [native goal report](PROOFS.md),
 even a locally falsified expression may have unknown reachability.
 
 ## Replay a counterexample in Lean
 
-The independent checker needs the selected BIR, entry, platform, binding,
-input and expected observation. Supply them from the consumer's request.
-For the contract case in the [Replay tests](../lean/Checks/NativeReplayGate.lean),
-save the linked image as `input.bir` and the counterexample as `case.ocv`:
+The [varint refusal test](../integration/refute_tests.blood) changes the
+constant divisor to the input. Reproduce the change in a fresh directory
+outside the package so it has no sibling proof or project lock:
 
 ```sh
-oath-replay --ocv case.ocv input.bir \
-  --entry example:example.run_start --platform x86_64-unknown-linux-gnu \
-  --binding 814e567321a926eeb92bf29ba88f86202b2021cc549574a8c72bfb6bede74afb \
-  --point '[101]' --contract
+work=$(mktemp -d)
+sed 's/% 127/% v/' release-examples/ecosystem/varint_len/varint_len.blood > "$work/length.blood"
+cd "$work"
+bloath refute length.blood example.pb_varint_len --out zero.ocv --emit-bir --json
 ```
 
-This input violates a postcondition. `--contract` selects a contract trap.
+Expect exit 1 and `REFUTED`: at zero the remainder operation divides by
+zero. The independent checker needs the selected BIR, entry, platform,
+binding, input and expected observation. For the reviewed standalone
+`length.blood` case on Linux x86-64, use:
+
+```sh
+oath-replay --ocv zero.ocv zero.bir \
+  --entry oath_input:example.pb_varint_len --platform x86_64-unknown-linux-gnu \
+  --binding 9d774e5b61c123dacc0d28b9236aa2d8136f2d3bd27772933711553a4969c728 \
+  --point '[0]' --contract
+```
+
+`--contract` selects a contract trap. A different compiler image or
+selection can require a different independently reviewed binding.
 Use `--scalar VALUE` or `--views VALUE` for an expected return, or `trap`
-in place of `VALUE` for a safety violation. The view example uses
-`--point '[[9,20,7],1]' --views 21` with its own image, entry and binding.
+in place of `VALUE` for a safety violation.
 The checker verifies the typed coordinate and reproduces the observation.
 A mismatched binding or trap origin invalidates the report.
 
