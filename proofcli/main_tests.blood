@@ -125,41 +125,84 @@ test "native replay refuses bit flips, mismatched statements, truncation and tin
     assert code_exact == 1
 }
 
-test "native check refuses holes, false claims and bad syntax and rejects retired flags" provide {
+test "native check refuses open goals, false claims and bad syntax and rejects retired flags" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-proofcli-negative")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    let hole = "$dir/hole.proof"
-    let false_claim = "$dir/false.proof"
-    let broken = "$dir/broken.proof"
-    std.sys.Fs.write_atomic(hole,"lemma open(x) ensures x == x; { finish by ?; }")?
-    std.sys.Fs.write_atomic(false_claim,"lemma wrong() ensures 1u8 == 2u8; { finish by word; }")?
+    let open = "$dir/case_open.proof"
+    let wrong = "$dir/case_wrong.proof"
+    let broken = "$dir/case_syntax.proof"
+    std.sys.Fs.write_atomic(open,"lemma pending(x) ensures x == x; { finish by ?; }")?
+    std.sys.Fs.write_atomic(wrong,"lemma wrong() ensures 1u8 == 2u8; { finish by word; }")?
     std.sys.Fs.write_atomic(broken,"lemma broken( { finish by refl; }")?
 
-    let (code_h,text_h,_) = invoke(["proof","check",hole.clone(),"--json"])?
+    let (code_h,text_h,_) = invoke(["proof","check",open.clone(),"--json"])?
     assert code_h == 1 && json_field(text_h,"verdict")?.as_str() == .Some("REJECTED")
-    assert text_h.contains("hole")
-    let (code_g,text_g,_) = invoke(["proof","goals",hole.clone(),"--json"])?
-    assert code_g == 0 && text_g.contains("hole")
+    let diag_h = json_field(text_h,"diagnostic")?.as_str() ?? fail std.Malformed { at: 3 }
+    assert diag_h.starts_with("hole: ") && !diag_h.contains("case_open")
+    let (code_g,text_g,_) = invoke(["proof","goals",open.clone(),"--json"])?
+    assert code_g == 0 && text_g.contains("\"status\":\"hole\"")
 
-    let (code_f,text_f,_) = invoke(["proof","check",false_claim.clone(),"--json"])?
+    let (code_f,text_f,_) = invoke(["proof","check",wrong.clone(),"--json"])?
     assert code_f == 1 && json_field(text_f,"verdict")?.as_str() == .Some("REJECTED")
+    let diag_f = json_field(text_f,"diagnostic")?.as_str() ?? fail std.Malformed { at: 4 }
+    assert diag_f.starts_with("falsified: ") && !diag_f.contains("case_wrong")
 
     let (code_s,text_s,_) = invoke(["proof","check",broken.clone(),"--json"])?
     assert code_s == 1 && json_field(text_s,"verdict")?.as_str() == .Some("REJECTED")
+    let diag_s = json_field(text_s,"diagnostic")?.as_str() ?? fail std.Malformed { at: 5 }
+    assert diag_s.starts_with("syntax: ")
 
     for flag in ["--proof-graph","--json-version","--native","--codec","--bogus"] {
         let f = flag.clone()
-        assert request(["proof","check",hole.clone(),f.clone()]) is .None
-        assert request(["proof","check",hole.clone(),f.clone(),"2"]) is .None
-        let (code,text,_) = invoke(["proof","check",hole.clone(),f.clone()])?
+        assert request(["proof","check",open.clone(),f.clone()]) is .None
+        assert request(["proof","check",open.clone(),f.clone(),"2"]) is .None
+        let (code,text,_) = invoke(["proof","check",open.clone(),f.clone()])?
         assert code == 2 && !text.contains("PROVED")
-        let (code_j,text_j,_) = invoke(["proof","check",hole.clone(),f.clone(),"--json"])?
+        let (code_j,text_j,_) = invoke(["proof","check",open.clone(),f.clone(),"--json"])?
         assert code_j == 2 && json_field(text_j,"verdict")?.as_str() == .Some("REJECTED")
     }
     assert request(["proof","replay","a.oks","b.okc"]) is .Some
     assert request(["proof","replay","a.proof","b.okc"]) is .None
-    assert request(["proof","check",hole.clone(),"--out","out.okp","--budget","0","--json"]) is .Some
+    assert request(["proof","check",open.clone(),"--out","out.okp","--budget","0","--json"]) is .Some
+}
+
+test "native budget flags reject duplicates and unsupported check bounds" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Capture
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-proofcli-budget")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let src = "$dir/valid.proof"
+    let oks = "$dir/valid.oks"
+    let okc = "$dir/valid.okc"
+    std.sys.Fs.write_atomic(src,SAMPLE_LAWS)?
+    let (c0,_,_) = invoke(["proof","check",src.clone(),"--out",oks.clone()])?
+    let (c1,_,_) = invoke(["proof","check",src.clone(),"--out",okc.clone()])?
+    assert c0 == 0 && c1 == 0
+
+    // Positive N is only meaningful for replay, never for check.
+    assert request(["proof","check",src.clone(),"--budget","1"]) is .None
+    let (code_check,_,_) = invoke(["proof","check",src.clone(),"--budget","1","--json"])?
+    assert code_check == 2
+    let (code_det,text_det,_) = invoke(["proof","check",src.clone(),"--budget","0","--json"])?
+    assert code_det == 0 && json_field(text_det,"verdict")?.as_str() == .Some("PROVED")
+
+    // Duplicate --budget flags must never override the earlier bound.
+    for pair in [("0","0"),("0","1"),("16000000","16000000"),("16000000","1")] {
+        let (a,b) = pair
+        assert request(["proof","replay",oks.clone(),okc.clone(),"--budget",a.clone(),"--budget",b.clone()]) is .None
+        let (code,text,_) = invoke(["proof","replay",oks.clone(),okc.clone(),
+                                    "--budget",a.clone(),"--budget",b.clone(),"--json"])?
+        assert code == 2 && json_field(text,"verdict")?.as_str() == .Some("REJECTED")
+    }
+    let (code_ok,text_ok,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","16000000","--json"])?
+    assert code_ok == 0 && json_field(text_ok,"verdict")?.as_str() == .Some("REPLAYED")
+    let ticks = json_field(text_ok,"ticks")?.as_u64() ?? fail std.Malformed { at: 3 }
+    let (code_exact,_,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","${ticks}","--json"])?
+    assert code_exact == 0
+    let (code_short,_,_) = invoke(["proof","replay",oks.clone(),okc.clone(),"--budget","${ticks-1}","--json"])?
+    assert code_short == 1
 }
