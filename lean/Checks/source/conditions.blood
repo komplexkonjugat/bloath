@@ -1,5 +1,6 @@
 namespace control
 
+@oath
 pub fn condition(n: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -8,6 +9,7 @@ pub fn condition(n: u8) -> u8
     a
 }
 
+@oath
 pub fn innerCondition(n: u8) -> u8
     ensures { r => r > 0 }
 {

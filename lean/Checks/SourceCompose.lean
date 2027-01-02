@@ -217,7 +217,7 @@ private def unsignedLink (cmd : String) (dir : System.FilePath) (label : String)
     (width : Nat) (body : String) (report : Bool) : IO (Selection × List Nat) := do
   let path := (dir / (label ++ ".blood")).toString
   let ty := s!"u{width}"
-  IO.FS.writeFile path s!"namespace unsigned\npub fn apply(x: {ty}, y: {ty}) -> {ty} {body}\n"
+  IO.FS.writeFile path s!"namespace unsigned\n@oath\npub fn apply(x: {ty}, y: {ty}) -> {ty} {body}\n"
   return (← direct path "unsigned" "apply",← link cmd path "unsigned" "apply" (dir / label) report)
 
 -- Check the actual inferred rows, including the loop's back edge. An
