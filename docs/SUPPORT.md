@@ -8,7 +8,7 @@ four different requests.
 |---|---|
 | A marked function respects its inline contract | [Typed entry and exits](BRIDGE.md#typed-entry-and-exits) |
 | An implementation preserves an approved behavior | [Pinned oaths](OATHS.md) and [typed comparison](BRIDGE.md#what-replay-establishes) |
-| A loop or recursive call makes progress | [Continuation folds](BRIDGE.md#scalar-loops) and [the example libraries](../native-math/oaths/) |
+| A loop or recursive call makes progress | [Continuation folds](BRIDGE.md#scalar-loops) and [the example libraries](../math/oaths/) |
 | Bounds, termination or search results over borrowed inputs | [Read-only slices](SLICES.md) |
 | A runtime check can be removed | [Inspect local checks](#inspect-local-checks) and [optimization](OPTIMIZATION.md) |
 | A delivered binary matches the selected program | [Binary checkers](#binary-checkers) |

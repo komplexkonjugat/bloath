@@ -169,7 +169,7 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
     let unpacked = "$copy/bloath"
     assert !std.sys.Fs.exists("$unpacked/bin/oath-replay")? && std.sys.Fs.exists("$unpacked/bin/bloath-e2ev")?
     assert std.sys.Fs.read("$unpacked/README.md")? == std.sys.Fs.read("docs/OFFLINE.md")?
-    assert std.sys.Fs.list("$unpacked/native-math")?.len() == 62
+    assert std.sys.Fs.list("$unpacked/math")?.len() == 62
     for (name,manifest) in [("combined","graphs"),("foundations","proofs"),("double","proofs")] {
         let expected = std.sys.Fs.read_text("integration/$manifest.sha256")?
         assert expected.contains(proof_sums(unpacked,[name.clone()])?)

@@ -124,7 +124,7 @@ to be safe on unsorted inputs.
 
 ## Read the native proofs
 
-The native standard library is in [`native-math/`](../native-math/).
+The native standard library is in [`math/`](../math/).
 The following are library definitions and laws. An attachment for a
 selected function must prove the consumer's independently reconstructed
 obligation. Copying a mathematical definition into a proof does not bind it
@@ -132,7 +132,7 @@ to the implementation.
 
 ### Tile border
 
-[Areas](../native-math/border/areas.proof) defines the two calculations:
+[Areas](../math/border/areas.proof) defines the two calculations:
 
 ```text
 let four = words.plus(words.two,words.two);
@@ -143,8 +143,8 @@ fn area(slot,n) = unsigned.sub(square(slot,outer(n)),square(slot,n));
 ```
 
 `difference` proves the arithmetic identity. `border_fits` bounds the
-intermediate calculations. [Edges](../native-math/border/edges.proof)
-checks the guarded edge count. [Frame](../native-math/border/frame.proof)
+intermediate calculations. [Edges](../math/border/edges.proof)
+checks the guarded edge count. [Frame](../math/border/frame.proof)
 uses `entry`, `equal_runs` and `live` to relate the guarded computations
 and exhibit admission at five.
 
@@ -154,12 +154,12 @@ For `0 <= x <= 1_000_000`, compare four ways to return `2*x`:
 
 | Blood implementation | Native proof and the important intermediate fact |
 |---|---|
-| [Addition](../examples/oaths/double.blood) | [Specification](../native-math/oaths/spec.proof) and [bounds](../native-math/oaths/bounds.proof): the doubled value fits |
-| [Loop](../examples/oaths/repeated.blood) | [Induction](../native-math/oaths/induction.proof): after `i` visits, `i <= x` and the total is `i+i`. Both updates fit and `x-i` decreases. |
-| [Two recursive calls](../examples/oaths/bisect.blood) | [Bisection](../native-math/oaths/bisection.proof): both `n/2` and `n-n/2` are smaller on the recursive arm, including for odd `n` |
-| [Recursive pair](../examples/oaths/split.blood) | [Parts](../native-math/oaths/parts.proof): reconstruct the input from the child's doubled component and the remainder, then return the correct projection |
+| [Addition](../examples/oaths/double.blood) | [Specification](../math/oaths/spec.proof) and [bounds](../math/oaths/bounds.proof): the doubled value fits |
+| [Loop](../examples/oaths/repeated.blood) | [Induction](../math/oaths/induction.proof): after `i` visits, `i <= x` and the total is `i+i`. Both updates fit and `x-i` decreases. |
+| [Two recursive calls](../examples/oaths/bisect.blood) | [Bisection](../math/oaths/bisection.proof): both `n/2` and `n-n/2` are smaller on the recursive arm, including for odd `n` |
+| [Recursive pair](../examples/oaths/split.blood) | [Parts](../math/oaths/parts.proof): reconstruct the input from the child's doubled component and the remainder, then return the correct projection |
 
-[Division](../native-math/oaths/divide.proof) supplies the common quotient,
+[Division](../math/oaths/divide.proof) supplies the common quotient,
 remainder and guarded final addition. The recursive proofs only use results
 from a checked prefix of smaller ranks. A missing child result cannot be
 treated as a successful return.

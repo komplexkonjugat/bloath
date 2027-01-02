@@ -62,7 +62,7 @@ fn commands(phase: Phase) -> Vec<Vec<str>> {
     let steps: Vec<Vec<str>> = [["--version"]]
     if phase is .Full { steps.push(["run","integration/build.blood","--","--dist"]) }
     if phase is .Full || phase is .Fast || phase is .Unit {
-        steps.push(["lint","kernel","declarative","native-math","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
+        steps.push(["lint","kernel","declarative","math","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
     }
     if phase is .Fast {
         steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","declarative/parser_tests.blood",
@@ -71,7 +71,7 @@ fn commands(phase: Phase) -> Vec<Vec<str>> {
     if phase is .Full || phase is .Unit {
         steps.push(["test","kernel","prover","--engine","vm","--timeout","120","--all-errors","--json"])
         steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
-        let native: Vec<str> = ["test","kernel","declarative","native-math","proofcli","prover","oath"]
+        let native: Vec<str> = ["test","kernel","declarative","math","proofcli","prover","oath"]
         if phase is .Full { native.push("integration") }
         native.append_move(["--engine","native","--timeout","240","--all-errors","--json"])
         steps.push(move native)

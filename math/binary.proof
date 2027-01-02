@@ -1,158 +1,1025 @@
 import midpoint
+import linear
+import sequences
+import order
+import addition
+import halves
+import height
+import capacity
+import logic
+import merge
 
-// Each event records the focused interval and the Boolean result of one
-// comparison on its pivot. The search returns a rank and its actual path.
-def Probe(T: Type) -> Type { And(Focus(T),Bool) }
-def probe(T: Type, s: Focus(T), b: Bool) -> Probe(T) { pair(s,b) }
-def Answer(T: Type) -> Type { And(Nat,List<Probe(T)>) }
-def done(T: Type) -> Answer(T) { pair(0,Empty(Probe(T))) }
-def rank(T: Type, a: Answer(T)) -> Nat { fst(a) }
-def events(T: Type, a: Answer(T)) -> List<Probe(T)> { snd(a) }
-def comparisons(T: Type, a: Answer(T)) -> Nat { length(Probe(T),events(T,a)) }
+// Keep the full focus in each event. Canonicalize a nonempty comparison
+// residual to the positive decision, without inspecting the payload.
+fn bit(r) = select(r,nil,fork(nil,nil));
+fn decision(slot,p,x) = bit(linear.test(slot,p,x));
+fn probe(s,b) = fork(s,b);
+pred Probe(e) = e == probe(left(e),bit(right(e))) && midpoint.Focus(left(e));
+let done = fork(nil,nil);
+fn rank(a) = left(a);
+fn events(a) = right(a);
+pred Answer(a) = a == fork(sequences.length(rank(a)),events(a));
+fn comparisons(a) = sequences.length(events(a));
+fn descend(s,b) = select(b,midpoint.before(s),midpoint.after(s));
+fn offset(s,b) = select(b,nil,fork(nil,sequences.length(midpoint.before(s))));
+fn charge(s,b,child) = fork(addition.add(offset(s,b),rank(child)),fork(probe(s,b),events(child)));
+fn follow(s,child,b) = charge(s,b,child);
+fn visit(slot,p,s,child) = follow(s,child,decision(slot,p,midpoint.pivot(s)));
 
-// True means the pivot belongs to the prefix. Skip it together with
-// everything to its left. False keeps only the left interval.
-def descend(T: Type, s: Focus(T), b: Bool) -> List<T> {
-    Choose(List<T>,b,after(T,s),before(T,s))
+// The state carries the remaining interval, the running offset and all
+// probes in chronological order. A step on an empty interval is idle.
+fn center(slot,xs) = midpoint.middle(slot,left(xs),right(xs));
+fn outcome(slot,p,xs) = decision(slot,p,midpoint.pivot(center(slot,xs)));
+fn event(slot,p,xs) = probe(center(slot,xs),outcome(slot,p,xs));
+fn move(slot,p,xs) = select(xs,nil,descend(center(slot,xs),outcome(slot,p,xs)));
+fn amount(slot,p,xs) = select(xs,nil,offset(center(slot,xs),outcome(slot,p,xs)));
+fn log_cell(slot,p,xs) = select(xs,nil,sequences.single(event(slot,p,xs)));
+fn record(slot,p,xs,a) = fork(move(slot,p,xs),fork(addition.add(amount(slot,p,xs),rank(a)),
+    sequences.join(events(a),log_cell(slot,p,xs))));
+fn step(slot,p,state) = record(slot,p,left(state),right(state));
+fn path(slot,inner,p,h,xs) = fold(h,fork(xs,done),t,step(slot,p,right(right(t))));
+fn interval(slot,inner,p,h,xs) = left(path(slot,inner,p,h,xs));
+fn search_at(slot,inner,p,h,xs) = right(path(slot,inner,p,h,xs));
+fn level(slot,inner,xs) = height.height(slot,inner,sequences.length(xs));
+fn binary(slot,inner,p,xs) = search_at(slot,inner,p,level(slot,inner,xs),xs);
+
+lemma comparison_step(slot,inner,p,s,child)
+ensures comparisons(visit(slot,p,s,child)) == fork(nil,comparisons(child)); {
+    have a: events(visit(slot,p,s,child)) ==
+        fork(probe(s,decision(slot,p,midpoint.pivot(s))),events(child)) by compute;
+    rewrite a forward at lhs;
+    finish by compute;
 }
-def offset(T: Type, s: Focus(T), b: Bool) -> Nat {
-    Choose(Nat,b,Succ(length(T,before(T,s))),0)
+
+// Replay is independent of the height bound. Use the submitted list's
+// spine as the clock. The reproduced list must match every supplied
+// event, and the final interval must be empty with exactly rank i.
+pred ValidProbe(slot,p,xs,e) = Probe(e) && midpoint.unfocus(left(e)) == xs &&
+    midpoint.Sizes(left(e),halves.left_size(midpoint.predecessor(sequences.length(xs))),
+        halves.right_size(midpoint.predecessor(sequences.length(xs)))) &&
+    midpoint.Decreases(left(e),sequences.length(xs)) &&
+    decision(slot,p,midpoint.pivot(left(e))) == right(e);
+pred Trace(slot,inner,p,es,xs,i) = path(slot,inner,p,es,xs) == fork(nil,fork(i,es));
+pred Executes(slot,inner,p,xs,a) = Trace(slot,inner,p,events(a),xs,rank(a));
+
+lemma bit_bit(r) ensures bit(bit(r)) == bit(r); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-def charge(T: Type, s: Focus(T), b: Bool, child: Answer(T)) -> Answer(T) {
-    pair(offset(T,s,b) + rank(T,child),Link(Probe(T),probe(T,s,b),events(T,child)))
+
+lemma center_step(slot,inner,x,xs)
+ensures center(slot,fork(x,xs)) == midpoint.middle(slot,x,xs); {
+    have a: left(fork(x,xs)) == x by compute;
+    have b: right(fork(x,xs)) == xs by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    finish by refl;
 }
-def follow(T: Type, s: Focus(T), next: List<T> -> Answer(T), b: Bool) -> Answer(T) {
-    charge(T,s,b,next(descend(T,s,b)))
+
+lemma probe_valid(slot,inner,p,x,xs)
+ensures ValidProbe(slot,p,fork(x,xs),event(slot,p,fork(x,xs))); {
+    have a: left(event(slot,p,fork(x,xs))) == center(slot,fork(x,xs)) by compute;
+    have b: right(event(slot,p,fork(x,xs))) == outcome(slot,p,fork(x,xs)) by compute;
+    have c: sequences.length(fork(x,xs)) == fork(nil,sequences.length(xs)) by compute;
+    have d: midpoint.predecessor(fork(nil,sequences.length(xs))) == sequences.length(xs) by compute;
+    have focused: midpoint.Focus(midpoint.middle(slot,x,xs))
+        by midpoint.walk_focus {k:halves.left_size(sequences.length(xs))};
+    have rebuild: midpoint.unfocus(midpoint.middle(slot,x,xs)) == fork(x,xs) by midpoint.middle_rebuild;
+    have sizes: midpoint.Sizes(midpoint.middle(slot,x,xs),halves.left_size(sequences.length(xs)),
+        halves.right_size(sequences.length(xs))) by midpoint.middle_sizes;
+    have short: midpoint.Decreases(midpoint.middle(slot,x,xs),sequences.length(fork(x,xs))) by midpoint.middle_decreases;
+    have first: order.Lt(sequences.length(midpoint.before(midpoint.middle(slot,x,xs))),sequences.length(fork(x,xs)))
+        by logic.first_eq {a:order.lt(sequences.length(midpoint.before(midpoint.middle(slot,x,xs))),sequences.length(fork(x,xs))),
+            b:nil,c:order.lt(sequences.length(midpoint.after(midpoint.middle(slot,x,xs))),sequences.length(fork(x,xs))),d:nil};
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    rewrite bit_bit {r:linear.test(slot,p,midpoint.pivot(center(slot,fork(x,xs))))} forward at goal;
+    rewrite center_step forward at goal;
+    rewrite c forward at goal;
+    rewrite d forward at goal;
+    rewrite c backward at goal;
+    finish by congr using [focused,rebuild,sizes,first,short];
 }
-def visit(T: Type, p: T -> Bool, s: Focus(T), next: List<T> -> Answer(T)) -> Answer(T) {
-    follow(T,s,next,p(pivot(T,s)))
+
+lemma size_choice(slot,s,b)
+ensures sequences.length(descend(s,b)) ==
+    select(b,sequences.length(midpoint.before(s)),sequences.length(midpoint.after(s))); {
+    induction b {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
 }
-def search_at(T: Type, p: T -> Bool, h: Nat) -> List<T> -> Answer(T) {
+
+lemma descend_fits(slot,s,b,c) requires fits: midpoint.Fits(s,c);
+ensures order.Le(sequences.length(descend(s,b)),c); {
+    have a: order.Le(sequences.length(midpoint.before(s)),c) by logic;
+    have d: order.Le(sequences.length(midpoint.after(s)),c) by logic;
+    rewrite size_choice forward at lhs;
+    rewrite height.choose_size {r:b,a:sequences.length(midpoint.before(s)),b:sequences.length(midpoint.after(s)),k:c}
+        forward at lhs;
+    rewrite a forward at lhs;
+    rewrite d forward at lhs;
+    finish by order.constant_select {x:b,y:nil};
+}
+
+lemma path_step(slot,inner,outer,p,z,h,xs)
+ensures path(slot,inner,p,fork(z,h),xs) == step(slot,p,path(slot,inner,p,h,xs)); {
+    have prev: right(right(fork(fork(z,h),fork(path(slot,inner,p,z,xs),path(slot,inner,p,h,xs))))) ==
+        path(slot,inner,p,h,xs) by compute;
+    rewrite prev backward at rhs;
+    finish by compute;
+}
+
+lemma interval_step(slot,inner,outer,p,z,h,xs)
+ensures interval(slot,inner,p,fork(z,h),xs) == move(slot,p,interval(slot,inner,p,h,xs)); {
+    rewrite path_step forward at lhs;
+    finish by compute;
+}
+
+lemma base(slot,inner,outer,p,xs)
+ensures path(slot,inner,p,nil,xs) == fork(xs,done); { finish by compute; }
+
+lemma step_pair(slot,inner,p,xs,a)
+ensures step(slot,p,fork(xs,a)) == record(slot,p,xs,a); {
+    have l: left(fork(xs,a)) == xs by compute;
+    have r: right(fork(xs,a)) == a by compute;
+    rewrite l forward at lhs;
+    rewrite r forward at lhs;
+    finish by refl;
+}
+
+lemma pack_path(slot,inner,outer,p,h,xs)
+ensures path(slot,inner,p,h,xs) == fork(interval(slot,inner,p,h,xs),search_at(slot,inner,p,h,xs)); {
     induction h {
-        Zero => fn(_) => done(T)
-        Succ(_, next) => fn(xs) => induction xs {
-            Empty => done(T)
-            Link(x,ys,_) => visit(T,p,middle(T,x,ys),next)
+        nil => { finish by compute; }
+        fork(z,k) => { rewrite path_step {h:k} forward at goal; finish by compute; }
+    }
+}
+
+lemma pack_answer(slot,inner,outer,p,h,xs)
+ensures search_at(slot,inner,p,h,xs) ==
+    fork(rank(search_at(slot,inner,p,h,xs)),events(search_at(slot,inner,p,h,xs))); {
+    induction h {
+        nil => { finish by compute; }
+        fork(z,k) => { rewrite path_step {h:k} forward at goal; finish by compute; }
+    }
+}
+
+lemma rank_step(slot,inner,outer,p,z,h,xs)
+ensures rank(search_at(slot,inner,p,fork(z,h),xs)) ==
+    addition.add(amount(slot,p,interval(slot,inner,p,h,xs)),rank(search_at(slot,inner,p,h,xs))); {
+    rewrite path_step forward at lhs;
+    finish by compute;
+}
+
+lemma unary_rank(slot,inner,outer,p,h,xs)
+ensures sequences.length(rank(search_at(slot,inner,p,h,xs))) == rank(search_at(slot,inner,p,h,xs)); {
+    induction h {
+        nil => { finish by compute; }
+        fork(z,k) => {
+            rewrite rank_step {h:k} forward at goal;
+            rewrite addition.add_assoc {a:amount(slot,p,interval(slot,inner,p,k,xs)),
+                b:rank(search_at(slot,inner,p,k,xs)),c:nil} forward at lhs;
+            finish by congr using [k_ih];
         }
     }
 }
-def binary(T: Type, p: T -> Bool, xs: List<T>) -> Answer(T) {
-    search_at(T,p,height(length(T,xs)),xs)
+
+lemma answer_form(slot,inner,outer,p,h,xs)
+ensures Answer(search_at(slot,inner,p,h,xs)); {
+    rewrite unary_rank forward at rhs;
+    finish by pack_answer;
 }
 
-// The cost semantics counts comparisons on keys. Splitting, list traversal
-// and computing the height are structural operations with no calls to p.
-theorem comparison_step(T: Type, p: T -> Bool, s: Focus(T), next: List<T> -> Answer(T))
-    -> comparisons(T,visit(T,p,s,next)) ==
-        Succ(comparisons(T,next(descend(T,s,p(pivot(T,s)))))) { refl }
-
-// An independently stated path invariant. Each event must exhibit a real
-// decomposition of the current list, exact midpoint sizes, strict decrease
-// on BOTH sides, and the correct outcome for the probed key.
-def ValidProbe(T: Type, p: T -> Bool, xs: List<T>, e: Probe(T)) -> Type {
-    let s = fst(e);
-    let n = predecessor(length(T,xs));
-    And(unfocus(T,s) == xs,
-        And(Sizes(T,s,left_size(n),right_size(n)),
-        And(Decreases(T,s,length(T,xs)),p(pivot(T,s)) == snd(e))))
+lemma events_step(slot,inner,outer,p,z,h,xs)
+ensures events(search_at(slot,inner,p,fork(z,h),xs)) ==
+    sequences.join(events(search_at(slot,inner,p,h,xs)),log_cell(slot,p,interval(slot,inner,p,h,xs))); {
+    rewrite path_step forward at lhs;
+    finish by compute;
 }
-def Trace(T: Type, p: T -> Bool, es: List<Probe(T)>) -> List<T> -> Nat -> Type {
+
+// Prepending a previously checked event commutes with extending the
+// path on the right. This gives the recursive search equation even for
+// a budget which stops with a nonempty interval.
+fn prepend(s,b,state) = fork(left(state),charge(s,b,right(state)));
+
+lemma commute(slot,inner,p,s,b,state)
+ensures step(slot,p,prepend(s,b,state)) == prepend(s,b,step(slot,p,state)); {
+    have a: left(prepend(s,b,state)) == left(state) by compute;
+    have c: rank(right(prepend(s,b,state))) == addition.add(offset(s,b),rank(right(state))) by compute;
+    have d: events(right(prepend(s,b,state))) == fork(probe(s,b),events(right(state))) by compute;
+    have u: rank(right(step(slot,p,state))) == addition.add(amount(slot,p,left(state)),rank(right(state))) by compute;
+    have v: events(right(step(slot,p,state))) == sequences.join(events(right(state)),log_cell(slot,p,left(state))) by compute;
+    rewrite a forward at lhs;
+    rewrite c forward at lhs;
+    rewrite d forward at lhs;
+    rewrite u forward at rhs;
+    rewrite v forward at rhs;
+    rewrite addition.add_comm {a:amount(slot,p,left(state)),b:offset(s,b),c:rank(right(state))} forward at lhs;
+    finish by compute;
+}
+
+lemma start(slot,inner,p,x,xs)
+ensures record(slot,p,fork(x,xs),done) ==
+    prepend(center(slot,fork(x,xs)),outcome(slot,p,fork(x,xs)),fork(move(slot,p,fork(x,xs)),done)); {
+    have a: amount(slot,p,fork(x,xs)) == offset(center(slot,fork(x,xs)),outcome(slot,p,fork(x,xs))) by compute;
+    have b: log_cell(slot,p,fork(x,xs)) == sequences.single(event(slot,p,fork(x,xs))) by compute;
+    have c: rank(right(fork(move(slot,p,fork(x,xs)),done))) == rank(done) by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite c forward at rhs;
+    finish by compute;
+}
+
+lemma path_front(slot,inner,outer,p,z,h,x,xs)
+ensures path(slot,inner,p,fork(z,h),fork(x,xs)) ==
+    prepend(center(slot,fork(x,xs)),outcome(slot,p,fork(x,xs)),
+        path(slot,inner,p,h,move(slot,p,fork(x,xs)))); {
+    induction h {
+        nil => {
+            rewrite path_step {xs:fork(x,xs)} forward at lhs;
+            rewrite base {xs:fork(x,xs)} forward at lhs;
+            rewrite base {xs:move(slot,p,fork(x,xs))} forward at rhs;
+            rewrite step_pair {xs:fork(x,xs),a:done} forward at lhs;
+            finish by start;
+        }
+        fork(y,k) => {
+            have prev: path(slot,inner,p,h,fork(x,xs)) ==
+                prepend(center(slot,fork(x,xs)),outcome(slot,p,fork(x,xs)),path(slot,inner,p,k,move(slot,p,fork(x,xs)))) by {
+                rewrite path_step {z:y,h:k,xs:fork(x,xs)} forward at lhs;
+                rewrite path_step {h:k,xs:fork(x,xs)} backward at lhs;
+                finish by k_ih;
+            };
+            rewrite path_step {xs:fork(x,xs)} forward at lhs;
+            rewrite prev forward at lhs;
+            rewrite path_step {z:y,h:k,xs:move(slot,p,fork(x,xs))} forward at rhs;
+            finish by commute {s:center(slot,fork(x,xs)),b:outcome(slot,p,fork(x,xs)),
+                state:path(slot,inner,p,k,move(slot,p,fork(x,xs)))};
+        }
+    }
+}
+
+lemma prefix_cut(slot,inner,l,r)
+ensures midpoint.cut(slot,sequences.length(l),sequences.join(l,r)) == fork(l,r); {
+    induction l {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have prev: linear.take(slot,sequences.length(k),sequences.join(k,r)) == k by {
+                rewrite k_ih forward at lhs;
+                finish by compute;
+            };
+            have tail: linear.drop(sequences.length(k),sequences.join(k,r)) == r by {
+                rewrite midpoint.suffix {n:sequences.length(k),xs:sequences.join(k,r)} backward at lhs;
+                rewrite k_ih forward at lhs;
+                finish by compute;
+            };
+            have len: sequences.length(l) == fork(nil,sequences.length(k)) by compute;
+            have join: sequences.join(l,r) == fork(x,sequences.join(k,r)) by compute;
+            rewrite midpoint.cut_pair {n:sequences.length(l),xs:sequences.join(l,r)} forward at lhs;
+            rewrite len forward at lhs;
+            rewrite join forward at lhs;
+            rewrite linear.take_front {n:sequences.length(k),xs:sequences.join(k,r)} forward at lhs;
+            rewrite order.drop_heads {a:sequences.join(k,r),b:sequences.length(k),y:nil} forward at lhs;
+            finish by congr using [prev,tail];
+        }
+    }
+}
+
+lemma middle_cut(slot,inner,x,xs)
+ensures midpoint.middle(slot,x,xs) ==
+    midpoint.cut(slot,halves.left_size(sequences.length(xs)),fork(x,xs)); {
+    have small: order.Lt(halves.left_size(sequences.length(xs)),fork(nil,sequences.length(xs))) by
+        logic.first_eq {a:order.lt(halves.left_size(sequences.length(xs)),fork(nil,sequences.length(xs))),b:nil,
+            c:order.lt(halves.right_size(sequences.length(xs)),fork(nil,sequences.length(xs))),d:nil}
+            where { h by midpoint.halves_smaller {n:sequences.length(xs)}; };
+    have fit: order.Le(halves.left_size(sequences.length(xs)),xs) by order.le_trans {
+        a:halves.left_size(sequences.length(xs)),b:sequences.length(xs),c:xs} where {
+            ab by {
+                rewrite order.drop_heads {a:halves.left_size(sequences.length(xs)),b:sequences.length(xs),x:nil,y:nil}
+                    backward at lhs;
+                finish by small;
+            };
+            bc by order.drop_add {a:xs,b:nil};
+        };
+    have clip: midpoint.clip(halves.left_size(sequences.length(xs)),xs) == halves.left_size(sequences.length(xs)) by {
+        rewrite fit forward at lhs;
+        finish by compute;
+    };
+    rewrite clip forward at lhs;
+    finish by refl;
+}
+
+lemma live_input(slot,xs,n) requires h: order.Lt(n,sequences.length(xs));
+ensures fork(left(xs),right(xs)) == xs; {
+    finish by midpoint.shape {r:xs} where { live by {
+        rewrite order.bit {x:xs} backward at lhs;
+        rewrite merge.drop_length {u:fork(nil,nil),n:xs} backward at lhs;
+        finish by order.le_trans {a:fork(nil,nil),b:fork(nil,n),c:sequences.length(xs)} where {
+            ab by {
+                rewrite order.drop_heads {x:nil,y:nil,a:nil,b:n} forward at lhs;
+                finish by sequences.zero_le {b:n};
+            };
+        };
+    }; };
+}
+
+// Exact sizes and reconstruction identify the focus uniquely. In
+// particular, replay cannot substitute another equal-key payload.
+lemma identify(slot,inner,p,xs,e) requires valid: ValidProbe(slot,p,xs,e);
+ensures center(slot,xs) == left(e); {
+    have live: fork(left(xs),right(xs)) == xs by live_input {n:sequences.length(midpoint.before(left(e)))};
+    have pair: left(e) == midpoint.focus(midpoint.before(left(e)),midpoint.pivot(left(e)),midpoint.after(left(e))) by logic;
+    have rebuild: midpoint.unfocus(left(e)) == xs by logic;
+    have sizes: midpoint.Sizes(left(e),halves.left_size(midpoint.predecessor(sequences.length(xs))),
+        halves.right_size(midpoint.predecessor(sequences.length(xs)))) by logic;
+    have size: sequences.length(midpoint.before(left(e))) ==
+        halves.left_size(midpoint.predecessor(sequences.length(xs))) by congr using [sizes];
+    rewrite middle_cut {x:left(xs),xs:right(xs)} forward at lhs;
+    rewrite live forward at lhs;
+    rewrite midpoint.tail_length forward at lhs;
+    rewrite size backward at lhs;
+    calc unique {
+        from midpoint.cut(slot,sequences.length(midpoint.before(left(e))),xs);
+        == midpoint.cut(slot,sequences.length(midpoint.before(left(e))),midpoint.unfocus(left(e))) by congr using [rebuild];
+        == midpoint.focus(midpoint.before(left(e)),midpoint.pivot(left(e)),midpoint.after(left(e)))
+            by prefix_cut {l:midpoint.before(left(e)),r:fork(midpoint.pivot(left(e)),midpoint.after(left(e)))};
+        == left(e) by symm using [pair];
+    }
+    finish by unique;
+}
+
+lemma expand_live(slot,inner,outer,p,xs,z,h)
+requires live: fork(left(xs),right(xs)) == xs;
+ensures path(slot,inner,p,fork(z,h),xs) == prepend(center(slot,xs),outcome(slot,p,xs),
+    path(slot,inner,p,h,descend(center(slot,xs),outcome(slot,p,xs)))); {
+    have step: move(slot,p,fork(left(xs),right(xs))) ==
+        descend(center(slot,fork(left(xs),right(xs))),outcome(slot,p,fork(left(xs),right(xs)))) by compute;
+    calc head {
+        from path(slot,inner,p,fork(z,h),xs);
+        == path(slot,inner,p,fork(z,h),fork(left(xs),right(xs))) by congr using [live];
+        == prepend(center(slot,fork(left(xs),right(xs))),outcome(slot,p,fork(left(xs),right(xs))),
+            path(slot,inner,p,h,move(slot,p,fork(left(xs),right(xs))))) by path_front {x:left(xs),xs:right(xs)};
+        == prepend(center(slot,xs),outcome(slot,p,xs),path(slot,inner,p,h,descend(center(slot,xs),outcome(slot,p,xs)))) by {
+            rewrite step forward at lhs;
+            rewrite live forward at lhs;
+            finish by refl;
+        };
+    }
+    finish by head;
+}
+
+lemma visit_executes(slot,inner,outer,p,xs,e,child)
+requires valid: ValidProbe(slot,p,xs,e);
+requires sub: Executes(slot,inner,p,descend(left(e),decision(slot,p,midpoint.pivot(left(e)))),child);
+ensures Executes(slot,inner,p,xs,visit(slot,p,left(e),child)); {
+    have s: center(slot,xs) == left(e) by identify;
+    have log: events(visit(slot,p,left(e),child)) ==
+        fork(probe(left(e),decision(slot,p,midpoint.pivot(left(e)))),events(child)) by compute;
+    have count: rank(visit(slot,p,left(e),child)) ==
+        addition.add(offset(left(e),decision(slot,p,midpoint.pivot(left(e)))),rank(child)) by compute;
+    rewrite log forward at goal;
+    rewrite count forward at goal;
+    rewrite expand_live {z:probe(left(e),decision(slot,p,midpoint.pivot(left(e)))),h:events(child)} forward at lhs
+        where { live by live_input {n:sequences.length(midpoint.before(left(e)))}; };
+    rewrite s forward at lhs;
+    rewrite sub forward at lhs;
+    have a: rank(right(fork(nil,fork(rank(child),events(child))))) == rank(child) by compute;
+    rewrite a forward at lhs;
+    finish by compute;
+}
+
+lemma idle(slot,inner,p,xs,a) requires empty: xs == nil;
+ensures record(slot,p,xs,a) == fork(nil,fork(rank(a),events(a))); {
+    have cell: log_cell(slot,p,nil) == nil by compute;
+    rewrite empty forward at lhs;
+    rewrite cell forward at lhs;
+    rewrite sequences.join_empty {xs:events(a)} forward at lhs;
+    finish by compute;
+}
+
+lemma attach_clock(slot,inner,outer,p,xs,es,e)
+ensures path(slot,inner,p,sequences.join(es,sequences.single(e)),xs) == step(slot,p,path(slot,inner,p,es,xs)); {
     induction es {
-        Empty => fn(xs,i) => And(xs == Empty(T),i == 0)
-        Link(e,_,ih) => fn(xs,i) =>
-            And(ValidProbe(T,p,xs,e),Sigma(Nat,fn(j) =>
-                And(i == offset(T,fst(e),snd(e)) + j,ih(descend(T,fst(e),snd(e)),j))))
+        nil => {
+            have a: sequences.join(nil,sequences.single(e)) == fork(e,nil) by compute;
+            rewrite a forward at lhs;
+            finish by path_step {z:e,h:nil};
+        }
+        fork(y,k) => {
+            have a: sequences.join(es,sequences.single(e)) == fork(y,sequences.join(k,sequences.single(e))) by compute;
+            rewrite a forward at lhs;
+            rewrite path_step {z:y,h:sequences.join(k,sequences.single(e))} forward at lhs;
+            rewrite path_step {z:y,h:k} forward at rhs;
+            finish by congr using [k_ih];
+        }
     }
-}
-def Executes(T: Type, p: T -> Bool, xs: List<T>, a: Answer(T)) -> Type {
-    Trace(T,p,events(T,a),xs,rank(T,a))
-}
-theorem probe_valid(T: Type, p: T -> Bool, x: T, xs: List<T>) ->
-    ValidProbe(T,p,Link(T,x,xs),probe(T,middle(T,x,xs),p(pivot(T,middle(T,x,xs))))) {
-    pair(middle_rebuild(T,x,xs),pair(middle_sizes(T,x,xs),pair(middle_decreases(T,x,xs),refl)))
-}
-theorem descend_fits(T: Type, s: Focus(T), b: Bool, c: Nat, fits: Fits(T,s,c))
-    -> Le(length(T,descend(T,s,b)),c) {
-    cases b {
-        True(t) => rw(t,snd(fits))
-        False(f) => rw(f,fst(fits))
-    }
-}
-theorem visit_executes(T: Type, p: T -> Bool, xs: List<T>, s: Focus(T), next: List<T> -> Answer(T),
-                       valid: ValidProbe(T,p,xs,probe(T,s,p(pivot(T,s)))),
-                       child: Executes(T,p,descend(T,s,p(pivot(T,s))),next(descend(T,s,p(pivot(T,s))))))
-    -> Executes(T,p,xs,visit(T,p,s,next)) {
-    pair(valid,pair(rank(T,next(descend(T,s,p(pivot(T,s))))),pair(refl,child)))
 }
 
-// The capacity invariant excludes the only possible premature stop:
-// a nonempty interval at height zero. No ordering assumption is needed.
-theorem search_executes(T: Type, p: T -> Bool, h: Nat) ->
-    forall(xs: List<T>) -> Le(length(T,xs),capacity(h)) -> Executes(T,p,xs,search_at(T,p,h,xs)) {
-    induction h {
-        Zero => fn(xs) => induction xs {
-            Empty => fn(_) => pair(refl,refl)
-            Link(x,ys,_) => fn(bad) => void(Executes(T,p,Link(T,x,ys),done(T)),bad)
+lemma clock(slot,inner,outer,p,xs,es,ys)
+ensures path(slot,inner,p,sequences.join(es,log_cell(slot,p,ys)),xs) ==
+    select(ys,path(slot,inner,p,es,xs),step(slot,p,path(slot,inner,p,es,xs))); {
+    induction ys {
+        nil => {
+            have a: log_cell(slot,p,nil) == nil by compute;
+            rewrite a forward at lhs;
+            rewrite sequences.join_empty {xs:es} forward at lhs;
+            finish by compute;
         }
-        Succ(k, ih) => fn(xs) => induction xs {
-            Empty => fn(_) => pair(refl,refl)
-            Link(x,ys,_) => fn(fit) =>
-                let s = middle(T,x,ys);
-                let b = p(pivot(T,s));
-                let smaller = descend_fits(T,s,b,capacity(k),middle_fits(T,x,ys,k,fit));
-                visit_executes(T,p,Link(T,x,ys),s,search_at(T,p,k),probe_valid(T,p,x,ys),
-                    ih(descend(T,s,b),smaller))
+        fork(y,k) => {
+            have a: log_cell(slot,p,ys) == sequences.single(event(slot,p,ys)) by compute;
+            rewrite a forward at lhs;
+            rewrite attach_clock {e:event(slot,p,ys)} forward at lhs;
+            finish by compute;
         }
     }
-}
-theorem binary_safe(T: Type, p: T -> Bool, xs: List<T>) -> Executes(T,p,xs,binary(T,p,xs)) {
-    search_executes(T,p,height(length(T,xs)),xs,height_fits(length(T,xs)))
 }
 
-theorem comparison_height(T: Type, p: T -> Bool, h: Nat) ->
-    forall(xs: List<T>) -> Le(comparisons(T,search_at(T,p,h,xs)),h) {
-    induction h {
-        Zero => fn(_) => refl
-        Succ(k, ih) => fn(xs) => induction xs {
-            Empty => refl
-            Link(x,ys,_) =>
-                let s = middle(T,x,ys);
-                ih(descend(T,s,p(pivot(T,s))))
+lemma replay_step(slot,inner,p,xs,a) requires packed: a == fork(rank(a),events(a));
+ensures select(xs,fork(xs,a),record(slot,p,xs,a)) == record(slot,p,xs,a); {
+    have idle_case: select(xs,fork(xs,fork(rank(a),events(a))),record(slot,p,xs,a)) == record(slot,p,xs,a) by {
+        induction xs {
+            nil => { rewrite idle {a:a} forward at goal; finish by compute; }
+            fork(x,k) => { finish by compute; }
         }
+    };
+    calc same {
+        from select(xs,fork(xs,a),record(slot,p,xs,a));
+        == select(xs,fork(xs,fork(rank(a),events(a))),record(slot,p,xs,a)) by congr using [packed];
+        == record(slot,p,xs,a) by idle_case;
     }
-}
-theorem binary_log(T: Type, p: T -> Bool, xs: List<T>)
-    -> Le(comparisons(T,binary(T,p,xs)),height(length(T,xs))) {
-    comparison_height(T,p,height(length(T,xs)),xs)
+    finish by same;
 }
 
-// Sharpness: for an always-false test the larger child is visited at
-// every step. Its comparison count has capacity for the entire input.
-theorem left_path(T: Type, p: T -> Bool, never: forall(x: T) -> Fails(p(x)), h: Nat) ->
-    forall(xs: List<T>) -> Le(length(T,xs),capacity(h)) ->
-        Le(length(T,xs),capacity(comparisons(T,search_at(T,p,h,xs)))) {
+lemma replay_path(slot,inner,outer,p,h,xs)
+ensures path(slot,inner,p,events(search_at(slot,inner,p,h,xs)),xs) == path(slot,inner,p,h,xs); {
     induction h {
-        Zero => fn(_, fit) => fit
-        Succ(k, ih) => fn(xs) => induction xs {
-            Empty => fn(_) => refl
-            Link(x,ys,_) => fn(fit) =>
-                let s = middle(T,x,ys);
-                let next = search_at(T,p,k);
-                let l = before(T,s);
-                let c = comparisons(T,next(l));
-                let sub = ih(l,fst(middle_fits(T,x,ys,k,fit)));
-                let covers = left_covers(length(T,ys),capacity(c),
-                    rewrite(fst(middle_sizes(T,x,ys)),fn(n) => Le(n,capacity(c)),sub));
-                let cost = trans(comparison_step(T,p,s,next),
-                    cong(fn(b: Bool) => Succ(comparisons(T,next(descend(T,s,b)))),never(pivot(T,s))));
-                rewrite(symm(cost),fn(m) => Le(length(T,Link(T,x,ys)),capacity(m)),covers)
+        nil => {
+            have a: events(search_at(slot,inner,p,nil,xs)) == nil by compute;
+            rewrite a forward at lhs;
+            finish by refl;
+        }
+        fork(z,k) => {
+            rewrite events_step {h:k} forward at lhs;
+            rewrite clock {es:events(search_at(slot,inner,p,k,xs)),ys:interval(slot,inner,p,k,xs)} forward at lhs;
+            rewrite k_ih forward at lhs;
+            rewrite path_step {h:k} forward at rhs;
+            calc idle_or_move {
+                from select(interval(slot,inner,p,k,xs),path(slot,inner,p,k,xs),step(slot,p,path(slot,inner,p,k,xs)));
+                == select(interval(slot,inner,p,k,xs),fork(interval(slot,inner,p,k,xs),search_at(slot,inner,p,k,xs)),
+                    step(slot,p,path(slot,inner,p,k,xs))) by {
+                        have pair: path(slot,inner,p,k,xs) == fork(interval(slot,inner,p,k,xs),search_at(slot,inner,p,k,xs))
+                            by pack_path {h:k};
+                        finish by congr using [pair];
+                    };
+                == step(slot,p,path(slot,inner,p,k,xs)) by replay_step {xs:interval(slot,inner,p,k,xs),
+                    a:search_at(slot,inner,p,k,xs)} where { packed by pack_answer {h:k}; };
+            }
+            finish by idle_or_move;
         }
     }
 }
-theorem exact_left_cost(T: Type, p: T -> Bool, never: forall(x: T) -> Fails(p(x)), xs: List<T>)
-    -> comparisons(T,binary(T,p,xs)) == height(length(T,xs)) {
-    let n = length(T,xs);
-    let cost = comparisons(T,binary(T,p,xs));
-    let cover = left_path(T,p,never,height(n),xs,height_fits(n));
-    le_antisym(cost,height(n),binary_log(T,p,xs),height_least(n,cost,cover))
+
+// Invert replay into the local rules for a complete trace. A nonempty
+// event list exposes a real ValidProbe, its exact rank update and a
+// child trace with one fewer event. No height or sortedness is assumed.
+lemma trace_empty(slot,inner,outer,p,xs,i) requires ok: Trace(slot,inner,p,nil,xs,i);
+ensures xs == nil && i == nil; {
+    have a: fork(xs,done) == fork(nil,fork(i,nil)) by {
+        rewrite base backward at lhs;
+        finish by ok;
+    };
+    finish by congr using [a];
+}
+
+lemma path_empty(slot,inner,outer,p,h)
+ensures path(slot,inner,p,h,nil) == fork(nil,done); {
+    induction h {
+        nil => { finish by compute; }
+        fork(z,k) => {
+            rewrite path_step {h:k,xs:nil} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma no_empty_event(slot,inner,outer,p,h,xs)
+ensures select(xs,bit(events(search_at(slot,inner,p,h,xs))),nil) == nil; {
+    induction xs {
+        nil => { rewrite path_empty forward at lhs; finish by compute; }
+        fork(x,k) => { finish by compute; }
+    }
+}
+
+lemma trace_live(slot,inner,outer,p,e,es,xs,i) requires ok: Trace(slot,inner,p,fork(e,es),xs,i);
+ensures fork(left(xs),right(xs)) == xs; {
+    have active: bit(events(search_at(slot,inner,p,fork(e,es),xs))) == fork(nil,nil) by {
+        rewrite ok forward at lhs;
+        finish by compute;
+    };
+    finish by midpoint.shape {r:xs} where { live by {
+        rewrite active backward at lhs;
+        finish by no_empty_event {h:fork(e,es)};
+    }; };
+}
+
+lemma first_event(slot,inner,outer,p,e,es,xs,i) requires ok: Trace(slot,inner,p,fork(e,es),xs,i);
+ensures event(slot,p,xs) == e; {
+    have live: fork(left(xs),right(xs)) == xs by trace_live;
+    calc first {
+        from event(slot,p,xs);
+        == left(events(search_at(slot,inner,p,fork(e,es),xs))) by {
+            rewrite expand_live {z:e,h:es} forward at rhs;
+            finish by compute;
+        };
+        == e by { rewrite ok forward at lhs; finish by compute; };
+    }
+    finish by first;
+}
+
+lemma trace_probe(slot,inner,outer,p,e,es,xs,i) requires ok: Trace(slot,inner,p,fork(e,es),xs,i);
+ensures ValidProbe(slot,p,xs,e); {
+    have live: fork(left(xs),right(xs)) == xs by trace_live;
+    have probe_at: event(slot,p,xs) == e by first_event;
+    rewrite probe_at backward at goal;
+    rewrite live backward at goal;
+    finish by probe_valid {x:left(xs),xs:right(xs)};
+}
+
+lemma child_state(slot,s,b,state,e,es,i)
+requires step_ok: prepend(s,b,state) == fork(nil,fork(i,fork(e,es)));
+requires packed: state == fork(left(state),fork(rank(right(state)),events(right(state))));
+ensures i == addition.add(offset(s,b),rank(right(state))) && state == fork(nil,fork(rank(right(state)),es)); {
+    have count: rank(right(prepend(s,b,state))) == addition.add(offset(s,b),rank(right(state))) by compute;
+    have end: left(prepend(s,b,state)) == left(state) by compute;
+    have tail: right(events(right(prepend(s,b,state)))) == events(right(state)) by compute;
+    have j: i == addition.add(offset(s,b),rank(right(state))) by {
+        rewrite count backward at rhs;
+        rewrite step_ok forward at rhs;
+        finish by compute;
+    };
+    have stop: left(state) == nil by {
+        rewrite end backward at lhs;
+        rewrite step_ok forward at lhs;
+        finish by compute;
+    };
+    have suffix: events(right(state)) == es by {
+        rewrite tail backward at lhs;
+        rewrite step_ok forward at lhs;
+        finish by compute;
+    };
+    rewrite j forward at goal;
+    rewrite stop backward at goal;
+    rewrite suffix backward at goal;
+    finish by logic;
+}
+
+lemma trace_child(slot,inner,outer,p,e,es,xs,i) requires ok: Trace(slot,inner,p,fork(e,es),xs,i);
+ensures exists(j,i == addition.add(offset(left(e),right(e)),j) &&
+    Trace(slot,inner,p,es,descend(left(e),right(e)),j)); {
+    have live: fork(left(xs),right(xs)) == xs by trace_live;
+    have probe_at: event(slot,p,xs) == e by first_event;
+    have a: left(e) == center(slot,xs) by { rewrite probe_at backward at lhs; finish by compute; };
+    have b: right(e) == outcome(slot,p,xs) by { rewrite probe_at backward at lhs; finish by compute; };
+    have head: prepend(left(e),right(e),path(slot,inner,p,es,descend(left(e),right(e)))) == fork(nil,fork(i,fork(e,es))) by {
+        rewrite a forward at lhs;
+        rewrite b forward at lhs;
+        rewrite expand_live {z:e,h:es} backward at lhs;
+        finish by ok;
+    };
+    witness rank(search_at(slot,inner,p,es,descend(left(e),right(e)))) by
+        child_state {s:left(e),b:right(e),state:path(slot,inner,p,es,descend(left(e),right(e)))} where {
+            packed by {
+                rewrite pack_answer {h:es,xs:descend(left(e),right(e))} backward at rhs;
+                finish by pack_path {h:es,xs:descend(left(e),right(e))};
+            };
+        };
+}
+
+lemma upper_succ(slot,h)
+ensures order.Le(h,fork(nil,right(h))); {
+    induction h {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have a: right(h) == k by compute;
+            rewrite a forward at lhs;
+            finish by height.change_head {y:nil,n:k};
+        }
+    }
+}
+
+lemma tail_mono(slot,a,b) requires le: order.Le(a,b);
+ensures order.Le(right(a),right(b)); {
+    rewrite order.drop_tail {b:right(b)} forward at lhs;
+    have drop: order.le(a,fork(nil,right(b))) == right(order.le(a,right(b))) by compute;
+    rewrite drop backward at lhs;
+    finish by order.le_trans {c:fork(nil,right(b))} where { bc by upper_succ {h:b}; };
+}
+
+lemma fit_larger(slot,inner,outer,xs)
+ensures order.Le(sequences.length(xs),capacity.capacity(slot,fork(nil,right(level(slot,inner,xs))))); {
+    finish by order.le_trans {a:sequences.length(xs),b:capacity.capacity(slot,level(slot,inner,xs)),
+        c:capacity.capacity(slot,fork(nil,right(level(slot,inner,xs))))} where {
+        ab by height.height_fits {n:sequences.length(xs)};
+        bc by capacity.capacity_mono {i:level(slot,inner,xs),j:fork(nil,right(level(slot,inner,xs)))}
+            where { ij by upper_succ {h:level(slot,inner,xs)}; };
+    };
+}
+
+lemma next_level(slot,inner,outer,p,xs)
+ensures order.Le(level(slot,inner,move(slot,p,xs)),right(level(slot,inner,xs))); {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have next: move(slot,p,xs) == descend(center(slot,xs),outcome(slot,p,xs)) by compute;
+            finish by height.height_least {n:sequences.length(move(slot,p,xs)),k:right(level(slot,inner,xs))}
+                where { fits by {
+                    rewrite next forward at lhs;
+                    finish by descend_fits {s:center(slot,xs),b:outcome(slot,p,xs),
+                        c:capacity.capacity(slot,right(level(slot,inner,xs)))} where { fits by {
+                            rewrite center_step {xs:k} forward at goal;
+                            finish by midpoint.middle_fits {xs:k,h:right(level(slot,inner,xs))}
+                                where { fit by fit_larger; };
+                        }; };
+                }; };
+        }
+    }
+}
+
+// Each actual probe consumes at least one level of remaining height.
+// In particular no nonempty interval can be reached with zero budget.
+lemma progress(slot,inner,outer,p,h,xs)
+ensures order.Le(level(slot,inner,interval(slot,inner,p,h,xs)),order.le(level(slot,inner,xs),h)); {
+    induction h {
+        nil => {
+            have a: interval(slot,inner,p,nil,xs) == xs by compute;
+            have b: order.le(level(slot,inner,xs),nil) == level(slot,inner,xs) by compute;
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by order.le_refl {a:level(slot,inner,xs)};
+        }
+        fork(z,k) => {
+            have less: order.le(level(slot,inner,xs),h) == right(order.le(level(slot,inner,xs),k)) by compute;
+            rewrite interval_step {h:k} forward at lhs;
+            rewrite less forward at lhs;
+            finish by order.le_trans {a:level(slot,inner,move(slot,p,interval(slot,inner,p,k,xs))),
+                b:right(level(slot,inner,interval(slot,inner,p,k,xs))),c:right(order.le(level(slot,inner,xs),k))} where {
+                ab by next_level {xs:interval(slot,inner,p,k,xs)};
+                bc by tail_mono {a:level(slot,inner,interval(slot,inner,p,k,xs)),b:order.le(level(slot,inner,xs),k)};
+            };
+        }
+    }
+}
+
+lemma empty_level(slot,inner,outer,xs) requires zero: level(slot,inner,xs) == nil;
+ensures xs == nil; {
+    have small: order.Le(xs,capacity.capacity(slot,level(slot,inner,xs))) by
+        order.le_trans {a:xs,b:sequences.length(xs),c:capacity.capacity(slot,level(slot,inner,xs))} where {
+            ab by order.le_add {a:xs,b:nil};
+            bc by height.height_fits {n:sequences.length(xs)};
+        };
+    calc end {
+        from xs;
+        == order.le(xs,capacity.capacity(slot,nil)) by compute;
+        == order.le(xs,capacity.capacity(slot,level(slot,inner,xs))) by congr using [zero];
+        == nil by small;
+    }
+    finish by end;
+}
+
+lemma exhausted(slot,inner,outer,p,h,xs) requires fit: order.Le(sequences.length(xs),capacity.capacity(slot,h));
+ensures interval(slot,inner,p,h,xs) == nil; {
+    have room: order.Le(level(slot,inner,xs),h) by height.height_least {n:sequences.length(xs),k:h};
+    finish by empty_level {xs:interval(slot,inner,p,h,xs)} where { zero by {
+        calc short {
+            from level(slot,inner,interval(slot,inner,p,h,xs));
+            == order.le(level(slot,inner,interval(slot,inner,p,h,xs)),nil) by compute;
+            == order.le(level(slot,inner,interval(slot,inner,p,h,xs)),order.le(level(slot,inner,xs),h))
+                by congr using [room];
+            == nil by progress;
+        }
+        finish by short;
+    }; };
+}
+
+lemma search_executes(slot,inner,outer,p,h,xs)
+requires fit: order.Le(sequences.length(xs),capacity.capacity(slot,h));
+ensures Executes(slot,inner,p,xs,search_at(slot,inner,p,h,xs)); {
+    have packed: search_at(slot,inner,p,h,xs) ==
+        fork(rank(search_at(slot,inner,p,h,xs)),events(search_at(slot,inner,p,h,xs))) by pack_answer;
+    have empty: interval(slot,inner,p,h,xs) == nil by exhausted;
+    rewrite replay_path forward at lhs;
+    rewrite pack_path forward at lhs;
+    finish by congr using [packed,empty];
+}
+
+lemma binary_safe(slot,inner,outer,p,xs)
+ensures Executes(slot,inner,p,xs,binary(slot,inner,p,xs)); {
+    finish by search_executes {h:level(slot,inner,xs)} where { fit by height.height_fits {n:sequences.length(xs)}; };
+}
+
+fn bump(xs,n) = select(xs,n,fork(nil,n));
+
+lemma log_count(slot,inner,p,xs,es)
+ensures sequences.length(sequences.join(es,log_cell(slot,p,xs))) == bump(xs,sequences.length(es)); {
+    induction xs {
+        nil => {
+            have a: log_cell(slot,p,nil) == nil by compute;
+            rewrite a forward at lhs;
+            rewrite sequences.join_empty {xs:es} forward at lhs;
+            finish by compute;
+        }
+        fork(x,k) => {
+            have a: sequences.length(log_cell(slot,p,xs)) == fork(nil,nil) by compute;
+            rewrite sequences.length_join {xs:es,ys:log_cell(slot,p,xs)} forward at lhs;
+            rewrite a forward at lhs;
+            rewrite addition.add_zero {n:es,b:fork(nil,nil)} forward at lhs;
+            rewrite addition.add_succ {a:es,b:nil} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma count_step(slot,inner,outer,p,h,z,xs)
+ensures comparisons(search_at(slot,inner,p,fork(z,h),xs)) ==
+    bump(interval(slot,inner,p,h,xs),comparisons(search_at(slot,inner,p,h,xs))); {
+    rewrite events_step forward at lhs;
+    finish by log_count {es:events(search_at(slot,inner,p,h,xs)),xs:interval(slot,inner,p,h,xs)};
+}
+
+lemma bump_le(slot,xs,n,h,z) requires less: order.Le(n,h);
+ensures order.Le(bump(xs,n),fork(z,h)); {
+    have a: order.le(n,fork(z,h)) == right(order.le(n,h)) by compute;
+    have b: right(nil) == nil by compute;
+    rewrite height.choose_size {r:xs,a:n,b:fork(nil,n),k:fork(z,h)} forward at lhs;
+    rewrite order.drop_heads {x:nil,y:z,a:n,b:h} forward at lhs;
+    rewrite a forward at lhs;
+    rewrite less forward at lhs;
+    rewrite b forward at lhs;
+    finish by order.constant_select {x:xs,y:nil};
+}
+
+lemma comparison_height(slot,inner,outer,p,h,xs)
+ensures order.Le(comparisons(search_at(slot,inner,p,h,xs)),h); {
+    induction h {
+        nil => { finish by compute; }
+        fork(z,k) => {
+            rewrite count_step {h:k} forward at lhs;
+            finish by bump_le {xs:interval(slot,inner,p,k,xs),n:comparisons(search_at(slot,inner,p,k,xs)),h:k};
+        }
+    }
+}
+
+lemma binary_log(slot,inner,outer,p,xs)
+ensures order.Le(comparisons(binary(slot,inner,p,xs)),height.height(slot,inner,sequences.length(xs))); {
+    finish by comparison_height {h:level(slot,inner,xs)};
+}
+
+// For a suffix with no passing record, the entire height remains to be
+// paid. Other intervals claim no lower bound. This gives an unconditional
+// invariant over successive states of the search, also for table tests.
+fn credit(slot,inner,p,xs) = select(linear.none(slot,inner,p,xs),level(slot,inner,xs),nil);
+
+lemma left_level(slot,inner,outer,x,xs)
+ensures order.Le(level(slot,inner,fork(x,xs)),fork(nil,level(slot,inner,midpoint.before(midpoint.middle(slot,x,xs))))); {
+    have sizes: midpoint.Sizes(midpoint.middle(slot,x,xs),halves.left_size(sequences.length(xs)),
+        halves.right_size(sequences.length(xs))) by midpoint.middle_sizes;
+    have l: sequences.length(midpoint.before(midpoint.middle(slot,x,xs))) == halves.left_size(sequences.length(xs))
+        by congr using [sizes];
+    have n: sequences.length(fork(x,xs)) == fork(nil,sequences.length(xs)) by compute;
+    finish by height.height_least {n:sequences.length(fork(x,xs)),
+        k:fork(nil,level(slot,inner,midpoint.before(midpoint.middle(slot,x,xs))))} where { fits by {
+        rewrite n forward at lhs;
+        rewrite l forward at lhs;
+        rewrite capacity.capacity_step {x:nil,h:height.height(slot,inner,halves.left_size(sequences.length(xs)))}
+            forward at lhs;
+        rewrite order.drop_heads {x:nil,y:nil,a:sequences.length(xs),
+            b:addition.add(capacity.capacity(slot,height.height(slot,inner,halves.left_size(sequences.length(xs)))),
+                capacity.capacity(slot,height.height(slot,inner,halves.left_size(sequences.length(xs)))))} forward at lhs;
+        finish by midpoint.left_covers {n:sequences.length(xs),
+            c:capacity.capacity(slot,height.height(slot,inner,halves.left_size(sequences.length(xs))))}
+            where { cover by height.height_fits {n:halves.left_size(sequences.length(xs))}; };
+    }; };
+}
+
+lemma credit_choice(slot,inner,outer,p,l,r,b)
+ensures credit(slot,inner,p,select(b,l,r)) == select(b,credit(slot,inner,p,l),credit(slot,inner,p,r)); {
+    induction b {
+        nil => {
+            have yes: select(b,l,r) == l by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have no: select(b,l,r) == r by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma mask_value(slot,d,b,u,v,w)
+ensures select(d,select(b,u,v),w) == select(d,select(select(d,b,nil),u,v),w); {
+    induction d {
+        nil => {
+            have yes: select(nil,b,nil) == b by compute;
+            rewrite yes forward at rhs;
+            finish by refl;
+        }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma forced(slot,d,b,u,v,w) requires ok: select(d,b,nil) == nil;
+ensures select(d,select(b,u,v),w) == select(d,u,w); {
+    have yes: select(nil,u,v) == u by compute;
+    rewrite mask_value forward at lhs;
+    rewrite ok forward at lhs;
+    rewrite yes forward at lhs;
+    finish by refl;
+}
+
+lemma pay_guard(slot,d,u,v,w) requires keep: select(d,w,u) == u;
+requires small: order.Le(v,fork(nil,u));
+ensures order.Le(select(d,v,nil),fork(nil,w)); {
+    have mix: select(d,fork(nil,w),fork(nil,u)) == fork(nil,u) by {
+        rewrite sequences.link_choice {s:d,x:nil,u:w,v:u} forward at lhs;
+        finish by congr using [keep];
+    };
+    rewrite height.choose_size {r:d,a:v,b:nil,k:fork(nil,w)} forward at lhs;
+    rewrite sequences.zero_le {b:fork(nil,w)} forward at lhs;
+    calc guarded {
+        from select(d,order.le(v,fork(nil,w)),nil);
+        == select(d,order.le(v,fork(nil,w)),order.le(v,fork(nil,u))) by congr using [small];
+        == order.le(v,select(d,fork(nil,w),fork(nil,u))) by {
+            rewrite height.choose_bound {r:d,a:fork(nil,w),b:fork(nil,u),m:v} forward at rhs;
+            finish by refl;
+        };
+        == order.le(v,fork(nil,u)) by congr using [mix];
+        == nil by small;
+    }
+    finish by guarded;
+}
+
+lemma bit_zero(b) ensures select(b,bit(b),nil) == nil; {
+    induction b {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma left_credit(slot,a,b,c,u,w)
+ensures select(merge.both(a,merge.both(b,c)),select(bit(b),select(a,u,nil),w),u) == u; {
+    have head: select(merge.both(a,merge.both(b,c)),bit(b),nil) == nil by
+        merge.guard_trans {d:merge.both(a,merge.both(b,c)),e:merge.both(b,c),f:bit(b)} where {
+            a by merge.one_right {d:a,e:merge.both(b,c)};
+            b by merge.guard_trans {d:merge.both(b,c),e:b,f:bit(b)} where {
+                a by merge.one_left {d:b,e:c};
+                b by bit_zero;
+            };
+        };
+    rewrite forced {d:merge.both(a,merge.both(b,c)),b:bit(b),u:select(a,u,nil),v:w,w:u} forward at lhs;
+    rewrite forced {d:merge.both(a,merge.both(b,c)),b:a,v:nil,w:u} forward at lhs
+        where { ok by merge.one_left {d:a,e:merge.both(b,c)}; };
+    finish by order.constant_select {x:merge.both(a,merge.both(b,c)),y:u};
+}
+
+lemma pay_child(slot,inner,outer,p,s)
+ensures select(linear.none(slot,inner,p,midpoint.unfocus(s)),
+    credit(slot,inner,p,descend(s,decision(slot,p,midpoint.pivot(s)))),level(slot,inner,midpoint.before(s))) ==
+    level(slot,inner,midpoint.before(s)); {
+    rewrite linear.join_all {mode:fork(nil,nil),l:midpoint.before(s),r:fork(midpoint.pivot(s),midpoint.after(s))}
+        forward at lhs;
+    rewrite linear.none_step {x:midpoint.pivot(s),xs:midpoint.after(s)} forward at lhs;
+    rewrite credit_choice {l:midpoint.before(s),r:midpoint.after(s),b:decision(slot,p,midpoint.pivot(s))} forward at lhs;
+    finish by left_credit {a:linear.none(slot,inner,p,midpoint.before(s)),b:linear.test(slot,p,midpoint.pivot(s)),
+        c:linear.none(slot,inner,p,midpoint.after(s)),u:level(slot,inner,midpoint.before(s)),
+        w:credit(slot,inner,p,midpoint.after(s))};
+}
+
+lemma pay_one(slot,inner,outer,p,x,xs)
+ensures order.Le(credit(slot,inner,p,fork(x,xs)),fork(nil,credit(slot,inner,p,move(slot,p,fork(x,xs))))); {
+    have next: move(slot,p,fork(x,xs)) == descend(center(slot,fork(x,xs)),outcome(slot,p,fork(x,xs))) by compute;
+    finish by pay_guard {d:linear.none(slot,inner,p,fork(x,xs)),u:level(slot,inner,midpoint.before(midpoint.middle(slot,x,xs))),
+        v:level(slot,inner,fork(x,xs)),w:credit(slot,inner,p,move(slot,p,fork(x,xs)))} where {
+        small by left_level;
+        keep by {
+            rewrite next forward at lhs;
+            rewrite center_step forward at lhs;
+            have whole: linear.none(slot,inner,p,midpoint.unfocus(midpoint.middle(slot,x,xs))) ==
+                linear.none(slot,inner,p,fork(x,xs)) by { rewrite midpoint.middle_rebuild forward at lhs; finish by refl; };
+            rewrite whole backward at lhs;
+            finish by pay_child {s:midpoint.middle(slot,x,xs)};
+        };
+    };
+}
+
+lemma pay_step(slot,inner,outer,p,xs,n)
+ensures order.Le(addition.add(n,credit(slot,inner,p,xs)),addition.add(bump(xs,n),credit(slot,inner,p,move(slot,p,xs)))); {
+    induction xs {
+        nil => {
+            have a: move(slot,p,nil) == nil by compute;
+            have b: bump(nil,n) == n by compute;
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by order.le_refl {a:addition.add(n,credit(slot,inner,p,nil))};
+        }
+        fork(x,k) => {
+            have a: addition.add(bump(xs,n),credit(slot,inner,p,move(slot,p,xs))) ==
+                fork(nil,addition.add(n,credit(slot,inner,p,move(slot,p,xs)))) by compute;
+            rewrite a forward at lhs;
+            rewrite addition.add_succ {a:n,b:credit(slot,inner,p,move(slot,p,xs))} backward at lhs;
+            rewrite order.drop_prefix {a:n,b:credit(slot,inner,p,xs),c:fork(nil,credit(slot,inner,p,move(slot,p,xs)))}
+                forward at lhs;
+            finish by pay_one {xs:k};
+        }
+    }
+}
+
+fn charged(slot,inner,p,h,xs) = addition.add(comparisons(search_at(slot,inner,p,h,xs)),
+    credit(slot,inner,p,interval(slot,inner,p,h,xs)));
+
+lemma paid(slot,inner,outer,p,h,xs)
+ensures order.Le(credit(slot,inner,p,xs),charged(slot,inner,p,h,xs)); {
+    induction h {
+        nil => {
+            have a: interval(slot,inner,p,nil,xs) == xs by compute;
+            rewrite a forward at lhs;
+            have b: addition.add(comparisons(search_at(slot,inner,p,nil,xs)),credit(slot,inner,p,xs)) ==
+                credit(slot,inner,p,xs) by compute;
+            rewrite b forward at lhs;
+            finish by order.le_refl {a:credit(slot,inner,p,xs)};
+        }
+        fork(z,k) => {
+            finish by order.le_trans {a:credit(slot,inner,p,xs),b:charged(slot,inner,p,k,xs),c:charged(slot,inner,p,h,xs)}
+                where { bc by {
+                    rewrite interval_step {h:k} forward at lhs;
+                    rewrite count_step {h:k} forward at lhs;
+                    finish by pay_step {xs:interval(slot,inner,p,k,xs),n:comparisons(search_at(slot,inner,p,k,xs))};
+                }; };
+        }
+    }
+}
+
+lemma left_path(slot,inner,outer,p,h,xs)
+requires never: linear.none(slot,inner,p,xs) == nil;
+requires fit: order.Le(sequences.length(xs),capacity.capacity(slot,h));
+ensures order.Le(sequences.length(xs),capacity.capacity(slot,comparisons(search_at(slot,inner,p,h,xs)))); {
+    have initial: credit(slot,inner,p,xs) == level(slot,inner,xs) by { rewrite never forward at lhs; finish by compute; };
+    have end: charged(slot,inner,p,h,xs) == comparisons(search_at(slot,inner,p,h,xs)) by {
+        have zero: credit(slot,inner,p,nil) == nil by compute;
+        rewrite exhausted forward at lhs;
+        rewrite zero forward at lhs;
+        finish by addition.add_zero {n:events(search_at(slot,inner,p,h,xs)),b:nil};
+    };
+    have bound: order.Le(level(slot,inner,xs),comparisons(search_at(slot,inner,p,h,xs))) by {
+        rewrite initial backward at lhs;
+        rewrite end backward at lhs;
+        finish by paid;
+    };
+    finish by order.le_trans {a:sequences.length(xs),b:capacity.capacity(slot,level(slot,inner,xs)),
+        c:capacity.capacity(slot,comparisons(search_at(slot,inner,p,h,xs)))} where {
+            ab by height.height_fits {n:sequences.length(xs)};
+            bc by capacity.capacity_mono {i:level(slot,inner,xs),j:comparisons(search_at(slot,inner,p,h,xs))};
+        };
+}
+
+lemma unary_grow(slot,inner,r,h) requires prev: sequences.length(h) == h;
+ensures sequences.length(select(r,h,fork(nil,h))) == select(r,h,fork(nil,h)); {
+    have both: sequences.length(select(r,h,fork(nil,h))) ==
+        select(r,sequences.length(h),fork(nil,sequences.length(h))) by {
+        induction r {
+            nil => { finish by compute; }
+            fork(a,b) => { finish by compute; }
+        }
+    };
+    rewrite both forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma unary_level(slot,inner,outer,n)
+ensures sequences.length(height.height(slot,inner,n)) == height.height(slot,inner,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite height.step {n:k} forward at goal;
+            finish by unary_grow {r:order.lt(k,capacity.capacity(slot,height.height(slot,inner,k))),h:height.height(slot,inner,k)};
+        }
+    }
+}
+
+lemma exact_left_cost(slot,inner,outer,p,xs)
+requires never: linear.none(slot,inner,p,xs) == nil;
+ensures comparisons(binary(slot,inner,p,xs)) == height.height(slot,inner,sequences.length(xs)); {
+    rewrite addition.add_zero {n:events(binary(slot,inner,p,xs)),b:nil} backward at lhs;
+    rewrite unary_level {n:sequences.length(xs)} backward at rhs;
+    finish by order.le_antisym {a:comparisons(binary(slot,inner,p,xs)),b:level(slot,inner,xs)} where {
+        ab by binary_log;
+        ba by height.height_least {n:sequences.length(xs),k:comparisons(binary(slot,inner,p,xs))}
+            where { fits by left_path {h:level(slot,inner,xs)}
+                where { fit by height.height_fits {n:sequences.length(xs)}; }; };
+    };
 }

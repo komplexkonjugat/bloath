@@ -31,7 +31,7 @@ interface cannot authorize the other.
 
 ## What counts as prime?
 
-The [native arithmetic library](../native-math/primes.proof) specifies
+The [native arithmetic library](../math/primes.proof) specifies
 compositeness by searching for two factors. It can therefore justify a
 test based on division without relying on the division loop as its
 definition of primality. These declarations keep the cofactor explicit:
@@ -104,7 +104,7 @@ division. Recover `m` as `16*byte + 2*bit + 1`.
 | 9,999,999 | 624,999 | 7 |
 
 The largest odd candidate is one below the even upper endpoint. This
-explains why `625000` bytes suffice. The [word library](../native-math/words.proof)
+explains why `625000` bytes suffice. The [word library](../math/words.proof)
 supplies `test_bit` and `set_bit`. An array proof must also establish that
 the update reaches the right byte and preserves every other byte.
 
@@ -132,14 +132,14 @@ the smaller domain of the byte sieve below would leave most of this
 interval uncovered. Review export coverage separately before
 [removing checks](OPTIMIZATION.md#which-edits-qualify).
 
-For a **library** Check, the [native arithmetic tests](../native-math/batch_b_tests.blood)
+For a **library** Check, the [native arithmetic tests](../math/batch_b_tests.blood)
 export `primes.oks` and `primes.okc`. With the [offline setup](OFFLINE.md)
 and a fresh output directory:
 
 ```sh
 mkdir prime-artifacts
 OATH_NATIVE_MATH_OUT="$PWD/prime-artifacts" BLOOD_NO_VERDICT_CACHE=1 \
-  blood test native-math/batch_b_tests.blood --engine native --show-output
+  blood test math/batch_b_tests.blood --engine native --show-output
 oath-replay --okc1 prime-artifacts/primes.oks prime-artifacts/primes.okc
 ```
 

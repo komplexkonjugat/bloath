@@ -70,7 +70,7 @@ test "native example libraries close all roots and replay pinned certificates" p
     let batch = example_libraries()
     let count = 0u64
     for spec in batch {
-        let text = std.sys.Fs.read_text("native-math/${spec.path}.proof")?
+        let text = std.sys.Fs.read_text("math/${spec.path}.proof")?
         let file = oath.declarative.Source { name: spec.name.clone(), text }
         assert !sources.project.any(|s| s.name == file.name)
         sources.project.push(file.clone())

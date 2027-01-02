@@ -273,7 +273,7 @@ jobs:
           # Native imports use one flat project directory plus the pinned math catalog.
           dir=build/border-laws
           mkdir "$dir"
-          cp native-math/border/{areas,edges,frame}.proof native-math/oaths/{bounds,spec}.proof "$dir/"
+          cp math/border/{areas,edges,frame}.proof math/oaths/{bounds,spec}.proof "$dir/"
           for ext in oks okp okc; do
             build/bin/bloath prove "$dir/frame.proof" --budget 0 --out "$dir/frame.$ext" --json |
               jq -e '.targets | length == 1 and (.[0] | .name == "frame" and

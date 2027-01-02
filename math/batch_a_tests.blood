@@ -58,7 +58,7 @@ priv fn project(batch: Vec<Batch>) -> oath.declarative.Sources needs { std.sys.F
 {
     let sources = oath.declarative.Sources {}
     for spec in batch {
-        let text = std.sys.Fs.read_text("native-math/${spec.name}.proof")?
+        let text = std.sys.Fs.read_text("math/${spec.name}.proof")?
         sources.project.push(oath.declarative.Source { name: spec.name.clone(), text })
     }
     move sources
@@ -107,7 +107,7 @@ priv fn refuses_damage(pin: [u8], actual: oath_kernel.Subject, ticks: u64,
 test "native foundations close every declaration and replay both transports against one pin" provide {
     std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
 } {
-    let temp = std.r#test.TempDir.with_prefix("oath-native-math")?
+    let temp = std.r#test.TempDir.with_prefix("oath-math")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
     let batch = batch_a()
@@ -190,7 +190,7 @@ test "a wrong contraction and a missing pair path witness cannot publish a close
     std.sys.SystemFs
 } {
     let sources = project(batch_a())?
-    let file = oath.declarative.Source { name: "paths", text: std.sys.Fs.read_text("native-math/paths.proof")? }
+    let file = oath.declarative.Source { name: "paths", text: std.sys.Fs.read_text("math/paths.proof")? }
     let actual = subject(sources.load(file)?)
     let request = oath.declarative.Request { expected: actual.clone(), actual, sources }
     let wrong = file.clone()

@@ -243,7 +243,7 @@ width, length and index. `load_step`, `store_step`, `store_frame` and
 array. An immutable slice cannot supply a writable owner.
 
 [Counting](Oath/BIR/Counting.lean) relates a bounded factor search to
-primality. The [native Blood proofs](../native-math/primes.proof) derive
+primality. The [native Blood proofs](../math/primes.proof) derive
 the inclusive count recurrence. A [packed sieve](../docs/PRIMES.md#what-each-bit-means)
 also needs an invariant relating each bit to the candidates already
 marked, together with arithmetic and storage safety for the linked loops.

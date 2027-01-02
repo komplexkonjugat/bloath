@@ -1,66 +1,562 @@
+import words
 import radix
+import order
+import run
+import product
+import addition
+import euclidean
+import capacity
+import unsigned
 
-// Little-endian lanes at any radix b. Algebraic identities need no
-// bounds. Reading a lane back requires its value to be strictly below b.
-def join(b: Nat, x: Nat, y: Nat) -> Nat { b*y+x }
-def tail(f: Nat -> Nat, i: Nat) -> Nat { f(Succ(i)) }
-def pack(b: Nat, n: Nat) -> (Nat -> Nat) -> Nat {
-    induction n {
-        Zero => fn(_) => 0
-        Succ(_,more) => fn(f) => join(b,f(0),more(tail(f)))
+// A function over a finite prefix is a vector, highest index first.
+// Its length is the number of fields. A new high field contributes
+// its value times the radix raised to the length of the lower vector.
+fn join(slot,b,x,y) = words.plus(product.mul(slot,b,y),x);
+fn size(f) = words.nat(f);
+fn field(f,i) = words.nat(run.lookup(f,order.le(f,words.inc(i))));
+fn tail(f,i) = field(f,words.inc(i));
+fn power(slot,inner,b,i) = fold(i,words.one,cell,product.mul(slot,b,right(right(cell))));
+
+lemma power_next(slot,inner,outer,label,b,i)
+ensures power(slot,inner,b,fork(label,i)) == product.mul(slot,b,power(slot,inner,b,i)); {
+    have prev: right(right(fork(fork(label,i),fork(power(slot,inner,b,label),power(slot,inner,b,i))))) == power(slot,
+        inner,b,i) by compute;
+    have expand: power(slot,inner,b,fork(label,i)) == product.mul(slot,b,right(right(fork(fork(label,i),
+        fork(power(slot,inner,b,label),power(slot,inner,b,i)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma power_zero(slot,inner,outer,b)
+ensures power(slot,inner,b,nil) == words.one; { finish by compute; }
+
+fn pack(slot,inner,outer,b,f) = fold(f,nil,cell,join(slot,power(slot,inner,b,right(left(cell))),right(right(cell)),
+    left(left(cell))));
+
+lemma pack_next(slot,inner,outer,frame,label,b,f)
+ensures pack(slot,inner,outer,b,fork(label,f)) == join(slot,power(slot,inner,b,f),pack(slot,inner,outer,b,f),label); {
+    have idx: right(left(fork(fork(label,f),fork(pack(slot,inner,outer,b,label),pack(slot,inner,outer,b,f)))))
+        == f by compute;
+    have prev: right(right(fork(fork(label,f),fork(pack(slot,inner,outer,b,label),pack(slot,inner,outer,b,f)))))
+        == pack(slot,inner,outer,b,f) by compute;
+    have hd: left(left(fork(fork(label,f),fork(pack(slot,inner,outer,b,label),pack(slot,inner,outer,b,f)))))
+        == label by compute;
+    have expand: pack(slot,inner,outer,b,fork(label,f)) == join(slot,power(slot,inner,b,right(left(fork(fork(label,f),
+        fork(pack(slot,inner,outer,b,label),pack(slot,inner,outer,b,f)))))),right(right(fork(fork(label,f),
+        fork(pack(slot,inner,outer,b,label),pack(slot,inner,outer,b,f))))),left(left(fork(fork(label,f),
+        fork(pack(slot,inner,outer,b,label),pack(slot,inner,outer,b,f)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite hd forward at lhs;
+    finish by refl;
+}
+
+lemma pack_zero(slot,inner,outer,frame,b)
+ensures pack(slot,inner,outer,b,nil) == nil; { finish by compute; }
+
+fn digit_sum(slot,inner,outer,f) = pack(slot,inner,outer,words.one,f);
+fn lane(slot,inner,outer,b,i,x) = product.remainder(slot,product.quotient(slot,x,power(slot,inner,b,i)),b);
+fn clip(slot,inner,b,f) = fold(f,nil,cell,fork(product.remainder(slot,left(left(cell)),b),right(right(cell))));
+pred Bounded(slot,inner,b,f) = order.Le(run.bit(f),b)&&clip(slot,inner,b,f)==f;
+
+lemma unpack(slot,inner,outer,frame,b,x,y)
+requires h: order.Lt(x,b);
+ensures product.quotient(slot,join(slot,b,x,y),b) == words.nat(y) && product.remainder(slot,join(slot,b,x,y),b)
+    == words.nat(x); {
+    rewrite words.split_mixed {a:b} forward at goal;
+    finish by compute;
+}
+
+lemma join_add(slot,inner,outer,frame,b,x,y,u,v)
+ensures words.plus(join(slot,b,x,y),join(slot,b,u,v)) == join(slot,b,words.plus(x,u),words.plus(y,v)); {
+    rewrite words.middle {a:product.mul(slot,b,y),b:x,c:product.mul(slot,b,v),d:u} forward at lhs;
+    rewrite words.distrib {x:b,z:v} forward at rhs;
+    finish by refl;
+}
+
+lemma slice_join(slot,inner,outer,frame,i,k,x,y)
+requires low_ok: order.Lt(x,capacity.pow2(slot,i));
+requires high_ok: unsigned.Fits(slot,k,y);
+ensures radix.slice_bits(slot,i,k,join(slot,capacity.pow2(slot,i),x,y)) == words.nat(y); {
+    rewrite words.unjoin {a:capacity.pow2(slot,i)} forward at lhs;
+    rewrite euclidean.divmod_spine {n:y,d:capacity.pow2(slot,k)} forward at lhs;
+    finish by words.narrow_small {w:k,x:y} where { h by words.below {x:y}; };
+}
+
+lemma slice_sum(slot,inner,outer,frame,i,k,x,y,u,v)
+requires low_ok: order.Lt(words.plus(x,u),capacity.pow2(slot,i));
+requires high_ok: unsigned.Fits(slot,k,words.plus(y,v));
+ensures radix.slice_bits(slot,i,k,words.plus(join(slot,capacity.pow2(slot,i),x,y),join(slot,capacity.pow2(slot,i),u,
+    v))) == words.plus(y,v); {
+    rewrite join_add {b:capacity.pow2(slot,i)} forward at lhs;
+    rewrite slice_join {x:words.plus(x,u),y:words.plus(y,v)} forward at lhs;
+    finish by words.clean_sum {x:y,y:v};
+}
+
+lemma clip_next(slot,inner,outer,frame,a,b,f)
+ensures clip(slot,inner,b,fork(a,f)) == fork(product.remainder(slot,a,b),clip(slot,inner,b,f)); { finish by compute; }
+
+lemma clip_size(slot,inner,outer,frame,a,b,f)
+ensures power(slot,inner,a,clip(slot,inner,b,f)) == power(slot,inner,a,f); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite clip_next {a:tag,f:j} forward at lhs;
+            rewrite power_next {label:product.remainder(slot,tag,b),b:a,i:clip(slot,inner,b,j)} forward at lhs;
+            rewrite power_next {label:tag,b:a,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
     }
 }
-def lane(b: Nat, i: Nat) -> Nat -> Nat {
+
+lemma power_spine(slot,inner,outer,frame,b,i)
+ensures power(slot,inner,b,words.nat(i)) == power(slot,inner,b,i); {
     induction i {
-        Zero => fn(x) => remainder(x,b)
-        Succ(_,more) => fn(x) => more(quotient(x,b))
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have u: words.nat(i) == words.inc(words.nat(j)) by compute;
+            rewrite u forward at lhs;
+            rewrite power_next {label:nil,i:words.nat(j)} forward at lhs;
+            rewrite power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
     }
 }
-def Bounded(b: Nat, n: Nat, f: Nat -> Nat) -> Type { forall(i: Nat) -> Lt(i,n) -> Lt(f(i),b) }
-theorem unpack(b: Nat, x: Nat, y: Nat, h: Lt(x,b)) ->
-    And(quotient(join(b,x,y),b) == y,remainder(join(b,x,y),b) == x) {
-    divmod_unique(join(b,x,y),b,y,x,le_trans(1,Succ(x),b,refl,h),refl,h)
-}
-theorem read_lane(b: Nat, n: Nat) ->
-    forall(f: Nat -> Nat) -> Bounded(b,n,f) -> forall(i: Nat) -> Lt(i,n) -> lane(b,i,pack(b,n,f)) == f(i) {
-    induction n {
-        Zero => fn(f,_,i,h) => void(lane(b,i,pack(b,0,f)) == f(i),h)
-        Succ(k,ih) => fn(f,h,i) =>
-            let d = unpack(b,f(0),pack(b,k,tail(f)),h(0,refl));
-            induction i {
-                Zero => fn(_) => snd(d)
-                Succ(j,_) => fn(p) => trans(cong(lane(b,j),fst(d)),
-                    ih(tail(f),fn(a) => h(Succ(a)),j,p))
-            }
+
+lemma power_clean(slot,inner,outer,frame,b,i)
+ensures words.nat(power(slot,inner,b,i)) == power(slot,inner,b,i); {
+    induction i {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite power_next {label:tag,i:j} forward at goal;
+            finish by words.clean_mul {x:b,y:power(slot,inner,b,j)};
+        }
     }
 }
-theorem join_add(b: Nat, x: Nat, y: Nat, u: Nat, v: Nat) ->
-    join(b,x,y)+join(b,u,v) == join(b,x+u,y+v) {
-    trans(add_four(b*y,x,b*v,u),cong(fn(t: Nat) => t+(x+u),symm(mul_add(b,y,v))))
-}
-theorem slice_join(i: Nat, k: Nat, x: Nat, y: Nat, low_ok: Lt(x,pow2(i)), high_ok: Fits(k,y)) ->
-    slice_bits(i,k,join(pow2(i),x,y)) == y {
-    let t = join(pow2(i),x,y);
-    let high = trans(shr_power(t,i),fst(unpack(pow2(i),x,y,low_ok)));
-    trans(cong(narrow(k),high),narrow_small(k,y,word_bound(k,y,high_ok)))
-}
-theorem slice_sum(i: Nat, k: Nat, x: Nat, y: Nat, u: Nat, v: Nat, low_ok: Lt(x+u,pow2(i)), high_ok: Fits(k,y+v)) ->
-    slice_bits(i,k,join(pow2(i),x,y)+join(pow2(i),u,v)) == y+v {
-    trans(cong(slice_bits(i,k),join_add(pow2(i),x,y,u,v)),slice_join(i,k,x+u,y+v,low_ok,high_ok))
-}
-def together(f: Nat -> Nat, g: Nat -> Nat, i: Nat) -> Nat { f(i)+g(i) }
-theorem packed_add(b: Nat, n: Nat) -> forall(f: Nat -> Nat, g: Nat -> Nat) ->
-    pack(b,n,f)+pack(b,n,g) == pack(b,n,together(f,g)) {
-    induction n {
-        Zero => fn(_,_) => refl
-        Succ(k,ih) => fn(f,g) => trans(join_add(b,f(0),pack(b,k,tail(f)),g(0),pack(b,k,tail(g))),
-            cong(join(b,f(0)+g(0)),ih(tail(f),tail(g))))
+
+lemma pack_clean(slot,inner,outer,frame,b,f)
+ensures words.nat(pack(slot,inner,outer,b,f)) == pack(slot,inner,outer,b,f); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite pack_next {label:tag,f:j} forward at goal;
+            finish by words.clean_sum {x:product.mul(slot,power(slot,inner,b,j),tag),y:pack(slot,inner,outer,b,j)};
+        }
     }
 }
-theorem carry_free(b: Nat, n: Nat, f: Nat -> Nat, g: Nat -> Nat, h: Bounded(b,n,together(f,g)),
-                   i: Nat, hi: Lt(i,n)) -> lane(b,i,pack(b,n,f)+pack(b,n,g)) == f(i)+g(i) {
-    trans(cong(lane(b,i),packed_add(b,n,f,g)),read_lane(b,n,together(f,g),h,i,hi))
+
+lemma cell_pos(slot,inner,outer,frame,tag,d)
+ensures order.Lt(nil,fork(tag,d)); {
+    rewrite order.drop_heads {a:nil,b:d,x:nil,y:tag} forward at lhs;
+    finish by words.zero_le {x:d};
 }
-def digit_sum(n: Nat) -> (Nat -> Nat) -> Nat {
-    induction n { Zero => fn(_) => 0 Succ(_,more) => fn(f) => more(tail(f))+f(0) }
+
+lemma power_pos(slot,inner,outer,frame,tag,d,f)
+ensures order.Lt(nil,power(slot,inner,fork(tag,d),f)); {
+    induction f {
+        nil => { finish by compute; }
+        fork(a,j) => {
+            rewrite power_next {label:a,b:fork(tag,d),i:j} forward at lhs;
+            finish by words.pos_mul {a:fork(tag,d),b:power(slot,inner,fork(tag,d),j)} where { ha by cell_pos; };
+        }
+    }
+}
+
+lemma clipped_bound(slot,inner,outer,frame,tag,d,f)
+ensures order.Lt(pack(slot,inner,outer,fork(tag,d),clip(slot,inner,fork(tag,d),f)),power(slot,inner,fork(tag,d),f)); {
+    induction f {
+        nil => { finish by compute; }
+        fork(a,j) => {
+            rewrite clip_next {b:fork(tag,d),f:j} forward at lhs;
+            rewrite pack_next {label:product.remainder(slot,a,fork(tag,d)),b:fork(tag,d),f:clip(slot,inner,fork(tag,
+                d),j)} forward at lhs;
+            rewrite clip_size {a:fork(tag,d),b:fork(tag,d),f:j} forward at lhs;
+            rewrite power_next {label:a,b:fork(tag,d),i:j} forward at lhs;
+            rewrite product.mul_comm {a:fork(tag,d),b:power(slot,inner,fork(tag,d),j)} forward at lhs;
+            have p: order.Lt(nil,fork(tag,d)) by cell_pos;
+            have h: order.Lt(product.remainder(slot,a,fork(tag,d)),fork(tag,d)) by euclidean.small {n:a,d:fork(tag,d)};
+            finish by words.field {a:power(slot,inner,fork(tag,d),j),b:fork(tag,d),x:pack(slot,inner,outer,fork(tag,
+                d),clip(slot,inner,fork(tag,d),j)),y:product.remainder(slot,a,fork(tag,d))};
+        }
+    }
+}
+
+lemma base_bound(slot,inner,outer,frame,b,f)
+requires pos: order.Lt(nil,b);
+requires fixed: clip(slot,inner,b,f) == f;
+ensures order.Lt(pack(slot,inner,outer,b,f),power(slot,inner,b,f)); {
+    have p: b == fork(left(b),right(b)) by unsigned.unpack {n:b};
+    have q: pack(slot,inner,outer,b,f) == pack(slot,inner,outer,b,clip(slot,inner,b,f)) by {
+        rewrite fixed forward at rhs;
+        finish by refl;
+    };
+    rewrite q forward at lhs;
+    rewrite p forward at lhs;
+    finish by clipped_bound {tag:left(b),d:right(b)};
+}
+
+lemma base_pos(slot,inner,outer,frame,b,f)
+requires ok: Bounded(slot,inner,b,f);
+requires h: order.Lt(nil,f);
+ensures order.Lt(nil,b); {
+    have e: f == fork(left(f),right(f)) by unsigned.unpack {n:f};
+    have u: run.bit(f) == words.one by {
+        rewrite e forward at lhs;
+        finish by compute;
+    };
+    have v: order.Le(run.bit(f),b) by logic;
+    have p: order.le(words.one,b) == order.le(run.bit(f),b) by {
+        rewrite u forward at rhs;
+        finish by refl;
+    };
+    rewrite p forward at lhs;
+    finish by v;
+}
+
+lemma lane_high(slot,inner,outer,frame,b,f,a)
+requires nz: order.Lt(nil,b);
+requires small: order.Lt(pack(slot,inner,outer,b,f),power(slot,inner,b,f));
+requires low: order.Lt(a,b);
+ensures lane(slot,inner,outer,b,f,pack(slot,inner,outer,b,fork(a,f))) == words.nat(a); {
+    rewrite pack_next {label:a} forward at lhs;
+    rewrite words.unjoin {a:power(slot,inner,b,f),x:pack(slot,inner,outer,b,f),y:a} forward at lhs;
+    rewrite euclidean.divmod_spine {n:a,d:b} forward at lhs;
+    finish by words.small_r {d:b,x:a};
+}
+
+// Prepending an arbitrary number of higher digits does not change
+// the quotient modulo b at the selected field.
+fn above(g,f) = fold(g,f,cell,fork(left(left(cell)),right(right(cell))));
+
+lemma above_next(slot,inner,outer,frame,a,g,f)
+ensures above(fork(a,g),f) == fork(a,above(g,f)); { finish by compute; }
+
+lemma pow_extension(slot,inner,outer,frame,b,a,f,g)
+ensures power(slot,inner,b,above(g,fork(a,f))) == product.mul(slot,product.mul(slot,power(slot,inner,b,f),b),
+    power(slot,inner,b,g)); {
+    induction g {
+        nil => {
+            have u: above(nil,fork(a,f)) == fork(a,f) by compute;
+            rewrite u forward at lhs;
+            rewrite power_next {label:a,i:f} forward at lhs;
+            rewrite power_zero forward at rhs;
+            rewrite product.mul_one {a:product.mul(slot,power(slot,inner,b,f),b)} forward at rhs;
+            rewrite words.clean_mul {x:power(slot,inner,b,f),y:b} forward at rhs;
+            finish by product.mul_comm {a:b,b:power(slot,inner,b,f)};
+        }
+        fork(tag,j) => {
+            rewrite above_next {a:tag,g:j,f:fork(a,f)} forward at lhs;
+            rewrite power_next {label:tag,i:above(j,fork(a,f))} forward at lhs;
+            rewrite power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by product.mul_swap {a:b,b:product.mul(slot,power(slot,inner,b,f),b),c:power(slot,inner,b,j)};
+        }
+    }
+}
+
+lemma lane_multiple(slot,inner,outer,frame,b,i,m,n)
+requires nz: order.Lt(nil,b);
+requires pos: order.Lt(nil,power(slot,inner,b,i));
+ensures lane(slot,inner,outer,b,i,words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,i),b),m),n))
+    == lane(slot,inner,outer,b,i,n); {
+    have p: order.Lt(nil,product.mul(slot,power(slot,inner,b,i),b)) by words.pos_mul {a:power(slot,inner,b,i)};
+    have u: product.remainder(slot,words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,i),b),m),n),
+        product.mul(slot,power(slot,inner,b,i),b)) == product.remainder(slot,n,product.mul(slot,power(slot,inner,b,i),
+        b)) by words.low_multiple {a:product.mul(slot,power(slot,inner,b,i),b)};
+    have w: product.quotient(slot,product.remainder(slot,words.plus(product.mul(slot,product.mul(slot,power(slot,
+        inner,b,i),b),m),n),product.mul(slot,power(slot,inner,b,i),b)),power(slot,inner,b,i)) == words.nat(lane(slot,
+        inner,outer,b,i,words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,i),b),m),n))) by {
+        rewrite words.r_parts {n:words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,i),b),m),n),
+            a:power(slot,inner,b,i)} forward at lhs;
+        finish by words.unjoin {a:power(slot,inner,b,i),x:product.remainder(slot,words.plus(product.mul(slot,
+            product.mul(slot,power(slot,inner,b,i),b),m),n),power(slot,inner,b,i)),y:lane(slot,inner,outer,b,i,
+            words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,i),b),m),n))} where { small
+            by euclidean.small {n:words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,i),b),m),n),
+            d:power(slot,inner,b,i)}; };
+    };
+    have q: product.quotient(slot,product.remainder(slot,n,product.mul(slot,power(slot,inner,b,i),b)),power(slot,
+        inner,b,i)) == words.nat(lane(slot,inner,outer,b,i,n)) by {
+        rewrite words.r_parts {a:power(slot,inner,b,i)} forward at lhs;
+        finish by words.unjoin {a:power(slot,inner,b,i),x:product.remainder(slot,n,power(slot,inner,b,i)),y:lane(slot,
+            inner,outer,b,i,n)} where { small by euclidean.small {d:power(slot,inner,b,i)}; };
+    };
+    rewrite words.clean_rem {n:product.quotient(slot,words.plus(product.mul(slot,product.mul(slot,power(slot,inner,b,
+        i),b),m),n),power(slot,inner,b,i)),d:b} backward at lhs;
+    rewrite w backward at lhs;
+    rewrite u forward at lhs;
+    rewrite q forward at lhs;
+    finish by words.clean_rem {n:product.quotient(slot,n,power(slot,inner,b,i)),d:b};
+}
+
+lemma keep_lane(slot,inner,outer,frame,tag,d,a,f,g)
+ensures lane(slot,inner,outer,fork(tag,d),f,pack(slot,inner,outer,fork(tag,d),above(g,fork(a,f)))) == lane(slot,inner,
+    outer,fork(tag,d),f,pack(slot,inner,outer,fork(tag,d),fork(a,f))); {
+    induction g {
+        nil => {
+            have u: above(nil,fork(a,f)) == fork(a,f) by compute;
+            rewrite u forward at lhs;
+            finish by refl;
+        }
+        fork(x,j) => {
+            rewrite above_next {a:x,g:j,f:fork(a,f)} forward at lhs;
+            rewrite pack_next {label:x,b:fork(tag,d),f:above(j,fork(a,f))} forward at lhs;
+            rewrite pow_extension {b:fork(tag,d),g:j} forward at lhs;
+            rewrite product.mul_assoc {a:product.mul(slot,power(slot,inner,fork(tag,d),f),fork(tag,d)),b:power(slot,
+                inner,fork(tag,d),j),c:x} forward at lhs;
+            have nz: order.Lt(nil,fork(tag,d)) by cell_pos;
+            have pos: order.Lt(nil,power(slot,inner,fork(tag,d),f)) by power_pos;
+            rewrite lane_multiple {b:fork(tag,d),i:f,m:product.mul(slot,power(slot,inner,fork(tag,d),j),x),
+                n:pack(slot,inner,outer,fork(tag,d),above(j,fork(a,f)))} forward at lhs;
+            finish by j_ih;
+        }
+    }
+}
+
+lemma clip_above(slot,inner,outer,frame,b,g,f)
+ensures clip(slot,inner,b,above(g,f)) == above(clip(slot,inner,b,g),clip(slot,inner,b,f)); {
+    induction g {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite above_next {a:tag,g:j} forward at lhs;
+            rewrite clip_next {a:tag,f:above(j,f)} forward at lhs;
+            rewrite clip_next {a:tag,f:j} forward at rhs;
+            rewrite above_next {a:product.remainder(slot,tag,b),g:clip(slot,inner,b,j),f:clip(slot,inner,b,
+                f)} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma drop_above(slot,inner,outer,frame,g,f)
+ensures order.le(above(g,f),g) == f; {
+    induction g {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite above_next {a:tag,g:j} forward at lhs;
+            rewrite order.drop_heads {a:above(j,f),b:j,x:tag,y:tag} forward at lhs;
+            finish by j_ih;
+        }
+    }
+}
+
+lemma drop_clipped(slot,inner,outer,frame,g,f,b)
+ensures order.le(above(clip(slot,inner,b,g),f),g) == f; {
+    induction g {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite clip_next {a:tag,f:j} forward at lhs;
+            rewrite above_next {a:product.remainder(slot,tag,b),g:clip(slot,inner,b,j)} forward at lhs;
+            rewrite order.drop_heads {a:above(clip(slot,inner,b,j),f),b:j,x:product.remainder(slot,tag,b),
+                y:tag} forward at lhs;
+            finish by j_ih;
+        }
+    }
+}
+
+lemma bounded_tail(slot,inner,outer,frame,b,f,a,g)
+requires ok: Bounded(slot,inner,b,above(g,fork(a,f)));
+ensures clip(slot,inner,b,fork(a,f)) == fork(a,f); {
+    have eq: clip(slot,inner,b,above(g,fork(a,f))) == above(g,fork(a,f)) by logic;
+    rewrite drop_clipped {f:clip(slot,inner,b,fork(a,f))} backward at lhs;
+    rewrite clip_above {f:fork(a,f)} backward at lhs;
+    rewrite eq forward at lhs;
+    finish by drop_above {f:fork(a,f)};
+}
+
+lemma extra(slot,inner,outer,frame,g,f)
+ensures order.Le(f,above(g,f)); {
+    induction g {
+        nil => {
+            have u: above(nil,f) == f by compute;
+            rewrite u forward at lhs;
+            finish by order.le_refl {a:f};
+        }
+        fork(tag,j) => {
+            rewrite above_next {a:tag,g:j} forward at lhs;
+            have p: order.le(f,fork(tag,above(j,f))) == right(order.le(f,above(j,f))) by compute;
+            rewrite p forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma low_part(slot,inner,outer,frame,b,a,f)
+requires e: clip(slot,inner,b,fork(a,f)) == fork(a,f);
+ensures product.remainder(slot,a,b) == a; {
+    have p: left(clip(slot,inner,b,fork(a,f))) == product.remainder(slot,a,b) by compute;
+    rewrite p backward at lhs;
+    rewrite e forward at lhs;
+    finish by compute;
+}
+
+lemma rest_part(slot,inner,outer,frame,b,a,f)
+requires e: clip(slot,inner,b,fork(a,f)) == fork(a,f);
+ensures clip(slot,inner,b,f) == f; {
+    have p: right(clip(slot,inner,b,fork(a,f))) == clip(slot,inner,b,f) by compute;
+    rewrite p backward at lhs;
+    rewrite e forward at lhs;
+    finish by compute;
+}
+
+lemma below_base(slot,inner,outer,frame,b,a)
+requires nz: order.Lt(nil,b);
+requires value: product.remainder(slot,a,b) == a;
+ensures order.Lt(a,b); {
+    have p: order.le(words.inc(a),b) == order.le(words.inc(product.remainder(slot,a,b)),b) by {
+        rewrite value forward at rhs;
+        finish by refl;
+    };
+    rewrite p forward at lhs;
+    finish by euclidean.small {n:a,d:b};
+}
+
+lemma read_lane(slot,inner,outer,frame,b,f,a,g)
+requires ok: Bounded(slot,inner,b,above(g,fork(a,f)));
+ensures lane(slot,inner,outer,b,f,pack(slot,inner,outer,b,above(g,fork(a,f)))) == words.nat(a); {
+    have e: clip(slot,inner,b,fork(a,f)) == fork(a,f) by bounded_tail;
+    have c: clip(slot,inner,b,f) == f by rest_part;
+    have pos: order.Lt(nil,above(g,fork(a,f))) by order.le_trans {a:words.one,b:fork(a,f),c:above(g,fork(a,f))}
+        where { ab by cell_pos {tag:a,d:f}; bc by extra {f:fork(a,f)}; };
+    have nz: order.Lt(nil,b) by base_pos {f:above(g,fork(a,f))};
+    have small: order.Lt(pack(slot,inner,outer,b,f),power(slot,inner,b,f)) by base_bound;
+    have cell: b == fork(left(b),right(b)) by unsigned.unpack {n:b};
+    have lo: order.Lt(a,b) by below_base where { value by low_part; };
+    have eq: lane(slot,inner,outer,b,f,pack(slot,inner,outer,b,above(g,fork(a,f)))) == lane(slot,inner,outer,b,f,
+        pack(slot,inner,outer,b,fork(a,f))) by {
+        rewrite cell forward at goal;
+        finish by keep_lane {tag:left(b),d:right(b)};
+    };
+    rewrite eq forward at lhs;
+    finish by lane_high;
+}
+
+// Quantify over the two columns as an arbitrary vector of pairs.
+// Pairing the columns shares their length without a padding assumption.
+fn firsts(slot,f) = fold(f,nil,cell,fork(left(left(left(cell))),right(right(cell))));
+
+lemma firsts_next(slot,inner,outer,frame,a,f)
+ensures firsts(slot,fork(a,f)) == fork(left(a),firsts(slot,f)); { finish by compute; }
+
+lemma firsts_pow(slot,inner,outer,frame,b,f)
+ensures power(slot,inner,b,firsts(slot,f)) == power(slot,inner,b,f); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite firsts_next {a:tag,f:j} forward at lhs;
+            rewrite power_next {label:left(tag),i:firsts(slot,j)} forward at lhs;
+            rewrite power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+fn seconds(slot,f) = fold(f,nil,cell,fork(right(left(left(cell))),right(right(cell))));
+
+lemma seconds_next(slot,inner,outer,frame,a,f)
+ensures seconds(slot,fork(a,f)) == fork(right(a),seconds(slot,f)); { finish by compute; }
+
+lemma seconds_pow(slot,inner,outer,frame,b,f)
+ensures power(slot,inner,b,seconds(slot,f)) == power(slot,inner,b,f); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite seconds_next {a:tag,f:j} forward at lhs;
+            rewrite power_next {label:right(tag),i:seconds(slot,j)} forward at lhs;
+            rewrite power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+fn together(slot,f) = fold(f,nil,cell,fork(words.plus(left(left(left(cell))),right(left(left(cell)))),
+    right(right(cell))));
+
+lemma together_next(slot,inner,outer,frame,a,f)
+ensures together(slot,fork(a,f)) == fork(words.plus(left(a),right(a)),together(slot,f)); {
+    have u: left(left(fork(fork(a,f),fork(together(slot,a),together(slot,f))))) == a by compute;
+    rewrite u backward at rhs;
+    finish by compute;
+}
+
+lemma together_pow(slot,inner,outer,frame,b,f)
+ensures power(slot,inner,b,together(slot,f)) == power(slot,inner,b,f); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite together_next {a:tag,f:j} forward at lhs;
+            rewrite power_next {label:words.plus(left(tag),right(tag)),i:together(slot,j)} forward at lhs;
+            rewrite power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma packed_add(slot,inner,outer,frame,b,f)
+ensures words.plus(pack(slot,inner,outer,b,firsts(slot,f)),pack(slot,inner,outer,b,seconds(slot,f))) == pack(slot,
+    inner,outer,b,together(slot,f)); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite firsts_next {a:tag,f:j} forward at lhs;
+            rewrite seconds_next {a:tag,f:j} forward at lhs;
+            rewrite together_next {a:tag,f:j} forward at rhs;
+            rewrite pack_next {label:left(tag),f:firsts(slot,j)} forward at lhs;
+            rewrite pack_next {label:right(tag),f:seconds(slot,j)} forward at lhs;
+            rewrite pack_next {label:words.plus(left(tag),right(tag)),f:together(slot,j)} forward at rhs;
+            rewrite firsts_pow {f:j} forward at lhs;
+            rewrite seconds_pow {f:j} forward at lhs;
+            rewrite together_pow {f:j} forward at rhs;
+            rewrite join_add {b:power(slot,inner,b,j),x:pack(slot,inner,outer,b,firsts(slot,j)),y:left(tag),
+                u:pack(slot,inner,outer,b,seconds(slot,j)),v:right(tag)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma together_above(slot,inner,outer,frame,g,f)
+ensures together(slot,above(g,f)) == above(together(slot,g),together(slot,f)); {
+    induction g {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite above_next {a:tag,g:j} forward at lhs;
+            rewrite together_next {a:tag,f:above(j,f)} forward at lhs;
+            rewrite together_next {a:tag,f:j} forward at rhs;
+            rewrite above_next {a:words.plus(left(tag),right(tag)),g:together(slot,j),f:together(slot,f)} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+fn column_at(f,g,a) = above(g,fork(a,f));
+
+lemma carry_free(slot,inner,outer,frame,b,g,f,a)
+requires ok: Bounded(slot,inner,b,together(slot,column_at(f,g,a)));
+ensures lane(slot,inner,outer,b,f,words.plus(pack(slot,inner,outer,b,firsts(slot,column_at(f,g,a))),pack(slot,inner,
+    outer,b,seconds(slot,column_at(f,g,a))))) == words.plus(left(a),right(a)); {
+    have p: together(slot,column_at(f,g,a)) == above(together(slot,g),fork(words.plus(left(a),right(a)),together(slot,
+        f))) by {
+        rewrite together_above {f:fork(a,f)} forward at lhs;
+        rewrite together_next forward at lhs;
+        finish by refl;
+    };
+    have h: Bounded(slot,inner,b,above(together(slot,g),fork(words.plus(left(a),right(a)),together(slot,f)))) by {
+        rewrite p backward at goal;
+        finish by ok;
+    };
+    rewrite packed_add {f:column_at(f,g,a)} forward at lhs;
+    rewrite p forward at lhs;
+    rewrite together_pow backward at lhs;
+    rewrite read_lane {f:together(slot,f),a:words.plus(left(a),right(a)),g:together(slot,g)} forward at lhs;
+    finish by words.clean_sum {x:left(a),y:right(a)};
 }

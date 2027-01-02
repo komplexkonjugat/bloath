@@ -1,62 +1,460 @@
 import product
+import order
+import addition
 
-def pair_advance(q: Nat, r: Nat) -> And(Nat,Nat) { pair(q,Succ(r)) }
-def pair_reset(q: Nat) -> And(Nat,Nat) { pair(Succ(q),0) }
+fn pair_advance(q,r) = fork(q,fork(nil,r));
+fn pair_reset(q) = fork(fork(nil,q),nil);
 
-// Prove the equations once for the existing quotient and remainder.
-// Applications can then give any proposed decomposition without computing
-// divmod by induction on a concrete machine-sized dividend.
-theorem divmod_eq(n: Nat, d: Nat, nz: Lt(0,d)) -> d*quotient(n,d)+remainder(n,d) == n {
+fn advance(d,p) = product.advance(d,p);
+fn walk(slot,n,d,p) = product.walk(slot,n,d,p);
+fn divmod(slot,n,d) = product.divmod(slot,n,d);
+fn quotient(slot,n,d) = product.quotient(slot,n,d);
+fn remainder(slot,n,d) = product.remainder(slot,n,d);
+
+lemma next(slot,inner,x,n,d)
+ensures divmod(slot,fork(x,n),d) == advance(d,divmod(slot,n,d)); {
+    have seed: right(right(fork(fork(x,n),fork(divmod(slot,x,d),divmod(slot,n,d))))) ==
+        divmod(slot,n,d) by compute;
+    rewrite seed backward at rhs;
+    finish by compute;
+}
+
+fn total(slot,d,p) = addition.add(product.mul(slot,left(p),d),addition.add(right(p),nil));
+
+lemma choose_total(slot,inner,c,d,q,r)
+ensures total(slot,d,select(c,pair_advance(q,r),pair_reset(q))) ==
+    select(c,addition.add(product.mul(slot,q,d),fork(nil,addition.add(r,nil))),
+        addition.add(product.mul(slot,fork(nil,q),d),nil)); {
+    induction c {
+        nil => {
+            have cell: select(c,pair_advance(q,r),pair_reset(q)) == pair_advance(q,r) by compute;
+            have a: left(pair_advance(q,r)) == q by compute;
+            have b: addition.add(right(pair_advance(q,r)),nil) == fork(nil,addition.add(r,nil)) by compute;
+            rewrite cell forward at lhs;
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have cell: select(c,pair_advance(q,r),pair_reset(q)) == pair_reset(q) by compute;
+            have a: left(pair_reset(q)) == fork(nil,q) by compute;
+            have b: addition.add(right(pair_reset(q)),nil) == nil by compute;
+            rewrite cell forward at lhs;
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma choose_add(slot,c,a,x,y)
+ensures select(c,addition.add(a,x),addition.add(a,y)) == addition.add(a,select(c,x,y)); {
+    induction c {
+        nil => {
+            have yes: select(c,x,y) == x by compute;
+            rewrite yes forward at rhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have no: select(c,x,y) == y by compute;
+            rewrite no forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+// If the increment z fits and is not strictly below d, it equals d.
+lemma boundary(slot,z,d) requires h: order.Le(z,d);
+ensures select(order.lt(z,d),addition.add(z,nil),addition.add(d,nil)) == addition.add(z,nil); {
+    have right_side: addition.add(d,addition.add(order.le(z,d),nil)) == addition.add(d,nil) by {
+        rewrite h forward at lhs;
+        rewrite addition.zero_add {n:nil} forward at lhs;
+        finish by refl;
+    };
+    rewrite right_side backward at lhs;
+    finish by order.prefix_guard {a:d,b:z};
+}
+
+lemma advance_total(slot,inner,d,p) requires small: order.Lt(right(p),d);
+ensures total(slot,d,advance(d,p)) == fork(nil,total(slot,d,p)); {
+    rewrite choose_total {c:order.lt(fork(nil,right(p)),d),q:left(p),r:right(p)} forward at lhs;
+    rewrite product.mul_succ_left {x:nil,a:left(p),b:d} forward at lhs;
+    rewrite addition.add_assoc {a:d,b:product.mul(slot,left(p),d),c:nil} forward at lhs;
+    rewrite addition.add_comm {a:d,b:product.mul(slot,left(p),d),c:nil} forward at lhs;
+    have inc: addition.add(fork(nil,right(p)),nil) == fork(nil,addition.add(right(p),nil)) by compute;
+    rewrite inc backward at lhs;
+    rewrite choose_add {c:order.lt(fork(nil,right(p)),d),a:product.mul(slot,left(p),d),
+        x:addition.add(fork(nil,right(p)),nil),y:addition.add(d,nil)} forward at lhs;
+    rewrite boundary {z:fork(nil,right(p))} forward at lhs;
+    rewrite inc forward at lhs;
+    finish by addition.add_succ {a:product.mul(slot,left(p),d),b:addition.add(right(p),nil)};
+}
+
+lemma choose_gap(slot,c,d,q,r)
+ensures order.lt(right(select(c,pair_advance(q,r),pair_reset(q))),d) ==
+    select(c,order.lt(fork(nil,r),d),order.lt(nil,d)); {
+    induction c {
+        nil => {
+            have a: right(select(c,pair_advance(q,r),pair_reset(q))) == fork(nil,r) by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have a: right(select(c,pair_advance(q,r),pair_reset(q))) == nil by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma clear(slot,c) ensures select(c,c,nil) == nil; {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma reset_gap(slot,z,d)
+ensures select(order.lt(z,d),order.lt(z,d),order.lt(nil,d)) == order.lt(nil,d); {
+    induction d {
+        nil => { finish by compute; }
+        fork(y,j) => {
+            have pos: order.Lt(nil,d) by {
+                rewrite order.bit {x:d} forward at lhs;
+                finish by compute;
+            };
+            rewrite pos forward at goal;
+            finish by clear {c:order.lt(z,d)};
+        }
+    }
+}
+
+lemma small(slot,inner,n,d) requires nz: order.Lt(nil,d);
+ensures order.Lt(remainder(slot,n,d),d); {
     induction n {
-        Zero => cong(fn(x: Nat) => x+0,mul_zero(d))
-        Succ(k,ih) =>
-            let q = quotient(k,d);
-            let r = remainder(k,d);
-            let small = pair_advance(q,r);
-            let large = pair_reset(q);
-            let claim = fn(p: And(Nat,Nat)) => d*fst(p)+snd(p) == Succ(k);
-            cases lt(Succ(r),d) {
-                True(t) =>
-                    let e = choose_yes(And(Nat,Nat),lt(Succ(r),d),small,large,t);
-                    rewrite(symm(e),claim,trans(add_succ(d*q,r),cong(Succ,ih)))
-                False(f) =>
-                    let e = choose_no(And(Nat,Nat),lt(Succ(r),d),small,large,f);
-                    let full = le_antisym(d,Succ(r),not_lt(Succ(r),d,f),remainder_lt(k,d,nz));
-                    rewrite(symm(e),claim,trans(add_zero(d*Succ(q)),mul_succ(d,q),
-                        add_comm(d,d*q),cong(add(d*q),full),add_succ(d*q,r),cong(Succ,ih)))
-            }
+        nil => {
+            have empty: remainder(slot,nil,d) == nil by compute;
+            rewrite empty forward at goal;
+            finish by logic;
+        }
+        fork(x,k) => {
+            rewrite next {n:k} forward at goal;
+            rewrite choose_gap {c:order.lt(fork(nil,remainder(slot,k,d)),d),
+                q:quotient(slot,k,d),r:remainder(slot,k,d)} forward at goal;
+            rewrite reset_gap {z:fork(nil,remainder(slot,k,d))} forward at goal;
+            finish by logic;
+        }
     }
 }
 
-theorem digit_bound(d: Nat, q: Nat, r: Nat, p: Nat, s: Nat,
-                    eq: d*q+r == d*p+s, small: Lt(s,d)) -> Le(q,p) {
-    cases le(q,p) {
-        True(t) => t
-        False(f) =>
-            let lower = times_mono(d,Succ(p),q,not_le(q,p,f));
-            let upper = le_trans(d*Succ(p),d*q,d*q+r,lower,le_add(d*q,r));
-            let too_big: Le(d*p+d,d*p+s) = rw(add_comm(d*p,d),symm(mul_succ(d,p)),symm(eq),upper);
-            void(Le(q,p),impossible(s,d,small,add_cancel(d*p,d,s,too_big)))
+// Induct with a constructor divisor, so its positivity is available
+// at every recursive call, including at a reset.
+lemma reconstruction(slot,inner,n,h,j)
+ensures total(slot,fork(h,j),divmod(slot,n,fork(h,j))) == addition.add(n,nil); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite next {n:k,d:fork(h,j)} forward at lhs;
+            rewrite advance_total {d:fork(h,j),p:divmod(slot,k,fork(h,j))} forward at lhs
+                where { small by small {n:k,d:fork(h,j)} where {
+                    nz by { rewrite order.bit {x:fork(h,j)} forward at lhs; finish by compute; };
+                }; };
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
     }
 }
-theorem divmod_unique(n: Nat, d: Nat, q: Nat, r: Nat, nz: Lt(0,d),
-                      eq: d*q+r == n, small: Lt(r,d))
-    -> And(quotient(n,d) == q,remainder(n,d) == r) {
-    let p = quotient(n,d);
-    let s = remainder(n,d);
-    let e = trans(divmod_eq(n,d,nz),symm(eq));
-    let same_q = le_antisym(p,q,digit_bound(d,p,s,q,r,e,small),
-        digit_bound(d,q,r,p,s,symm(e),remainder_lt(n,d,nz)));
-    let sum: d*q+s == d*q+r = trans(cong(fn(x: Nat) => d*x+s,symm(same_q)),e);
-    let sr: Le(d*q+s,d*q+r) = rw(sum,le_refl(d*q+r));
-    let rs: Le(d*q+r,d*q+s) = rw(sum,le_refl(d*q+r));
-    pair(same_q,le_antisym(s,r,add_cancel(d*q,s,r,sr),add_cancel(d*q,r,s,rs)))
+
+lemma divmod_eq(slot,inner,n,d) requires nz: order.Lt(nil,d);
+ensures addition.add(product.mul(slot,d,quotient(slot,n,d)),addition.add(remainder(slot,n,d),nil)) ==
+    addition.add(n,nil); {
+    rewrite product.mul_comm {a:d,b:quotient(slot,n,d)} forward at lhs;
+    rewrite product.positive_cell {n:d} forward at lhs;
+    finish by reconstruction {h:left(d),j:right(d)};
 }
-theorem div_exact(n: Nat, d: Nat, q: Nat, nz: Lt(0,d), eq: d*q == n)
-    -> quotient(n,d) == q {
-    fst(divmod_unique(n,d,q,0,nz,trans(add_zero(d*q),eq),nz))
+
+// The gap between two multiples includes a full block whenever the
+// quotient gap is nonempty.
+lemma block_lower(slot,inner,r,d)
+ensures order.Le(select(r,nil,d),product.mul(slot,r,d)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have choose: select(r,nil,d) == d by compute;
+            rewrite choose forward at lhs;
+            rewrite product.mul_succ_left {a:k,b:d} forward at lhs;
+            finish by order.le_add {a:d,b:product.mul(slot,k,d)};
+        }
+    }
 }
-theorem rem_exact(n: Nat, d: Nat, q: Nat, nz: Lt(0,d), eq: d*q == n)
-    -> remainder(n,d) == 0 {
-    snd(divmod_unique(n,d,q,0,nz,trans(add_zero(d*q),eq),nz))
+
+lemma block_test(slot,r,d,s)
+ensures select(order.le(select(r,nil,d),s),r,nil) == select(order.le(d,s),r,nil); {
+    induction r {
+        nil => {
+            rewrite order.constant_select {x:order.le(select(nil,nil,d),s),y:nil} forward at lhs;
+            rewrite order.constant_select {x:order.le(d,s),y:nil} forward at rhs;
+            finish by refl;
+        }
+        fork(h,k) => {
+            have choose: select(r,nil,d) == d by compute;
+            rewrite choose forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma digit_bound(slot,inner,d,q,r,p,s)
+requires eq: addition.add(product.mul(slot,d,q),r) == addition.add(product.mul(slot,d,p),s);
+requires small_digit: order.Lt(s,d);
+ensures order.Le(q,p); {
+    have lower: order.Le(product.mul(slot,d,q),addition.add(product.mul(slot,d,p),s)) by {
+        rewrite eq backward at lhs;
+        finish by order.le_add {a:product.mul(slot,d,q),b:r};
+    };
+    have gap: order.Le(product.mul(slot,order.le(q,p),d),s) by {
+        calc test {
+            from order.le(product.mul(slot,order.le(q,p),d),s);
+            == order.le(order.le(product.mul(slot,d,q),product.mul(slot,d,p)),s) by {
+                rewrite product.scale_gap {x:q,y:p} forward at rhs;
+                finish by refl;
+            };
+            == order.le(order.le(order.le(product.mul(slot,d,q),product.mul(slot,d,p)),
+                order.le(addition.add(product.mul(slot,d,p),s),product.mul(slot,d,p))),
+                order.le(product.mul(slot,d,q),addition.add(product.mul(slot,d,p),s))) by {
+                rewrite lower forward at rhs;
+                rewrite order.drop_add {a:product.mul(slot,d,p),b:s} forward at rhs;
+                finish by compute;
+            };
+            == nil by order.trim {a:product.mul(slot,d,q),b:addition.add(product.mul(slot,d,p),s),
+                c:product.mul(slot,d,p)};
+        }
+        finish by test;
+    };
+    have bound: order.Le(select(order.le(q,p),nil,d),s) by order.le_trans {
+        a:select(order.le(q,p),nil,d),b:product.mul(slot,order.le(q,p),d),c:s}
+        where { ab by block_lower {r:order.le(q,p)}; };
+    calc test {
+        from order.le(q,p);
+        == select(nil,order.le(q,p),nil) by compute;
+        == select(order.le(select(order.le(q,p),nil,d),s),order.le(q,p),nil) by congr using [bound];
+        == select(order.le(d,s),order.le(q,p),nil) by block_test {r:order.le(q,p)};
+        == nil by order.fail_le {a:d,b:s,x:order.le(q,p),y:nil};
+    }
+    finish by test;
+}
+
+lemma drop_unary(slot,x) ensures right(addition.add(x,nil)) == addition.add(right(x),nil); {
+    induction x {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma canonical_gap(slot,a,b)
+ensures order.le(addition.add(a,nil),b) == addition.add(order.le(a,b),nil); {
+    induction b {
+        nil => {
+            have start: order.le(a,nil) == a by compute;
+            rewrite start forward at rhs;
+            finish by compute;
+        }
+        fork(head,k) => {
+            have prev: order.le(a,b) == right(order.le(a,k)) by compute;
+            have cut: order.le(addition.add(a,nil),b) == right(order.le(addition.add(a,nil),k)) by compute;
+            rewrite cut forward at lhs;
+            rewrite k_ih forward at lhs;
+            rewrite prev forward at rhs;
+            have drop: right(addition.add(order.le(a,k),nil)) == addition.add(right(order.le(a,k)),nil)
+                by drop_unary {x:order.le(a,k)};
+            finish by drop;
+        }
+    }
+}
+
+lemma narrow(slot,c,a,b)
+ensures select(c,select(right(c),a,b),b) == select(c,a,b); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma advance_guard(slot,c,d,a,b,z)
+ensures select(c,advance(d,a),z) == select(c,advance(d,select(c,a,b)),z); {
+    induction c {
+        nil => {
+            have yes: select(c,a,b) == a by compute;
+            rewrite yes forward at rhs;
+            finish by refl;
+        }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma keep(slot,c,a,b) ensures select(c,select(c,a,b),a) == a; {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma advance_pair(slot,q,r,h,k)
+ensures advance(fork(h,k),fork(q,r)) ==
+    select(order.lt(r,k),pair_advance(q,r),pair_reset(q)); {
+    have a: left(fork(q,r)) == q by compute;
+    have b: right(fork(q,r)) == r by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite order.drop_heads {a:fork(nil,r),b:k,x:nil,y:h} forward at lhs;
+    finish by refl;
+}
+
+// Until the last visit the quotient stays fixed and the second
+// component counts exactly the number of visits.
+lemma partial(slot,inner,q,r,h,k)
+ensures select(order.le(addition.add(r,nil),k),walk(slot,r,fork(h,k),fork(q,nil)),
+    fork(q,addition.add(r,nil))) == fork(q,addition.add(r,nil)); {
+    induction r {
+        nil => {
+            have start: walk(slot,nil,fork(h,k),fork(q,nil)) == fork(q,nil) by compute;
+            rewrite start forward at lhs;
+            rewrite addition.zero_add {n:nil} forward at goal;
+            finish by order.constant_select {x:order.le(nil,k),y:fork(q,nil)};
+        }
+        fork(x,j) => {
+            have inc: addition.add(r,nil) == fork(nil,addition.add(j,nil)) by compute;
+            have weaker: right(order.lt(addition.add(j,nil),k)) == order.le(addition.add(j,nil),k) by {
+                rewrite order.drop_tail {a:fork(nil,addition.add(j,nil)),b:k} backward at lhs;
+                have proj: right(fork(nil,addition.add(j,nil))) == addition.add(j,nil) by compute;
+                rewrite proj forward at lhs;
+                finish by refl;
+            };
+            have carried: select(order.lt(addition.add(j,nil),k),walk(slot,j,fork(h,k),fork(q,nil)),
+                fork(q,addition.add(j,nil))) == fork(q,addition.add(j,nil)) by {
+                rewrite narrow {c:order.lt(addition.add(j,nil),k),a:walk(slot,j,fork(h,k),fork(q,nil)),
+                    b:fork(q,addition.add(j,nil))} backward at lhs;
+                rewrite weaker forward at lhs;
+                rewrite j_ih forward at lhs;
+                finish by order.constant_select {x:order.lt(addition.add(j,nil),k),y:fork(q,addition.add(j,nil))};
+            };
+            rewrite inc forward at goal;
+            rewrite product.walk_next {n:j,d:fork(h,k),p:fork(q,nil)} forward at lhs;
+            rewrite advance_guard {c:order.lt(addition.add(j,nil),k),d:fork(h,k),
+                a:walk(slot,j,fork(h,k),fork(q,nil)),b:fork(q,addition.add(j,nil)),
+                z:pair_advance(q,addition.add(j,nil))} forward at lhs;
+            rewrite carried forward at lhs;
+            rewrite advance_pair {r:addition.add(j,nil)} forward at lhs;
+            finish by keep {c:order.lt(addition.add(j,nil),k),a:pair_advance(q,addition.add(j,nil)),b:pair_reset(q)};
+        }
+    }
+}
+
+lemma block(slot,inner,q,h,k)
+ensures walk(slot,fork(h,k),fork(h,k),fork(q,nil)) == pair_reset(q); {
+    have last: walk(slot,k,fork(h,k),fork(q,nil)) == fork(q,addition.add(k,nil)) by {
+        calc visits {
+            from walk(slot,k,fork(h,k),fork(q,nil));
+            == select(nil,walk(slot,k,fork(h,k),fork(q,nil)),fork(q,addition.add(k,nil))) by compute;
+            == select(order.le(addition.add(k,nil),k),walk(slot,k,fork(h,k),fork(q,nil)),
+                fork(q,addition.add(k,nil))) by {
+                    rewrite order.drop_add {a:k,b:nil} forward at rhs;
+                    finish by refl;
+                };
+            == fork(q,addition.add(k,nil)) by partial {r:k};
+        }
+        finish by visits;
+    };
+    rewrite product.walk_next {x:h,n:k,d:fork(h,k),p:fork(q,nil)} forward at lhs;
+    rewrite last forward at lhs;
+    rewrite advance_pair {r:addition.add(k,nil)} forward at lhs;
+    rewrite order.lt_irrefl {a:k} forward at lhs;
+    finish by compute;
+}
+
+lemma blocks(slot,inner,q,h,k)
+ensures divmod(slot,product.mul(slot,q,fork(h,k)),fork(h,k)) == fork(addition.add(q,nil),nil); {
+    induction q {
+        nil => { finish by compute; }
+        fork(x,j) => {
+            rewrite product.mul_succ_left {a:j,b:fork(h,k)} forward at lhs;
+            rewrite product.walk_add {a:fork(h,k),b:product.mul(slot,j,fork(h,k)),d:fork(h,k)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite block {q:addition.add(j,nil)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma divmod_spine(slot,inner,n,d)
+ensures divmod(slot,addition.add(n,nil),d) == divmod(slot,n,d); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have inc: addition.add(n,nil) == fork(nil,addition.add(k,nil)) by compute;
+            rewrite inc forward at lhs;
+            rewrite next {x:nil,n:addition.add(k,nil)} forward at lhs;
+            rewrite next {n:k} forward at rhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma divmod_unique(slot,inner,n,d,q,r)
+requires nz: order.Lt(nil,d);
+requires eq: addition.add(product.mul(slot,d,q),addition.add(r,nil)) == addition.add(n,nil);
+requires low: order.Lt(r,d);
+ensures divmod(slot,n,d) == fork(addition.add(q,nil),addition.add(r,nil)); {
+    have cell: d == fork(left(d),right(d)) by product.positive_cell {n:d};
+    have fit: order.Le(r,right(d)) by {
+        rewrite order.drop_heads {a:r,b:right(d),x:nil,y:left(d)} backward at lhs;
+        rewrite cell backward at lhs;
+        finish by low;
+    };
+    have bound: order.Le(addition.add(r,nil),right(d)) by {
+        rewrite canonical_gap {a:r,b:right(d)} forward at lhs;
+        rewrite fit forward at lhs;
+        finish by compute;
+    };
+    rewrite divmod_spine backward at lhs;
+    rewrite eq backward at lhs;
+    rewrite addition.add_comm {a:product.mul(slot,d,q),b:r,c:nil} forward at lhs;
+    rewrite product.unary_product {q:d,d:q} forward at lhs;
+    rewrite product.mul_comm {a:d,b:q} forward at lhs;
+    rewrite cell forward at lhs;
+    rewrite product.walk_add {a:r,b:product.mul(slot,q,fork(left(d),right(d))),d:fork(left(d),right(d))} forward at lhs;
+    rewrite blocks {h:left(d),k:right(d)} forward at lhs;
+    calc last {
+        from walk(slot,r,fork(left(d),right(d)),fork(addition.add(q,nil),nil));
+        == select(nil,walk(slot,r,fork(left(d),right(d)),fork(addition.add(q,nil),nil)),
+            fork(addition.add(q,nil),addition.add(r,nil))) by compute;
+        == select(order.le(addition.add(r,nil),right(d)),
+            walk(slot,r,fork(left(d),right(d)),fork(addition.add(q,nil),nil)),
+            fork(addition.add(q,nil),addition.add(r,nil))) by congr using [bound];
+        == fork(addition.add(q,nil),addition.add(r,nil)) by partial {h:left(d),k:right(d),q:addition.add(q,nil)};
+    }
+    finish by last;
+}
+
+lemma exact_block(slot,inner,n,d,q) requires nz: order.Lt(nil,d);
+requires eq: product.mul(slot,d,q) == n;
+ensures divmod(slot,n,d) == fork(addition.add(q,nil),nil); {
+    rewrite eq backward at lhs;
+    rewrite product.mul_comm {a:d,b:q} forward at lhs;
+    rewrite product.positive_cell {n:d} forward at lhs;
+    finish by blocks {h:left(d),k:right(d)};
+}
+
+lemma div_exact(slot,inner,n,d,q) requires nz: order.Lt(nil,d);
+requires eq: product.mul(slot,d,q) == n;
+ensures quotient(slot,n,d) == addition.add(q,nil); {
+    rewrite exact_block forward at lhs;
+    finish by compute;
+}
+
+lemma rem_exact(slot,inner,n,d,q) requires nz: order.Lt(nil,d);
+requires eq: product.mul(slot,d,q) == n;
+ensures remainder(slot,n,d) == nil; {
+    rewrite exact_block forward at lhs;
+    finish by compute;
 }

@@ -1,23 +1,41 @@
-import examples
+import mergesort
+import binary
+import midpoint
+import sequences
+import run
 import bridge
+import unsigned
+import capacity
+import logic
 
-// Modular replay: relate a sorted run to the value returned by a
-// computation. The search library and the word library share arithmetic.
-def count_rows(r: mergesort.Run(Record,field)) -> run.Run {
-    returned(length(Record,fst(r)))
-}
-theorem count_fits(w: Nat, r: mergesort.Run(Record,field), fit: unsigned.Fits(w,length(Record,fst(r))))
-    -> Correct(True,unsigned.Fits(w),count_rows(r)) {
-    bridge.done(True,unsigned.Fits(w),length(Record,fst(r)),refl,fit)
+// Recover the rows from the sorted run. Specialize the postcondition
+// directly to the width test on the returned value.
+fn count_rows(slot,r) = run.returned(sequences.length(mergesort.records(slot,r)));
+
+lemma count_fits(slot,inner,outer,w,r)
+requires sorted: mergesort.Run(slot,r);
+requires fit: unsigned.Fits(slot,w,sequences.length(r));
+ensures run.Total(run.yes,count_rows(slot,r)) && unsigned.Fits(slot,w,run.value(count_rows(slot,r))); {
+    have flags: run.Total(run.yes,count_rows(slot,r)) by run.complete {d:run.yes,
+        n:sequences.length(mergesort.records(slot,r))};
+    have n: run.value(count_rows(slot,r)) == sequences.length(mergesort.records(slot,r)) by compute;
+    have exact: run.value(count_rows(slot,r)) == sequences.length(r) by {
+        rewrite n forward at lhs;
+        rewrite mergesort.record_id forward at lhs;
+        finish by refl;
+    };
+    rewrite exact forward at goal;
+    finish by logic;
 }
 
-// An empty search has rank zero. Splitting a nonempty interval whose
-// length fits in w+1 bits leaves two intervals that each fit in w bits.
-theorem empty_rank(w: Nat) -> unsigned.Fits(w,rank(Record,binary.done(Record))) {
-    zero_fits(w)
+lemma empty_rank(slot,inner,w) ensures unsigned.Fits(slot,w,binary.rank(binary.done)); {
+    have empty: binary.rank(binary.done) == nil by compute;
+    rewrite empty forward at lhs;
+    finish by bridge.zero_fits;
 }
-theorem split_width(x: Record, xs: List<Record>, w: Nat,
-                    fit: unsigned.Fits(Succ(w),length(Record,Link(Record,x,xs))))
-    -> midpoint.Fits(Record,middle(Record,x,xs),capacity(w)) {
-    middle_fits(Record,x,xs,w,fit)
+
+lemma split_width(slot,inner,x,xs,w)
+requires fit: unsigned.Fits(slot,fork(nil,w),sequences.length(fork(x,xs)));
+ensures midpoint.Fits(midpoint.middle(slot,x,xs),capacity.capacity(slot,w)); {
+    finish by midpoint.middle_fits {h:w};
 }

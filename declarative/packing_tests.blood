@@ -20,7 +20,7 @@ test "utilization packs only transitive grants and shares repeated calls across 
     std.sys.SystemFs
 } {
     let r = utilization()
-    let flags = Source { name: "flags", text: std.sys.Fs.read_text("native-math/flags.proof")? }
+    let flags = Source { name: "flags", text: std.sys.Fs.read_text("math/flags.proof")? }
     let file = sample("import readings
         import flags
         lemma counters() ensures fork(readings.count,readings.count) == fork(readings.two,readings.two);
@@ -80,7 +80,7 @@ test "definitions-only utilization keeps independent imports until an attachment
 } {
     let r = utilization()
     for name in ["addition","bits","flags"] {
-        let text = std.sys.Fs.read_text("native-math/$name.proof")?
+        let text = std.sys.Fs.read_text("math/$name.proof")?
         r.sources.project.push(Source { name: name.clone(), text })
     }
     let imports = "import bits\nimport flags"
@@ -102,7 +102,7 @@ test "a linked utilization proof can import closed laws only for its exact entry
     std.sys.SystemFs
 } {
     let r = utilization()
-    let flags = Source { name: "flags", text: std.sys.Fs.read_text("native-math/flags.proof")? }
+    let flags = Source { name: "flags", text: std.sys.Fs.read_text("math/flags.proof")? }
     let d = Dag.new()
     let count = "fold(fork(fork(nil,nil),fork(nil,fork(fork(nil,nil),nil))),nil,t,
         select(left(left(t)),right(right(t)),fork(nil,right(right(t)))))"

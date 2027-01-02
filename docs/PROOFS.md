@@ -60,7 +60,7 @@ proof block. The checker validates unused definitions and lemmas too.
 
 ## Prove an equation
 
-This example comes from [the logic library](../native-math/logic.proof).
+This example comes from [the logic library](../math/logic.proof).
 Here a decision is stored as a tree. The first arm of `select` is taken
 on `nil`; the second is taken on a fork.
 
@@ -110,7 +110,7 @@ from the value, including inside a negation.
 
 ## Calculate and use induction
 
-In [addition](../native-math/addition.proof) a number counts right edges
+In [addition](../math/addition.proof) a number counts right edges
 until `nil`. `add(n,m)` prepends that many unary cells to `m`. The leading
 `slot` parameter keeps the fold binder in the same slot when a law is
 specialized in another proof.
@@ -284,12 +284,12 @@ counterexample. The result is `UNKNOWN`.
 
 ## Find a library
 
-The native standard library lives in [`native-math/`](../native-math/).
-Use [order](../native-math/order.proof) and [halves](../native-math/halves.proof)
-for arithmetic, [iteration](../native-math/iteration.proof) and
-[recursion](../native-math/recursion.proof) for progress, and
-[sorting](../native-math/sorting.proof), [search](../native-math/search.proof)
-and [views](../native-math/views.proof) for sequences. The
-[example libraries](../native-math/example_libs_tests.blood) show how the
+The native standard library lives in [`math/`](../math/).
+Use [order](../math/order.proof) and [halves](../math/halves.proof)
+for arithmetic, [iteration](../math/iteration.proof) and
+[recursion](../math/recursion.proof) for progress, and
+[sorting](../math/sorting.proof), [search](../math/search.proof)
+and [views](../math/views.proof) for sequences. The
+[example libraries](../math/example_libs_tests.blood) show how the
 consumer supplies named sources and requests closed certificates. The
 [offline guide](OFFLINE.md) explains how to retain and check the exports.

@@ -25,5 +25,5 @@ ln -s "$PWD/editors/vim" "$HOME/.config/nvim/pack/local/start/bloath-proof"
 
 Make sure `syntax on` and `filetype plugin on` are enabled in your config (note `vim.tiny` is built without `+syntax`; full `vim` or `nvim` is required).
 
-Open [an example](../../native-math/addition.proof) and run
+Open [an example](../../math/addition.proof) and run
 `:set filetype?` to confirm that Vim reports `oathproof`.

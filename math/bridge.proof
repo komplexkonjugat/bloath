@@ -1,78 +1,205 @@
 import run
+import logic
+import order
+import addition
+import unsigned
+import halves
+import capacity
 
-// A specification includes a separate predicate on the value of every
-// admitted return. A fault is neither an exclusion nor a normal return.
-def Correct(d: Bool, P: Nat -> Type, t: Run) -> Type {
-    And(Total(d,t),Holds(d) -> P(value(t)))
-}
-def AnyValue(n: Nat) -> Type { Unit }
-theorem any_value(n: Nat) -> AnyValue(n) { refl }
+// In addition to both flags, check the return predicate exactly when
+// the input is in the domain.
+fn outcome(d,P,t) = fork(run.flags(t),select(d,run.yes,run.post(P,run.value(t))));
+fn expected(d) = fork(run.required(d),run.yes);
+pred Correct(d,P,t) = outcome(d,P,t) == expected(d);
+pred AnyValue(n) = logic.Unit;
+lemma any_value(n) ensures AnyValue(n); { finish by logic; }
 
-// Independent result specification. The right side uses the widened sum.
-def Mean(x: Nat, y: Nat, n: Nat) -> Type {
-    And(And(Le(x,n),Lt(n,y)),
-        And(n == right_size(x+y),And(Le(twice(n),x+y),Lt(x+y,Succ(Succ(twice(n)))))))
+pred Mean(x,y,n) = order.Le(x,n) && order.Lt(n,y) &&
+    addition.add(n,nil) == halves.right_size(addition.add(x,y)) &&
+    order.Le(unsigned.twice(addition.add(n,nil)),addition.add(x,y)) &&
+    order.Lt(addition.add(x,y),fork(nil,fork(nil,unsigned.twice(addition.add(n,nil)))));
+
+lemma mean_intro(slot,x,y,n)
+requires lo: order.Le(x,n); requires hi: order.Lt(n,y);
+requires exact: order.same(n,halves.right_size(addition.add(x,y)));
+ensures Mean(x,y,n); {
+    have mid: addition.add(n,nil) == halves.right_size(addition.add(x,y)) by {
+        rewrite order.same_eq {a:n,b:halves.right_size(addition.add(x,y))} forward at lhs;
+        finish by unsigned.right_unary {n:addition.add(x,y)};
+    };
+    have bound: order.Le(unsigned.twice(halves.right_size(addition.add(x,y))),addition.add(x,y)) &&
+        order.Lt(addition.add(x,y),fork(nil,fork(nil,unsigned.twice(halves.right_size(addition.add(x,y))))))
+        by unsigned.floor_half {n:addition.add(x,y)};
+    have low: order.Le(unsigned.twice(halves.right_size(addition.add(x,y))),addition.add(x,y)) by
+        logic.first_eq {a:order.le(unsigned.twice(halves.right_size(addition.add(x,y))),addition.add(x,y)),b:nil,
+            c:order.lt(addition.add(x,y),fork(nil,fork(nil,unsigned.twice(halves.right_size(addition.add(x,y)))))),d:nil};
+    rewrite mid forward at goal;
+    finish by congr using [lo,hi,low,bound];
 }
-theorem mean_intro(x: Nat, y: Nat, n: Nat, lo: Le(x,n), hi: Lt(n,y),
-                   exact: Holds(same(n,right_size(x+y)))) -> Mean(x,y,n) {
-    let e = same_eq(n,right_size(x+y),exact);
-    pair(pair(lo,hi),pair(e,rw(e,floor_half(x+y))))
+
+lemma done(slot,d,P,n) requires h: logic.Holds(d); requires p: logic.Holds(run.post(P,n));
+ensures Correct(d,P,run.returned(n)); {
+    have v: run.value(run.returned(n)) == n by compute;
+    rewrite v forward at lhs;
+    rewrite p forward at lhs;
+    rewrite h forward at goal;
+    finish by compute;
 }
-theorem done(d: Bool, P: Nat -> Type, n: Nat, h: Holds(d), p: P(n))
-    -> Correct(d,P,returned(n)) {
-    pair(complete(d,n,h),fn(_) => p)
+
+lemma rejected(slot,d,P) requires h: logic.Fails(d);
+ensures Correct(d,P,run.denied); { rewrite h forward at goal; finish by compute; }
+
+lemma safe_guard(slot,d,P,c,t) requires h: logic.Holds(c); requires p: Correct(d,P,t);
+ensures Correct(d,P,run.guard(c,t)); {
+    rewrite logic.choose_yes {b:c,x:t,y:run.fault} forward at lhs;
+    finish by p;
 }
-theorem rejected(d: Bool, P: Nat -> Type, h: Fails(d)) -> Correct(d,P,denied) {
-    pair(exclude(d,h),fn(t) => void(P(value(denied)),clash(d,t,h)))
+
+lemma take_yes(slot,d,P,c,x,y) requires h: logic.Holds(c); requires p: Correct(d,P,x);
+ensures Correct(d,P,run.branch(c,x,y)); {
+    rewrite logic.choose_yes {b:c} forward at lhs;
+    finish by p;
 }
-theorem safe_guard(d: Bool, P: Nat -> Type, c: Bool, t: Run, h: Holds(c), p: Correct(d,P,t))
-    -> Correct(d,P,guard(c,t)) { rw(h,p) }
-theorem take_yes(d: Bool, P: Nat -> Type, c: Bool, x: Run, y: Run, h: Holds(c), p: Correct(d,P,x))
-    -> Correct(d,P,branch(c,x,y)) { rw(h,p) }
-theorem take_no(d: Bool, P: Nat -> Type, c: Bool, x: Run, y: Run, h: Fails(c), p: Correct(d,P,y))
-    -> Correct(d,P,branch(c,x,y)) { rw(h,p) }
-theorem decide_path(d: Bool, P: Nat -> Type, c: Bool, x: Run, y: Run,
-                    yes: Holds(c) -> Correct(d,P,x), no: Fails(c) -> Correct(d,P,y))
-    -> Correct(d,P,branch(c,x,y)) {
-    cases c {
-        True(h) => take_yes(d,P,c,x,y,h,yes(h))
-        False(h) => take_no(d,P,c,x,y,h,no(h))
+
+lemma take_no(slot,d,P,c,x,y) requires h: logic.Fails(c); requires p: Correct(d,P,y);
+ensures Correct(d,P,run.branch(c,x,y)); {
+    rewrite logic.choose_no {b:c} forward at lhs;
+    finish by p;
+}
+
+lemma outcome_branch(slot,d,P,c,x,y)
+ensures outcome(d,P,run.branch(c,x,y)) == run.branch(c,outcome(d,P,x),outcome(d,P,y)); {
+    induction c {
+        nil => {
+            have no: run.branch(c,x,y) == y by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have yes: run.branch(c,x,y) == x by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
     }
 }
-theorem admission(d: Bool, P: Nat -> Type, t: Run, ok: Correct(d,P,t), h: Holds(d))
-    -> Admitted(d,t) { live(d,t,fst(ok),h) }
 
-// Keep the capacity symbolic, including when instantiating the theorem.
-theorem zero_fits(w: Nat) -> Fits(w,0) { refl }
-theorem one_fits(w: Nat, h: Le(2,w)) -> Fits(w,1) {
-    wider(2,w,1,refl,h)
+lemma decide_path(slot,d,P,c,x,y)
+requires yes: select(c,expected(d),outcome(d,P,x)) == expected(d);
+requires no: select(c,outcome(d,P,y),expected(d)) == expected(d);
+ensures Correct(d,P,run.branch(c,x,y)); {
+    rewrite outcome_branch forward at lhs;
+    finish by run.decide {a:outcome(d,P,x),b:outcome(d,P,y),z:expected(d)};
 }
-theorem word_bound(w: Nat, n: Nat, h: Fits(w,n)) -> Lt(n,pow2(w)) {
-    rw(capacity_power(w),h)
+
+lemma admission(slot,d,P,t) requires ok: Correct(d,P,t); requires h: logic.Holds(d);
+ensures run.Admitted(d,t); {
+    finish by run.live where { valid by congr using [ok]; };
 }
-theorem double_width(w: Nat, h: Le(2,w)) -> Lt(w,w+w) {
-    let pos = weaken(1,w,h);
-    rewrite(add_one(w),fn(n) => Le(n,w+w),add_mono(w,1,w,pos))
+
+lemma zero_fits(slot,inner,w) ensures unsigned.Fits(slot,w,nil); {
+    rewrite addition.zero_add {n:capacity.capacity(slot,w)} backward at lhs;
+    finish by order.le_add {a:nil,b:capacity.capacity(slot,w)};
 }
-// x+y < 2^(w+1) = 2^w + 2^w, and w+1 <= w+w.
-theorem sum_bound(w: Nat, x: Nat, y: Nat, hx: Fits(w,x), hy: Fits(w,y))
-    -> Lt(x+y,pow2(w)+pow2(w)) {
-    word_bound(Succ(w),x+y,wide_sum(w,Succ(w),x,y,hx,hy,le_refl(Succ(w))))
+
+lemma one_fits(slot,inner,w) requires h: order.Le(fork(nil,run.yes),w);
+ensures unsigned.Fits(slot,w,run.yes); {
+    finish by unsigned.wider {w:fork(nil,run.yes),v:w,x:run.yes};
 }
-theorem double_sum(w: Nat, x: Nat, y: Nat, h: Le(2,w), hx: Fits(w,x), hy: Fits(w,y))
-    -> Fits(w+w,x+y) {
-    let small: Fits(Succ(w),x+y) = rewrite(capacity_power(Succ(w)),Lt(x+y),sum_bound(w,x,y,hx,hy));
-    wider(Succ(w),w+w,x+y,small,double_width(w,h))
+
+lemma word_bound(slot,inner,w,n) requires h: unsigned.Fits(slot,w,n);
+ensures order.Lt(n,capacity.pow2(slot,w)); {
+    rewrite capacity.capacity_power {h:w} forward at lhs;
+    rewrite order.drop_heads {a:n,b:capacity.capacity(slot,w),x:nil,y:nil} forward at lhs;
+    finish by h;
 }
-theorem below_fits(w: Nat, x: Nat, y: Nat, h: Lt(x,y), hy: Fits(w,y)) -> Fits(w,x) {
-    le_trans(x,y,capacity(w),weaken(x,y,h),hy)
+
+lemma double_width(slot,w) requires h: order.Le(fork(nil,run.yes),w);
+ensures order.Lt(w,addition.add(w,w)); {
+    have inc: order.Le(addition.add(w,run.yes),addition.add(w,w)) by order.add_mono {a:w,b:run.yes,c:w}
+        where { h by order.weaken {a:run.yes,b:w}; };
+    have low: order.Le(fork(nil,w),addition.add(w,run.yes)) by {
+        rewrite unsigned.add_one {x:w} forward at lhs;
+        rewrite order.drop_heads {a:w,b:addition.add(w,nil),x:nil,y:nil} forward at lhs;
+        finish by order.le_add {a:w,b:nil};
+    };
+    finish by order.le_trans {a:fork(nil,w),b:addition.add(w,run.yes),c:addition.add(w,w)};
 }
-theorem wraps_or_rises(w: Nat, x: Nat, hx: Fits(w,x), h: Fails(same(wrap_add(w,x,1),0)))
-    -> Lt(x,wrap_add(w,x,1)) {
-    cases lt(x,capacity(w)) {
-        True(t) =>
-            let s = choose_yes(Nat,le(x+1,capacity(w)),x+1,sub(x+1,pow2(w)),increment(x,capacity(w),t));
-            rewrite(symm(trans(s,add_one(x))),Lt(x),le_refl(Succ(x)))
-        False(f) => void(Lt(x,wrap_add(w,x,1)),clash(same(wrap_add(w,x,1),0),wrap_next(w,x,hx,f),h))
+
+lemma sum_bound(slot,inner,w,x,y)
+requires hx: unsigned.Fits(slot,w,x); requires hy: unsigned.Fits(slot,w,y);
+ensures order.Lt(addition.add(x,y),addition.add(capacity.pow2(slot,w),capacity.pow2(slot,w))); {
+    have seed: right(right(fork(fork(nil,w),fork(capacity.pow2(slot,nil),capacity.pow2(slot,w))))) ==
+        capacity.pow2(slot,w) by compute;
+    have next: capacity.pow2(slot,fork(nil,w)) == addition.add(capacity.pow2(slot,w),capacity.pow2(slot,w)) by {
+        rewrite seed backward at rhs;
+        finish by compute;
+    };
+    rewrite next backward at lhs;
+    finish by word_bound {w:fork(nil,w),n:addition.add(x,y)} where {
+        h by unsigned.wide_sum {v:fork(nil,w)} where { wv by order.le_refl {a:fork(nil,w)}; };
+    };
+}
+
+lemma double_sum(slot,inner,w,x,y) requires h: order.Le(fork(nil,run.yes),w);
+requires hx: unsigned.Fits(slot,w,x); requires hy: unsigned.Fits(slot,w,y);
+ensures unsigned.Fits(slot,addition.add(w,w),addition.add(x,y)); {
+    finish by unsigned.wide_sum {v:addition.add(w,w)} where { wv by double_width; };
+}
+
+lemma below_fits(slot,inner,w,x,y) requires h: order.Lt(x,y); requires hy: unsigned.Fits(slot,w,y);
+ensures unsigned.Fits(slot,w,x); {
+    finish by order.le_trans {a:x,b:y,c:capacity.capacity(slot,w)}
+        where { ab by order.weaken {a:x,b:y}; };
+}
+
+// The subtracted arm is exactly zero for a one-unit increment of
+// a fitting word. A positive result must therefore be the other arm.
+lemma positive_choice(slot,c,a)
+ensures select(select(c,a,nil),a,select(c,a,nil)) == a; {
+    induction c {
+        nil => {
+            have yes: select(c,a,nil) == a by compute;
+            rewrite yes forward at lhs;
+            finish by order.constant_select {x:a,y:a};
+        }
+        fork(h,k) => { finish by compute; }
     }
+}
+
+lemma wraps_or_rises(slot,inner,w,x) requires hx: unsigned.Fits(slot,w,x);
+requires nonzero: order.Lt(nil,unsigned.wrap_add(slot,w,x,run.yes));
+ensures order.Lt(x,unsigned.wrap_add(slot,w,x,run.yes)); {
+    have full: order.Le(addition.add(x,run.yes),capacity.pow2(slot,w)) by {
+        rewrite unsigned.add_one forward at lhs;
+        finish by word_bound {n:addition.add(x,nil)} where {
+            h by order.le_trans {a:addition.add(x,nil),b:x,c:capacity.capacity(slot,w)}
+                where { ab by order.drop_add {a:x,b:nil}; };
+        };
+    };
+    have sum: unsigned.wrap_add(slot,w,x,run.yes) == addition.add(x,run.yes) by {
+        calc actual {
+            from unsigned.wrap_add(slot,w,x,run.yes);
+            == select(order.lt(nil,unsigned.wrap_add(slot,w,x,run.yes)),
+                unsigned.wrap_add(slot,w,x,run.yes),addition.add(x,run.yes)) by {
+                    rewrite nonzero forward at rhs;
+                    finish by compute;
+                };
+            == select(unsigned.wrap_add(slot,w,x,run.yes),addition.add(x,run.yes),
+                unsigned.wrap_add(slot,w,x,run.yes)) by {
+                    rewrite order.reverse_test {r:unsigned.wrap_add(slot,w,x,run.yes),
+                        x:addition.add(x,run.yes),y:unsigned.wrap_add(slot,w,x,run.yes)} forward at rhs;
+                    finish by refl;
+                };
+            == addition.add(x,run.yes) by {
+                rewrite full forward at lhs;
+                finish by positive_choice {c:order.le(addition.add(x,run.yes),capacity.capacity(slot,w)),
+                    a:addition.add(x,run.yes)};
+            };
+        }
+        finish by actual;
+    };
+    rewrite sum forward at lhs;
+    rewrite unsigned.add_one forward at lhs;
+    rewrite order.drop_heads {a:x,b:addition.add(x,nil),x:nil,y:nil} forward at lhs;
+    finish by order.le_add {a:x,b:nil};
 }

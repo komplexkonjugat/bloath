@@ -252,14 +252,14 @@ span check and still return a different word.
 
 ## Check the native library exports
 
-The [example tests](../native-math/example_libs_tests.blood)
+The [example tests](../math/example_libs_tests.blood)
 write to `OATH_NATIVE_MATH_OUT` when it names an existing directory.
 Force the test to run so a cached test result cannot skip the writes.
 
 ```sh
 mkdir library
 OATH_NATIVE_MATH_OUT="$PWD/library" BLOOD_NO_VERDICT_CACHE=1 \
-  blood test native-math/example_libs_tests.blood --engine native --show-output
+  blood test math/example_libs_tests.blood --engine native --show-output
 ```
 
 There are six exported names: `slices_replace`, `slices_interval`,

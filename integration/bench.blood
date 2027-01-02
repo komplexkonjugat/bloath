@@ -62,7 +62,7 @@ fn sample(b: Budget, path: str, op: str) -> (Receipt,u64)
     needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound }
 {
     let cmd = std.sys.command("build/bin/bloath")
-    cmd.args = [op.clone(),"native-math/${b.name}.proof"]
+    cmd.args = [op.clone(),"math/${b.name}.proof"]
     if op == "prove" { cmd.args.push("--out") }
     cmd.args.append_move([path.clone(),"--budget","0","--json"])
     let start = std.perf.now_ns()

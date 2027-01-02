@@ -14,7 +14,7 @@ mkdir -p "$HOME/.vscode/extensions"
 ln -s "$PWD/editors/vscode" "$HOME/.vscode/extensions/bloath-proof-language"
 ```
 
-Run `Developer: Reload Window` and open [an example](../../native-math/addition.proof).
+Run `Developer: Reload Window` and open [an example](../../math/addition.proof).
 The language mode should be `Bloath Proof`. To see how the current
 theme colors a token, use `Developer: Inspect Editor Tokens and Scopes`.
 

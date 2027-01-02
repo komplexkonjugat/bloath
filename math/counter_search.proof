@@ -1,82 +1,148 @@
 import probes
+import search
+import binary
+import linear
+import midpoint
+import sequences
+import order
+import height
+import logic
 
-// All boundary counterexamples below use the sorted input [1,1] or [].
-theorem repeated_sorted -> Sorted(Nat,identity_key,repeated) { pair(refl,pair(refl,refl)) }
+lemma repeated_sorted(slot,inner)
+ensures sequences.Sorted(slot,probes.repeated) == nil; { finish by compute; }
 
-// 5. Treat equality as a passing lower-bound comparison. A tie advances
-// the rank one past the block, violating the strict prefix property.
-def lower_inclusive(xs: List<Nat>, q: Nat) -> Nat {
-    rank(Nat,binary(Nat,through(Nat,identity_key,q),xs))
-}
-def lower_prefix -> Type { lower_inclusive(repeated,1) == linear_lower(Nat,identity_key,repeated,1) }
-theorem actual_lower_prefix -> lower_inclusive(repeated,1) == 2 { refl }
-theorem refute_lower_prefix(h: lower_prefix) -> Void { zero_succ(1,symm(h)) }
+// Including ties in the lower prefix advances over both records.
+fn lower_inclusive(slot,inner,xs,q) = binary.rank(binary.binary(slot,inner,search.through(q),xs));
+pred lower_prefix(slot,inner) = lower_inclusive(slot,inner,probes.repeated,probes.one) ==
+    search.linear_lower(slot,inner,probes.repeated,probes.one);
 
-// Dual error: the upper rank must include every tie.
-def upper_strict(xs: List<Nat>, q: Nat) -> Nat {
-    rank(Nat,binary(Nat,below(Nat,identity_key,q),xs))
-}
-def upper_suffix -> Type { upper_strict(repeated,1) == linear_upper(Nat,identity_key,repeated,1) }
-theorem actual_upper_suffix -> upper_strict(repeated,1) == 0 { refl }
-theorem refute_upper_suffix(h: upper_suffix) -> Void { zero_succ(1,h) }
+lemma actual_lower_prefix(slot,inner,outer)
+ensures lower_inclusive(slot,inner,probes.repeated,probes.one) == probes.two; { finish by compute; }
 
-// 6. Return immediately on a hit at the middle, even inside a tie block.
-def early_hit(xs: List<Nat>, q: Nat) -> Nat {
-    induction xs {
-        Empty => 0
-        Link(x,ys,_) =>
-            let s = middle(Nat,x,ys);
-            Choose(Nat,same(pivot(Nat,s),q),length(Nat,before(Nat,s)),
-                lower_bound(Nat,identity_key,Link(Nat,x,ys),q))
-    }
+lemma refute_lower_prefix(slot,inner,outer) requires h: lower_prefix(slot,inner);
+ensures logic.Void; {
+    finish by midpoint.zero_succ {n:probes.one} where { h by {
+        rewrite actual_lower_prefix backward at rhs;
+        rewrite h forward at rhs;
+        finish by compute;
+    }; };
 }
-def first_equal -> Type { early_hit(repeated,1) == linear_lower(Nat,identity_key,repeated,1) }
-theorem actual_first_equal -> early_hit(repeated,1) == 1 { refl }
-theorem refute_first_equal(h: first_equal) -> Void { zero_succ(0,symm(h)) }
 
-// 7. A right step retaining the pivot revisits a singleton unchanged.
-// Check the local termination obligation, without admitting a looping def.
-def retry(T: Type, s: Focus(T), pass: Bool) -> List<T> {
-    Choose(List<T>,pass,Link(T,pivot(T,s),after(T,s)),before(T,s))
-}
-def retried -> List<Nat> {
-    let s = middle(Nat,1,Empty(Nat));
-    retry(Nat,s,below(Nat,identity_key,2,pivot(Nat,s)))
-}
-def strict_step -> Type { Lt(length(Nat,retried),length(Nat,single(Nat,1))) }
-theorem actual_strict_step -> Fails(lt(length(Nat,retried),length(Nat,single(Nat,1)))) { refl }
-theorem refute_strict_step(h: strict_step) -> Void { h }
-theorem same_interval -> retried == single(Nat,1) { refl }
+// A strict upper test skips neither tie.
+fn upper_strict(slot,inner,xs,q) = binary.rank(binary.binary(slot,inner,search.below(q),xs));
+pred upper_suffix(slot,inner) = upper_strict(slot,inner,probes.repeated,probes.one) ==
+    search.linear_upper(slot,inner,probes.repeated,probes.one);
 
-// 9. A one-based empty case returns a gap outside the input.
-def one_based(xs: List<Nat>, q: Nat) -> Nat {
-    induction xs {
-        Empty => 1
-        Link(x,ys,_) => lower_bound(Nat,identity_key,Link(Nat,x,ys),q)
-    }
-}
-def empty_gap -> Type { Le(one_based(Empty(Nat),0),length(Nat,Empty(Nat))) }
-theorem actual_empty_gap -> Fails(le(one_based(Empty(Nat),0),length(Nat,Empty(Nat)))) { refl }
-theorem refute_empty_gap(h: empty_gap) -> Void { h }
+lemma actual_upper_suffix(slot,inner,outer)
+ensures upper_strict(slot,inner,probes.repeated,probes.one) == nil; { finish by compute; }
 
-// 10. ceil(log2 n) misses a comparison at n=2. Check the real trace.
-def short_bound(xs: List<Nat>) -> Nat { height(predecessor(length(Nat,xs))) }
-def measured -> Nat { comparisons(Nat,lower_search(Nat,identity_key,repeated,1)) }
-def comparison_bound -> Type { Le(measured,short_bound(repeated)) }
-theorem actual_comparison_bound -> Fails(le(measured,short_bound(repeated))) { refl }
-theorem refute_comparison_bound(h: comparison_bound) -> Void { h }
-theorem bad_ceiling -> CeilingLog2(length(Nat,repeated),short_bound(repeated)) { height_log(1) }
+lemma refute_upper_suffix(slot,inner,outer) requires h: upper_suffix(slot,inner);
+ensures logic.Void; {
+    finish by midpoint.zero_succ {n:probes.one} where { h by {
+        rewrite actual_upper_suffix backward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    }; };
+}
 
-// An implementation that reports zero instead of the real probe list
-// has no complete execution trace, even if it returns the correct rank.
-def hide_cost(xs: List<Nat>, q: Nat) -> Answer(Nat) {
-    pair(lower_bound(Nat,identity_key,xs,q),Empty(Probe(Nat)))
+// The first probe can land in the middle of an equal-key block.
+fn early_hit(slot,inner,xs,q) = select(xs,nil,select(sequences.at_key(q,midpoint.pivot(binary.center(slot,xs))),
+    search.lower_bound(slot,inner,xs,q),sequences.length(midpoint.before(binary.center(slot,xs)))));
+pred first_equal(slot,inner) = early_hit(slot,inner,probes.repeated,probes.one) ==
+    search.linear_lower(slot,inner,probes.repeated,probes.one);
+
+lemma actual_first_equal(slot,inner,outer)
+ensures early_hit(slot,inner,probes.repeated,probes.one) == probes.one; { finish by compute; }
+
+lemma refute_first_equal(slot,inner,outer) requires h: first_equal(slot,inner);
+ensures logic.Void; {
+    rewrite actual_first_equal backward at rhs;
+    rewrite h forward at rhs;
+    finish by compute;
 }
-def honest_count -> Type {
-    comparisons(Nat,hide_cost(repeated,1)) == comparisons(Nat,lower_search(Nat,identity_key,repeated,1))
+
+// Retaining the pivot in a right step revisits the entire singleton.
+fn retry(s,pass) = select(pass,midpoint.before(s),fork(midpoint.pivot(s),midpoint.after(s)));
+fn retried(slot) = retry(midpoint.middle(slot,probes.item,nil),
+    linear.test(slot,search.below(probes.two),midpoint.pivot(midpoint.middle(slot,probes.item,nil))));
+pred strict_step(slot) = order.Lt(sequences.length(retried(slot)),sequences.length(sequences.single(probes.item)));
+
+lemma actual_strict_step(slot,inner)
+ensures order.lt(sequences.length(retried(slot)),sequences.length(sequences.single(probes.item))) == probes.one; {
+    finish by compute;
 }
-theorem actual_honest_count -> comparisons(Nat,hide_cost(repeated,1)) == 0 { refl }
-theorem refute_honest_count(h: honest_count) -> Void { zero_succ(1,h) }
-theorem refute_hidden_trace(h: Executes(Nat,below(Nat,identity_key,1),repeated,hide_cost(repeated,1))) -> Void {
-    nonempty(Nat,1,single(Nat,1),fst(h))
+
+lemma refute_strict_step(slot,inner) requires h: strict_step(slot);
+ensures logic.Void; {
+    rewrite actual_strict_step backward at rhs;
+    finish by symm using [h];
+}
+
+lemma same_interval(slot,inner)
+ensures retried(slot) == sequences.single(probes.item); { finish by compute; }
+
+fn one_based(slot,inner,xs,q) = select(xs,probes.one,search.lower_bound(slot,inner,xs,q));
+pred empty_gap(slot,inner) = order.Le(one_based(slot,inner,nil,nil),sequences.length(nil));
+
+lemma actual_empty_gap(slot,inner,outer)
+ensures order.le(one_based(slot,inner,nil,nil),sequences.length(nil)) == probes.one; { finish by compute; }
+
+lemma refute_empty_gap(slot,inner,outer) requires h: empty_gap(slot,inner);
+ensures logic.Void; {
+    rewrite actual_empty_gap backward at rhs;
+    finish by symm using [h];
+}
+
+// The ceiling for n misses a real comparison charged for n+1 gaps.
+fn short_bound(slot,inner,xs) = height.height(slot,inner,midpoint.predecessor(sequences.length(xs)));
+fn measured(slot,inner) = binary.comparisons(search.lower_search(slot,inner,probes.repeated,probes.one));
+pred comparison_bound(slot,inner) = order.Le(measured(slot,inner),short_bound(slot,inner,probes.repeated));
+
+lemma actual_comparison_bound(slot,inner,outer)
+ensures order.le(measured(slot,inner),short_bound(slot,inner,probes.repeated)) == probes.one; { finish by compute; }
+
+lemma refute_comparison_bound(slot,inner,outer) requires h: comparison_bound(slot,inner);
+ensures logic.Void; {
+    rewrite actual_comparison_bound backward at rhs;
+    finish by symm using [h];
+}
+
+lemma bad_ceiling(slot,inner,outer,k)
+ensures height.CeilingLog2(slot,sequences.length(probes.repeated),short_bound(slot,inner,probes.repeated),k); {
+    have n: sequences.length(probes.repeated) == probes.two by compute;
+    have prev: midpoint.predecessor(probes.two) == probes.one by compute;
+    rewrite n forward at goal;
+    rewrite prev forward at goal;
+    finish by height.height_log {n:probes.one};
+}
+
+// Report the real rank with an empty event list. Zero steps leave the
+// original nonempty interval, which contradicts the trace endpoint.
+fn hide_cost(slot,inner,xs,q) = fork(search.lower_bound(slot,inner,xs,q),nil);
+pred honest_count(slot,inner) = binary.comparisons(hide_cost(slot,inner,probes.repeated,probes.one)) ==
+    measured(slot,inner);
+
+lemma actual_honest_count(slot,inner,outer)
+ensures binary.comparisons(hide_cost(slot,inner,probes.repeated,probes.one)) == nil; { finish by compute; }
+
+lemma refute_honest_count(slot,inner,outer) requires h: honest_count(slot,inner);
+ensures logic.Void; {
+    finish by midpoint.zero_succ {n:probes.one} where { h by {
+        rewrite actual_honest_count backward at lhs;
+        rewrite h forward at lhs;
+        finish by probes.two_comparisons;
+    }; };
+}
+
+lemma refute_hidden_trace(slot,inner,outer)
+requires h: binary.Executes(slot,inner,search.below(probes.one),probes.repeated,
+    hide_cost(slot,inner,probes.repeated,probes.one));
+ensures logic.Void; {
+    finish by sequences.nonempty {x:probes.item,xs:sequences.single(probes.item)} where { bad by {
+        have first: binary.interval(slot,inner,search.below(probes.one),
+            binary.events(hide_cost(slot,inner,probes.repeated,probes.one)),probes.repeated) == probes.repeated by compute;
+        rewrite first backward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    }; };
 }
