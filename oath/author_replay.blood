@@ -88,6 +88,7 @@ fn AuthorRequest.verify(r: AuthorRequest, a: AuthorInput, sources: oath.declarat
                 evidence = .Some(move other)
             }
         }
+        if r.deterministic && evidence is .None { fail miss }
         cache = .Some(move path)
     }
     let snapshot = if evidence is .Some(path) {

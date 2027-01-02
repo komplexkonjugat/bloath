@@ -172,6 +172,31 @@ test "native consumer Replay requires an actual varint contract violation at the
     }
 }
 
+@timeout(secs: 120)
+test "native budget zero leaves an empty cache untouched with a sibling bit reversal proof" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-authored-cache")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/reverse.blood",REVERSE)?
+    std.sys.Fs.write_atomic("$dir/reverse.proof","attach entry { finish by exits; }")?
+    std.sys.Fs.make_dir_all("$dir/cache")?
+    let cmd = std.sys.command(test_bloath()?)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["prove","reverse.blood","modular.bit_reverse","--cache","cache","--json","--budget","0"]
+    let cold = std.sys.Process.run_status(cmd)?
+    let target = std.json.Value.parse(cold.stdout)?.get("targets")?.at(0)?
+    assert cold.status is .Code { code: 2 } && target.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert target.get("goals")?.at(0)?.get("result")?.get("code")?.as_str() == .Some("cache.miss")
+    assert target.get("search")?.get("ticks")?.as_u64() == .Some(0) && std.sys.Fs.list("$dir/cache")?.len() == 0
+    let fill = cmd.clone()
+    fill.args.truncate(fill.args.len()-2)
+    assert std.sys.Process.run_status(fill)?.status is .Code { code: 0 }
+    let warm = std.sys.Process.run_status(cmd)?
+    assert warm.status is .Code { code: 0 } && std.json.Value.parse(warm.stdout)?.get("cached")?.as_bool() == .Some(true)
+}
+
 test "native budget zero consumes current bit reversal evidence and rejects stale jobs, grants and unused holes" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
