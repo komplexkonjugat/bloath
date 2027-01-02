@@ -1,0 +1,141 @@
+import spec
+import bounds
+import words
+import product
+import addition
+import order
+import unsigned
+import capacity
+import machine
+import logic
+
+// Corners are counted once. The square calculation has two separate
+// multiplication guards even though the final difference is linear.
+let four = words.plus(words.two,words.two);
+fn square(slot,n) = product.mul(slot,n,n);
+fn outer(n) = words.plus(n,words.two);
+fn perimeter(slot,n) = product.mul(slot,four,words.plus(n,words.one));
+fn area(slot,n) = unsigned.sub(square(slot,outer(n)),square(slot,n));
+fn limit(slot) = outer(spec.million(slot));
+
+lemma cancel(slot,a,b,c) requires h: addition.add(a,b) == addition.add(a,c);
+ensures b == c; {
+    rewrite order.drop_add backward at lhs;
+    rewrite h forward at lhs;
+    finish by order.drop_add {b:c};
+}
+
+lemma contains(slot,inner,n) ensures order.Le(square(slot,n),square(slot,outer(n))); {
+    have h: order.Le(n,outer(n)) by words.sum_le {x:n,y:words.two};
+    finish by product.mul_mono {a:n,b:n,c:outer(n),d:outer(n)};
+}
+
+fn twice(slot,n) = product.mul(slot,words.two,n);
+lemma double_edge(slot,inner,n)
+ensures twice(slot,words.plus(n,words.one)) == words.plus(twice(slot,n),words.two); {
+    rewrite words.distrib {x:words.two,y:n,z:words.one} forward at lhs;
+    rewrite product.mul_one {a:words.two} forward at lhs;
+    finish by words.sum_clean {x:twice(slot,n),y:words.two};
+}
+
+lemma expand(slot,inner,n)
+ensures square(slot,outer(n)) == words.plus(square(slot,n),perimeter(slot,n)); {
+    rewrite words.scale {a:n,b:words.two,c:outer(n)} forward at lhs;
+    rewrite words.distrib {x:n,y:n,z:words.two} forward at lhs;
+    rewrite product.mul_comm {a:n,b:words.two} forward at lhs;
+    rewrite words.distrib {x:words.two,y:n,z:words.two} forward at lhs;
+    rewrite words.assoc {x:square(slot,n),y:twice(slot,n),z:words.plus(twice(slot,n),twice(slot,words.two))}
+        forward at lhs;
+    rewrite words.assoc {x:twice(slot,n),y:twice(slot,n),z:twice(slot,words.two)} backward at lhs;
+    rewrite words.scale {a:words.two,b:words.two,c:words.plus(n,words.one)} forward at rhs;
+    rewrite double_edge forward at rhs;
+    rewrite words.middle {a:twice(slot,n),b:words.two,c:twice(slot,n),d:words.two} forward at rhs;
+    rewrite words.twice {x:words.two} forward at lhs;
+    finish by refl;
+}
+
+lemma difference(slot,inner,n) ensures area(slot,n) == perimeter(slot,n); {
+    have sum: addition.add(square(slot,n),perimeter(slot,n)) == square(slot,outer(n)) by {
+        rewrite expand forward at rhs;
+        rewrite words.clean_mul {x:four,y:words.plus(n,words.one)} forward at rhs;
+        finish by refl;
+    };
+    finish by cancel {a:square(slot,n),b:area(slot,n),c:perimeter(slot,n)} where {
+        h by {
+            rewrite sum forward at rhs;
+            rewrite sum backward at lhs;
+            rewrite order.drop_add {a:square(slot,n),b:perimeter(slot,n)} forward at lhs;
+            finish by sum;
+        };
+    };
+}
+
+lemma side(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures order.Le(outer(n),limit(slot)); {
+    finish by words.plus_mono {a:n,b:words.two,c:spec.million(slot),d:words.two}
+        where { bd by order.le_refl {a:words.two}; };
+}
+
+lemma smaller(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures order.Le(n,limit(slot)); {
+    finish by order.le_trans {a:n,b:outer(n),c:limit(slot)} where {
+        ab by words.sum_le {x:n,y:words.two}; bc by side;
+    };
+}
+
+lemma edge(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures order.Le(words.plus(n,words.one),limit(slot)); {
+    finish by order.le_trans {a:words.plus(n,words.one),b:outer(n),c:limit(slot)}
+        where { ab by words.add_to {a:n,b:words.one,c:words.two}; bc by side; };
+}
+
+fn bound(slot) = capacity.pow2(slot,bounds.twenty_five);
+lemma two_bound(slot,inner,k) requires h: order.Lt(words.one,k);
+ensures order.Le(words.two,capacity.pow2(slot,k)); {
+    rewrite words.one_power backward at lhs;
+    finish by order.weaken {a:capacity.pow2(slot,words.one),b:capacity.pow2(slot,k)}
+        where { h by words.power_fits {k:words.one,w:k}; };
+}
+
+lemma small_limit(slot,inner) ensures order.Le(limit(slot),bound(slot)); {
+    have p: order.Le(words.two,capacity.pow2(slot,bounds.twenty_four)) by two_bound {k:bounds.twenty_four};
+    rewrite words.power_step {x:nil,j:bounds.twenty_four} forward at lhs;
+    finish by words.plus_mono {a:spec.million(slot),b:words.two,c:capacity.pow2(slot,bounds.twenty_four),
+        d:capacity.pow2(slot,bounds.twenty_four)} where { ac by bounds.cap; };
+}
+
+lemma bound_side(slot,inner,n) requires h: order.Le(n,limit(slot));
+ensures order.Le(n,bound(slot)); {
+    finish by order.le_trans {a:n,b:limit(slot),c:bound(slot)} where { bc by small_limit; };
+}
+
+lemma fits(slot,inner,n) requires h: order.Le(n,limit(slot));
+ensures logic.Holds(machine.I64NatBool(slot,n)); {
+    finish by bounds.machine_fit {x:n,k:bounds.twenty_five} where { hx by bound_side; };
+}
+
+lemma rectangle(slot,inner,a,b)
+requires x: order.Le(a,bound(slot)); requires y: order.Le(b,bound(slot));
+ensures logic.Holds(machine.I64NatBool(slot,product.mul(slot,a,b))); {
+    finish by bounds.machine_fit {x:product.mul(slot,a,b),k:words.plus(bounds.twenty_five,bounds.twenty_five)}
+        where { hx by bounds.scale {i:bounds.twenty_five,j:bounds.twenty_five}; };
+}
+
+lemma area_fits(slot,inner,n) requires h: order.Le(n,limit(slot));
+ensures logic.Holds(machine.I64NatBool(slot,square(slot,n))); {
+    have v: order.Le(n,bound(slot)) by bound_side;
+    finish by rectangle {a:n,b:n};
+}
+
+lemma border_fits(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures logic.Holds(machine.I64NatBool(slot,perimeter(slot,n))); {
+    have eq: four == capacity.pow2(slot,words.two) by compute;
+    finish by rectangle {a:four,b:words.plus(n,words.one)} where {
+        x by {
+            rewrite eq forward at lhs;
+            finish by order.weaken {a:capacity.pow2(slot,words.two),b:bound(slot)}
+                where { h by words.power_fits {k:words.two,w:bounds.twenty_five}; };
+        };
+        y by bound_side {n:words.plus(n,words.one)} where { h by edge; };
+    };
+}
