@@ -55,7 +55,7 @@ test "native selection accepts an unmarked Carbon mapping only through the reope
     assert std.json.Value.parse(point.consumer_replay(selected)?.text)?.get("counterexample")? == v
     point.point = .None
     assert std.json.Value.parse(point.consumer_replay(selected)?.text)?.get("cached")?.as_bool() == .Some(true)
-    point.point = .Some(.Violation([0]))
+    point.point = .Some(.Words([0]))
     let same: Option<AuthorReport> = try point.consumer_replay(selected)
     assert same is .None
     let again = author_request(["refute",path.clone(),name.clone(),"--replay",dest.clone(),"--budget","0","--json"])

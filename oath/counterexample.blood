@@ -160,7 +160,7 @@ fn trial(t: Trace, xs: Vec<u64>, mut work: u64) -> Option<Outcome> {
 }
 
 fn contract_counter(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
-    if p.views { return discover_view(p,limit)? }
+    if p.views { return encode(p.key,.Structured(trace(p)?.discover_view(p.leaf_traces()?,limit)?)) }
     let t = trace(p,true)?
     let plan = trials(t,limit,t.directions())
     let gap: Option<Site> = .None

@@ -40,7 +40,7 @@ struct AuthorRequest {
     dump: bool = false
     emit_bir: bool = false
     counter: bool = false
-    point: Option<Claim> = .None
+    point: Option<CounterInput> = .None
     trap_only: bool = false
     bounds: Vec<InputBound> = []
     plan_out: Option<str> = .None
@@ -115,7 +115,7 @@ fn author_request(args: Vec<str>) -> Option<AuthorRequest> {
                     xs.push(coordinate(n) ?? return .None)
                 }
             }
-            r.point = .Some(.Violation(move xs))
+            r.point = .Some(.Words(move xs))
             i += 1
             continue
         }

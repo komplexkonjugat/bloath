@@ -37,7 +37,8 @@ fn AuthorRequest.counter_snapshot(r: AuthorRequest, a: AuthorInput)
         r.compare_counter(pair,a.lock,a.baseline,record)?
     } else {
         let raw = if record is .Some(bytes) { bytes.clone() }
-            else if r.point is .Some(point) { encode(key,point.clone()) }
+            else if r.point is .Some(.Words(xs)) { encode(key,.Violation(xs.clone())) }
+            else if r.point is .Some(.Structured(text)) { encode(key,.Structured(text.clone())) }
             else if r.deterministic { fail bad }
             else { contract_counter(p,std.num.min(MAX_SEARCH,r.search_limit))? }
         let confirmed = replay_counter(p,raw.view_of())?

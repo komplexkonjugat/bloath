@@ -5,11 +5,18 @@ namespace oath
 
 struct LeafTrace { id: u32, index: u32, body: Trace }
 
+priv fn Trace.view_trial(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>, mut work: u64) -> Option<Outcome> {
+    let share = std.num.min(work,OBSERVATION_WORK/4)
+    let fuel = share
+    let result: Option<Outcome> = try t.bounded_views(args,leaves,mut fuel)
+    work -= share-fuel
+    result
+}
+
 // Probe short immutable inputs and both sides of index and loop bounds.
 // As for words, a trial only proposes a point for independent Replay.
-fn discover_view(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
-    let t = trace(p)?
-    let leaves = p.leaf_traces()?
+fn Trace.discover_view(t: Trace, leaves: Vec<LeafTrace>, limit: u64, reference: Option<Trace> = .None)
+    -> str fails { Problem } {
     let miss = Problem { why: "no confirmed counterexample in the search budget" }
     let lengths = Seeds { hi: 64 }
     for n in [0u64,1,2,3,4,8,16,32,64] { lengths.add(n) }
@@ -20,6 +27,9 @@ fn discover_view(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
         }
     }
     for v in t.values { if v.expr is .Literal(n) { lengths.around(n) } }
+    if reference is .Some(a) {
+        for v in a.values { if v.expr is .Literal(n) { lengths.around(n) } }
+    }
     lengths.xs.sort()
     let work = OBSERVATION_WORK
     let left = limit
@@ -45,15 +55,16 @@ fn discover_view(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
                 }
                 args.push(move arg)
             }
-            let share = std.num.min(work,OBSERVATION_WORK/4)
-            let fuel = share
-            let result = try t.bounded_views(args,leaves,mut fuel)
-            work -= share-fuel
-            let .Ok(.Fault { kind: .Some(kind), caller, .. }) = result else { continue }
-            if kind is .RequiresViolation && caller is .None { continue }
+            let result = t.view_trial(args,leaves,mut work) ?? continue
+            if reference is .Some(a) {
+                let .Some(.Normal(x)) = a.view_trial(args,[],mut work) else { continue }
+                if result is .Normal(y) && x == y { continue }
+            } else if result is .Normal { continue }
+            if !(result is .Normal | .Fault { kind: .Some, .. }) ||
+               result is .Fault { kind: .Some(.RequiresViolation), caller: .None, .. } { continue }
             let items = [if a.ty.sequence() { std.json.encode(a.items) } else { std.json.encode(a.word) } for a in args]
             let text = "[${std.text.join(items,",")}]"
-            if text.len <= 8192 { return encode(p.key,.Structured(move text)) }
+            if text.len <= 8192 { return text }
         }
     }
     fail miss
@@ -61,12 +72,9 @@ fn discover_view(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
 
 // Decode only after linking. The consumer supplies arity, sequence
 // lengths and widths, and checks the same trap in the actual evaluator.
-fn replay_view(p: Program, text: str) -> Violation fails { Problem } {
-    let bad = Problem { why: "expected a confirmed trap on typed immutable arguments" }
-    if !p.views || text.len > 8192 { fail bad }
-    p.check_identity()?
-    let t = trace(p)?
-    t.bind_report(p)?
+fn Trace.view_arguments(t: Trace, text: str) -> Vec<ViewArg> fails { Problem } {
+    let bad = Problem { why: "expected typed immutable arguments" }
+    if !t.views || text.len > 8192 { fail bad }
     let .List { items } = std.json.Value.parse(text) ?? fail bad else { fail bad }
     if items.len() != t.inputs { fail bad }
     let args: Vec<ViewArg> = []
@@ -82,12 +90,27 @@ fn replay_view(p: Program, text: str) -> Violation fails { Problem } {
         } else { a.word = items[i].as_u64() ?? fail bad }
         args.push(move a)
     }
-    let .Fault { kind: .Some(kind), site, caller } = observe_library(p,t,args)? else { fail bad }
+    t.validate_args(args)?
+    args
+}
+
+fn view_fault(p: Program, text: str, result: Outcome) -> (Observation,Violation) fails { Problem } {
+    let bad = Problem { why: "expected a confirmed trap on typed immutable arguments" }
+    let .Fault { kind: .Some(kind), site, caller } = result else { fail bad }
     let v = Violation { input: [], arguments: .Some(text.clone()), trap: compiler.trap_name(kind), at: locate(p,site) }
     if kind is .RequiresViolation {
+        let call = caller ?? fail bad
         v.requires_at = .Some(v.at.clone())
-        v.at = locate(p,caller ?? fail bad)
+        v.at = locate(p,call)
+        return (Observation.Requirement { caller: call, clause: site },move v)
     }
+    (Observation.Trap { kind: v.trap.clone(), function: site.function, origin: site.origin },move v)
+}
+
+fn replay_view(p: Program, text: str) -> Violation fails { Problem } {
+    let t = trace(p)?
+    t.bind_report(p)?
+    let (_,v) = view_fault(p,text,observe_library(p,t,t.view_arguments(text)?)?)?
     v
 }
 

@@ -7,6 +7,9 @@ const POINT_LIMIT: u64 = 16384
 // A comparison also transports one independently bounded OKC1.
 const PINNED_LIMIT: u64 = POINT_LIMIT + oath_kernel.CERT_CAP
 
+@derive(bind.Pack)
+enum CounterInput { Words(Vec<u64>), Structured(str) }
+
 /// Negative evidence only. A pinned record carries a certificate for
 /// the baseline alone. It cannot certify the current implementation.
 @derive(bind.Pack)
@@ -14,7 +17,7 @@ enum Claim {
     Violation(Vec<u64>) // Original point-only records.
     Attributed { input: Vec<u64>, fault: Observation }
     Structured(str)
-    Comparison { input: Vec<u64>, expected: u64, fault: Observation, baseline: Vec<u8> }
+    Comparison { input: CounterInput, expected: u64, fault: Observation, baseline: Vec<u8> }
 }
 
 fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {

@@ -22,3 +22,40 @@ test "native refutation replays an out-of-bounds AAC table read on the exact seq
     assert (try replay_counter(repaired,bytes.view_of())) is .Err
     assert (try contract_counter(repaired,MAX_SEARCH)) is .Err
 }
+
+test "a pinned AAC table read rechecks the baseline and both immutable evaluations" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-pinned-table")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/aac.blood"
+    let name = "aac.mod_u32_at"
+    let text = "namespace aac
+        fn mod_u32_at(t: [u32], i: u64) -> u32 { if i < t.len() { return t[i] }; 0 }"
+    std.sys.Fs.write_atomic(path,text)?
+    let tool = test_compiler(dir)?
+    let (p,_,_) = tool.selected_source(path,.Some(name.clone()),"$dir/original")?
+    save_pin(mut tool,PinOptions { file: path.clone() },p,admit_pin(p,.None)?,dir)?
+    let out = "$dir/aac.ocv"
+    let req = author_request(["refute",path.clone(),name.clone(),"--out",out.clone(),"--json"])
+        ?? fail std.Malformed { at: 1 }
+    let replay = author_request(["refute",path.clone(),name.clone(),"--replay",out,"--json","--budget","0"])
+        ?? fail std.Malformed { at: 2 }
+    for (i,src) in [(0u64,text.replace("; 0","; 1")),(1u64,text.replace("i <","i <="))] {
+        std.sys.Fs.write_atomic(path,src)?
+        let a = req.link(mut tool,"$dir/selected-$i",path)?
+        let result = std.json.Value.parse(req.consumer_replay(a)?.text)?
+        assert result.get("structured")?.get("values")? == std.json.Value.parse("[[],0]")?
+        let v = result.get("counterexample")?
+        assert v.get("expected")?.as_u64() == .Some(0)
+        if i == 0 { assert v.get("observed")?.as_u64() == .Some(1) }
+        else { assert v.get("trap")?.as_str() == .Some("bounds_check") }
+        let fresh = replay.link(mut tool,"$dir/reopen-$i",path)?
+        assert std.json.Value.parse(replay.consumer_replay(fresh)?.text)?.get("counterexample")? == v
+        let wrong = req.clone()
+        wrong.point = .Some(.Structured("[[4294967296],0]"))
+        let invalid: Option<AuthorReport> = try wrong.consumer_replay(a)
+        assert invalid is .None
+    }
+}
