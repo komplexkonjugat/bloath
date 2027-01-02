@@ -338,20 +338,17 @@ priv fn place_gap(q: Program, t: Trace, n: u64) -> bool {
 test "O1 pairs ownership with the operation and preserves saved caller blame" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let dir = blood.drive_core.scratch_work_dir("oath-blame")?
-    defer { std.os.remove_all(dir) ?? () }
-    let tool = test_compiler(dir)?
-    let a = capture_path("examples",dir)?
-    let p = tool.checkout(a,"$dir/db","example.binary_search_adjacent",.Views)?
-    let (e,b) = test_edit(p,"0.3.6")?
-    assert e.spans == [octet("ownership",810,0,1),octet("bounds",820,0,1)]
+    let p = compile_view("fn valid(x: u32, limit: u32) -> u32 requires x < limit { x }
+        fn read(xs: [u32], index: u32) -> u32 { valid(xs[index.to_u64()],index) }","read")?
+    let (e,b) = test_edit(p,"0.0.2")?
+    assert e.spans == [octet("ownership",308,0,1),octet("bounds",318,0,1)]
     let src = p.module.bytes.view_of()
     let r = safety_image(src)?.request(e.site)?
     assert r.spans == e.spans
     let reversed = r.spans.clone()
     reversed.reverse()
     let invalid: Vec<Vec<OptSpan>> = [[],move reversed,[r.spans[0].clone(),r.spans[0].clone()],
-        [octet("bounds",src.len,0,1)],[octet("bounds",820,1,0)],[octet("bounds",820,0,0)]]
+        [octet("bounds",src.len,0,1)],[octet("bounds",318,1,0)],[octet("bounds",318,0,0)]]
     for spans in invalid {
         assert (try literal_edit(src,spans)) is .Err
         let wrong = r.clone()
@@ -372,7 +369,7 @@ test "O1 pairs ownership with the operation and preserves saved caller blame" pr
     let args: Vec<ViewArg> = [ViewArg { ty: .Slice, items: [1,1] },ViewArg { ty: .U32, word: 1 }]
     for image in [p.clone(),q.clone()] {
         let result = observe_library(image,trace(image)?,args)?
-        assert result is .Fault { kind: .Some(.RequiresViolation), caller: .Some(Site { function: 0, origin: .Some(13) }) }
+        assert result is .Fault { kind: .Some(.RequiresViolation), caller: .Some(Site { function: 0, origin: .Some(0) }) }
         let e = encode(image.key,.Structured("[[1,1],1]"))
         let v = replay_counter(image,e.view_of())?
         assert v.trap == "requires_violation" && v.requires_at is .Some && v.at.function == image.target
