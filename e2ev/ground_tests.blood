@@ -5,7 +5,7 @@
 namespace e2ev
 
 struct Trial {
-    dir: str, symbol: str, web: bool, names: Vec<str> = []
+    dir: str, symbol: str, web: bool, safety: bool, names: Vec<str> = []
     checked: u64 = 0, rejected: u64 = 0
     route: str = "llvm"
 }
@@ -49,7 +49,7 @@ priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
     sources.push(if example is "prime" | "border" | "xor_order" { "$symbol.blood" } else { "$example.blood" })
     let header = "$profile-v1\ncompose\n$package:$package.$symbol\n$symbol\n$widths\nllvm\n$mode\n"
     for file in sources { header.push("$file\n") }
-    let t = Trial { dir: dir.clone(), symbol: symbol.clone(), web }
+    let t = Trial { dir: dir.clone(), symbol: symbol.clone(), web, safety }
     std.sys.Fs.make_dir_all("$dir/pin")?
     std.sys.Fs.make_dir_all("$dir/bundle")?
     t.add("selection",header)?
@@ -89,32 +89,113 @@ priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
     t
 }
 
-priv fn Trial.agree(mut t: Trial, cached: bool, index: bool, checked: bool)
+priv fn lean_replay() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("${test_root()}/lean/.lake/build/bin/oath-replay")?
+}
+
+priv fn blood_replay() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath-e2ev")?
+}
+
+priv fn receipt(exe: str, args: Vec<str>, success: str, failure: str, checked: bool)
+    needs { std.sys.Process } fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(exe)
+    cmd.args = args.clone()
+    cmd.env = .Some(["PATH=/nonexistent"])
+    cmd.timeout_ns = 120000000000
+    let out = std.sys.Process.run_status(cmd)?
+    let ok = if checked {
+        (out.status is .Code { code: 0 }) && out.stdout == "CHECKED $success\n" && out.stderr == ""
+    } else {
+        (out.status is .Code { code: 1 }) && out.stdout == "" && out.stderr.len() <= 1024 &&
+            out.stderr.starts_with("REJECTED ($failure): ") && out.stderr.ends_with("\n")
+    }
+    if !ok { let _ = dbg((exe.clone(),args.clone(),checked,out)); assert false }
+}
+
+// Full builds retain their source, lock, edit, installation and sidecar
+// checks in Blood. Lean shares the safety profile. For reference builds
+// it checks the exact target separately with a native statement below.
+priv fn Trial.publication(mut t: Trial, cached: bool, index: bool, checked: bool)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
 {
-    let lean = std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("${test_root()}/lean/.lake/build/bin/oath-replay")?
-    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath-e2ev")?
-    assert lean != blood
     let profile = if t.web { "wasm-ground" } else { "native-ground" }
     let mode = if cached { "cached" } else { "fresh" }
-    for exe in [lean,blood] {
-        let cmd = std.sys.command(exe)
-        cmd.args = ["--$profile","${t.dir}/pin","${t.dir}/bundle"]
-        if cached { cmd.args.push("--cached") }
-        if index { cmd.args.push("--sidecar"); cmd.args.push("${t.dir}/index") }
-        cmd.env = .Some(["PATH="])
-        cmd.timeout_ns = 120000000000
-        let out = std.sys.Process.run_status(cmd)?
-        let ok = if checked {
-            (out.status is .Code { code: 0 }) && out.stdout == "CHECKED $profile ${t.symbol} ${t.route} $mode\n" &&
-                out.stderr == ""
-        } else {
-            (out.status is .Code { code: 1 }) && out.stdout == "" && out.stderr.len() <= 1024 &&
-                out.stderr.starts_with("REJECTED ($profile): ") && out.stderr.ends_with("\n")
-        }
-        if !ok { let _ = dbg((exe.clone(),t.symbol.clone(),out)); assert false }
+    let args: Vec<str> = ["--$profile","${t.dir}/pin","${t.dir}/bundle"]
+    if cached { args.push("--cached") }
+    if index { args.push("--sidecar"); args.push("${t.dir}/index") }
+    let success = "$profile ${t.symbol} ${t.route} $mode"
+    let blood = blood_replay()?
+    receipt(blood,args,success,profile,checked)?
+    if t.safety {
+        let lean = lean_replay()?
+        assert lean != blood
+        receipt(lean,args,success,profile,checked)?
     }
     if checked { t.checked += 1 } else { t.rejected += 1 }
+}
+
+// Both checkers read the same four pin files and two delivered files
+// for LLVM. Blood checks structural images through its full build and
+// direct comparison; Lean selects that ABI with --structural.
+priv fn native_target(dir: str, web: bool, symbol: str, structural: bool, cached: bool, checked: bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
+{
+    let lean = lean_replay()?
+    let blood = blood_replay()?
+    assert lean != blood
+    let target = if web { "Wasm32" } else { "x86-64" }
+    let route = if structural { "structural" } else { "llvm" }
+    let mode = if cached { "cached" } else { "fresh" }
+    let args: Vec<str> = [if web { "--native-wasm" } else { "--native-x64" },"$dir/pin","$dir/bundle"]
+    if structural { args.push("--structural") }
+    if cached { args.push("--cached") }
+    receipt(lean,args,"native $target $symbol $route $mode","native replay",checked)?
+    if !structural {
+        let profile = if web { "wasm-ground" } else { "native-ground" }
+        args[0] = "--$profile"
+        args.push("--oks1")
+        receipt(blood,args,"$profile $symbol llvm $mode",profile,checked)?
+    }
+}
+
+priv fn native_pair(t: Trial, bir: [u8], image: [u8], changed: [u8])
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Refusal }
+{
+    let dir = "${t.dir}/native"
+    let structural = t.route == "structural"
+    let p = ground_pin(t.web,false,t.symbol,bir,image)?
+    let proof = ground_evidence(p,false)?
+    write_native(dir,p,image,proof)?
+    for cached in [false,true] { native_target(dir,t.web,t.symbol,structural,cached,true)? }
+    for path in ["pin/statements.oks","pin/optimized.bir","pin/entry.sha256","bundle/proof.okp"] {
+        let bytes = std.sys.Fs.read("$dir/$path")?
+        std.sys.Fs.write_atomic("$dir/$path",replace_byte(bytes,0,bytes[0]^1))?
+        native_target(dir,t.web,t.symbol,structural,true,false)?
+        std.sys.Fs.write_atomic("$dir/$path",bytes)?
+    }
+    write_native(dir,p,changed,proof)?
+    native_target(dir,t.web,t.symbol,structural,true,false)?
+    // Even a closed proof over a newly pinned bad image must fail translation.
+    let other = ground_pin(t.web,false,t.symbol,bir,changed)?
+    write_native(dir,other,changed,ground_evidence(other,false)?)?
+    native_target(dir,t.web,t.symbol,structural,false,false)?
+}
+
+priv fn Trial.safety_plan(t: Trial, checked: bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal }
+{
+    let bir = "${t.dir}/pin/original.bir"
+    let s = decode_bir(std.sys.Fs.read(bir)?)?
+    let entry = "example.${t.symbol}"
+    let guards = bind_word(s,"example",entry,std.sys.Fs.read_text("${t.dir}/pin/source.1")?)?
+    assert guards.checked.len() == 0
+    let sites = ["0.0.$pc" for pc in guards.inferred]
+    let args: Vec<str> = ["--safety-plan",bir.clone(),"${t.dir}/bundle/safety.plan","--entry","example:$entry",
+                          "--edited","${t.dir}/pin/edited.bir"]
+    args.append_move(sites.clone())
+    receipt(lean_replay()?,args,"safety plan $bir: ${std.text.join(sites,", ")}","safety plan",checked)?
 }
 
 priv fn Trial.changed_entry(mut t: Trial, bir: [u8], data: [u8], offset: u64)
@@ -126,7 +207,7 @@ priv fn Trial.changed_entry(mut t: Trial, bir: [u8], data: [u8], offset: u64)
     let file = if t.web { "entry.wasm" } else { "entry.so" }
     t.write(file,changed)?
     t.measure()?
-    t.agree(true,false,false)?
+    t.publication(true,false,false)?
     t.write(file,data)?
     t.measure()?
 }
@@ -138,8 +219,8 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal }
 {
     let t = trial(root,example,ext,data)?
-    t.agree(false,false,false)?
-    t.agree(true,false,false)?
+    t.publication(false,false,false)?
+    t.publication(true,false,false)?
     let offset = if t.web {
         let w = decode_wasm(data,t.symbol)?
         let ops = w.functions[w.entry].ops
@@ -172,15 +253,16 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
         t.write("entry.$ext",image)?
         t.measure()?
         let supported = example is "varint_len" | "ilog" | "frame_samples"
-        t.agree(false,false,supported)?
-        t.agree(true,false,supported)?
+        t.publication(false,false,supported)?
+        t.publication(true,false,supported)?
         let at = if t.web { image.len()-8 } else { 0x2020u64 }
         let changed = replace_byte(image,at,image[at]^1)
         let refusal = validate(bir,changed,export,route)
         assert refusal.verdict == .REFUSED && refusal.offset == at
+        native_pair(t,bir,image,changed)?
         t.write("entry.$ext",changed)?
         t.measure()?
-        t.agree(true,false,false)?
+        t.publication(true,false,false)?
         t.write("entry.$ext",image)?
         t.measure()?
         if supported { assert t.checked == 2 && t.rejected == 4 }
@@ -191,12 +273,12 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
                 "12256:4\n12260:1\n12261:5\n12266:1\n12267:5\n12272:2\n12274:2\n12276:3\n12279:4\n12283:1\n12284:4\n"
             }
             std.sys.Fs.write_atomic("${t.dir}/index",std.bytes.of_str(index))?
-            t.agree(true,true,true)?
+            t.publication(true,true,true)?
             t.add("declined.$ext",data)?
             t.measure()?
-            t.agree(false,true,true)?
+            t.publication(false,true,true)?
             std.sys.Fs.write_atomic("${t.dir}/index",std.bytes.of_str("1:2:1\n"))?
-            t.agree(true,true,false)?
+            t.publication(true,true,false)?
         }
     }
 }
@@ -210,7 +292,7 @@ priv fn reference_controls(mut t: Trial, ext: str)
         assert pos < data.len()
         t.write(name,replace_byte(data,pos,if name == "source.1" { 38u8 } else { data[pos]^1 }))?
         t.measure()?
-        t.agree(true,false,false)?
+        t.publication(true,false,false)?
         t.write(name,data)?
     }
     t.measure()?
@@ -220,10 +302,10 @@ priv fn reference_controls(mut t: Trial, ext: str)
         let path = "${t.dir}/bundle/$name"
         let data = std.sys.Fs.read(path)?
         std.sys.Fs.write_atomic(path,replace_byte(data,0,data[0]^1))?
-        t.agree(true,false,false)?
+        t.publication(true,false,false)?
         std.sys.Fs.write_atomic(path,data)?
     }
-    t.agree(true,false,true)?
+    t.publication(true,false,true)?
     assert t.checked == 3 && t.rejected == (if t.web { 13 } else { 12 })
 }
 
@@ -251,15 +333,15 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
             let ordinary = std.sys.Fs.read("$pair/optimized.so")?
             assert validate_x64(bir,ordinary,t.symbol).verdict == .VALIDATED
             t.write("entry.so",ordinary)?
-            t.agree(false,false,false)?
+            t.publication(false,false,false)?
             t.write("entry.so",data)?
         }
         // The native mask became MOVZX, the original XOR order changed,
         // and Wasm lacks a checked left-shift source rule. Check the
         // actual translated operation separately on every path.
         let valid = if t.web { example == "run_start" } else { example == "xorshift_next" }
-        t.agree(false,false,valid)?
-        t.agree(true,false,valid)?
+        t.publication(false,false,valid)?
+        t.publication(true,false,valid)?
         let at = if t.web {
             let w = decode_wasm(data,t.symbol)?
             w.functions[w.entry].ops[1].at+1
@@ -272,15 +354,17 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
             rejected += t.rejected
             continue
         }
+        native_pair(t,bir,data,replace_byte(data,at,data[at]^1))?
+        t.safety_plan(true)?
         let selection = std.sys.Fs.read_text("$dir/pin/selection")?
         for stage in ["scalar","control","numeric","aggregate"] {
             t.write("selection",selection.replace("compose",stage))?
             t.measure()?
-            t.agree(false,false,t.web || stage != "aggregate")?
+            t.publication(false,false,t.web || stage != "aggregate")?
         }
         t.write("selection",selection.replace("$example.blood","sub/package.blood"))?
         t.measure()?
-        t.agree(false,false,false)?
+        t.publication(false,false,false)?
         t.write("selection",selection)?
         t.measure()?
         let index = ""
@@ -295,9 +379,9 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
             }
         }
         std.sys.Fs.write_atomic("$dir/index",std.bytes.of_str(index))?
-        t.agree(true,true,true)?
+        t.publication(true,true,true)?
         std.sys.Fs.write_atomic("$dir/index",std.bytes.of_str("0:0:0\n"))?
-        t.agree(true,true,false)?
+        t.publication(true,true,false)?
         for name in ["selection","source.1","installation","edited.bir","optimized.bir"] {
             let before = std.sys.Fs.read("$dir/pin/$name")?
             let pos = if name == "source.1" {
@@ -307,7 +391,7 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
             let value = if name == "source.1" { if t.web { 124u8 } else { 38u8 } } else { before[pos]^1 }
             t.write(name,replace_byte(before,pos,value))?
             t.measure()?
-            t.agree(true,false,false)?
+            t.publication(true,false,false)?
             t.write(name,before)?
         }
         t.measure()?
@@ -317,11 +401,12 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
             let path = "$dir/bundle/$name"
             let before = std.sys.Fs.read(path)?
             std.sys.Fs.write_atomic(path,replace_byte(before,0,before[0]^1))?
-            t.agree(true,false,false)?
+            t.publication(true,false,false)?
+            if name == "safety.plan" { t.safety_plan(false)? }
             std.sys.Fs.write_atomic(path,before)?
         }
         std.sys.Fs.write_atomic("$dir/bundle/extra",data)?
-        t.agree(false,false,false)?
+        t.publication(false,false,false)?
         checked += t.checked
         rejected += t.rejected
     }
