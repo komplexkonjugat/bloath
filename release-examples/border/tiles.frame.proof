@@ -1,7 +1,6 @@
 import spec
 import order
 import loops
-import edges
-import frame
+import runs
 
-attach entry { finish by frame.equal_runs; }
+attach entry { finish by runs.equal_runs; }

@@ -1,0 +1,4 @@
+lemma entry(slot,inner,n) requires h: logic.Holds(spec.D(slot,n));
+ensures runs.frame(slot,n) == run.returned(areas.perimeter(slot,n));
+
+lemma live(slot,inner) ensures run.Admitted(spec.D(slot,runs.five),runs.frame(slot,runs.five));
