@@ -31,5 +31,17 @@ name = "oath-replay-gate"
 root = "Checks.NativeReplayGate"
 
 [[lean_exe]]
+name = "oath-expressiveness-gate"
+root = "Checks.ExpressivenessGate"
+
+[[lean_exe]]
+name = "oath-scalar-gate"
+root = "Checks.ScalarAdequacyGate"
+
+[[lean_exe]]
+name = "oath-loops-gate"
+root = "Checks.LoopsAdequacyGate"
+
+[[lean_exe]]
 name = "oath-inventory"
 root = "Inventory"

@@ -80,11 +80,12 @@ private def check (modules names : Array String) (mode := "constructive") : IO U
   IO.FS.writeFile path data.stdout
   -- nanoda verifies the dependency closure, including all imported proof
   -- bodies. Request every root explicitly: missing declarations are fatal.
+  let threads := ((← IO.getEnv "OATH_NANODA_THREADS").bind String.toNat?).getD 1
   let settings := fun (exportPath : System.FilePath) (targets : Array String) => Json.mkObj [
     ("export_file_path",toJson exportPath.toString),
     ("permitted_axioms",toJson ["propext","Quot.sound"]),
     ("unpermitted_axiom_hard_error",true),
-    ("num_threads",1), ("stack_size_bytes",268435456),
+    ("num_threads",toJson (max 1 (min threads 16))), ("stack_size_bytes",268435456),
     ("nat_extension",true), ("string_extension",true),
     ("pp_declars",toJson targets), ("pp_to_stdout",true), ("print_success_message",true)]
   IO.FS.writeFile config (settings path names).compress

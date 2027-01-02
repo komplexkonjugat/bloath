@@ -1,13 +1,19 @@
 /// From a fresh checkout: blood run integration/verify.blood
 /// The first build installs the pinned Blood sources for the rest of the run.
 /// After bootstrap: blood run integration/verify.blood -- --fast
-/// After a shared --dist build, CI runs --unit, --integration and --bench in parallel.
+/// CI runs the stock unit suites first and shares one release build with the other phases.
 namespace verify
 
 @derive(Copy)
-enum Phase { Full, Fast, Unit, Integration, Bench }
+enum Phase {
+    Full, Fast, Unit, UnitCore, UnitMath, UnitOath, Integration,
+    Bench, BenchHeavy, BenchLight, BenchReplay, BenchReplayDev
+}
 
-const UNIT_MIN: u64 = 626
+const UNIT_CORE_MIN: u64 = 318
+const UNIT_MATH_MIN: u64 = 86
+const UNIT_OATH_MIN: u64 = 222
+const UNIT_MIN: u64 = UNIT_CORE_MIN + UNIT_MATH_MIN + UNIT_OATH_MIN
 const INTEGRATION_MIN: u64 = 85
 
 fn parse_phase(options: Vec<str>) -> Option<Phase> {
@@ -16,8 +22,15 @@ fn parse_phase(options: Vec<str>) -> Option<Phase> {
     match options[0] {
         "--fast" => .Some(.Fast)
         "--unit" => .Some(.Unit)
+        "--unit-core" => .Some(.UnitCore)
+        "--unit-math" => .Some(.UnitMath)
+        "--unit-oath" => .Some(.UnitOath)
         "--integration" => .Some(.Integration)
         "--bench" => .Some(.Bench)
+        "--bench-heavy" => .Some(.BenchHeavy)
+        "--bench-light" => .Some(.BenchLight)
+        "--bench-replay" => .Some(.BenchReplay)
+        "--bench-replay-dev" => .Some(.BenchReplayDev)
         _ => .None
     }
 }
@@ -39,14 +52,21 @@ fn summary(action: str, json: str, phase: Phase = .Full, pure: bool = false) -> 
     let engine = requested.as_str() ?? return .None
     if engine != action { return .None }
     let minimum = if pure {
-        if !(phase is .Full | .Unit) || !(engine is "vm" | "native") { return .None }
+        if !(phase is .Full | .Unit | .UnitCore) || !(engine is "vm" | "native") { return .None }
         9u64
-    } else if engine == "vm" && phase is .Full | .Unit { 111u64 }
-    else if engine == "release" && phase is .Full | .Unit {
+    } else if engine == "vm" && phase is .Full | .Unit | .UnitCore { 111u64 }
+    else if engine == "release" {
         // Blood reports optimized native tests as the release engine.
         let release = r.get("release") ?? return .None
         if release.as_bool() != .Some(true) { return .None }
-        if phase is .Full { UNIT_MIN + INTEGRATION_MIN } else { UNIT_MIN }
+        match phase {
+            .Full => UNIT_MIN + INTEGRATION_MIN
+            .Unit => UNIT_MIN
+            .UnitCore => UNIT_CORE_MIN
+            .UnitMath => UNIT_MATH_MIN
+            .UnitOath => UNIT_OATH_MIN
+            _ => return .None
+        }
     } else if engine == "native" && phase is .Integration { INTEGRATION_MIN }
     else if engine == "native" && phase is .Fast { 25u64 }
     else {
@@ -66,36 +86,50 @@ fn summary(action: str, json: str, phase: Phase = .Full, pure: bool = false) -> 
 fn commands(phase: Phase) -> Vec<Vec<str>> {
     let steps: Vec<Vec<str>> = [["--version"]]
     if phase is .Full { steps.push(["run","integration/build.blood","--","--dist"]) }
-    if phase is .Full || phase is .Fast || phase is .Unit {
+    if phase is .Full | .Fast | .Unit | .UnitOath {
         steps.push(["lint","kernel","declarative","math","proofcli","prover","oath","integration","e2ev","--all-errors","--json"])
     }
     if phase is .Fast {
         steps.push(["test","kernel/tests/check_tests.blood","kernel/tests/codec_tests.blood","declarative/parser_tests.blood",
                     "oath/build_tests.blood","integration/verify_tests.blood","--engine","native","--timeout","60","--all-errors","--json"])
     }
-    if phase is .Full || phase is .Unit {
+    if phase is .Full | .Unit | .UnitCore {
         steps.push(["test","kernel","prover","--engine","vm","--timeout","120","--all-errors","--json"])
         steps.push(["test","e2ev","--tag","pure","--engine","vm","--timeout","120","--all-errors","--json"])
-        let native: Vec<str> = ["test","kernel","declarative","math","proofcli","prover","oath"]
+    }
+    if phase is .Full | .Unit | .UnitCore | .UnitMath | .UnitOath {
+        let native: Vec<str> = match phase {
+            .UnitCore => ["test","kernel","declarative","proofcli","prover"]
+            .UnitMath => ["test","math"]
+            .UnitOath => ["test","oath"]
+            _ => ["test","kernel","declarative","math","proofcli","prover","oath"]
+        }
         if phase is .Full { native.push("integration") }
         // Optimize the single-module math closures using the shipped profile.
         native.append_move(["--engine","native","--release","--timeout","240","--all-errors","--json"])
         steps.push(move native)
+    }
+    if phase is .Full | .Unit | .UnitCore {
         steps.push(["test","e2ev","--tag","pure","--engine","native","--timeout","120","--all-errors","--json"])
     }
     if phase is .Integration {
         steps.push(["test","integration","--engine","native","--timeout","240","--all-errors","--json"])
     }
-    if phase is .Full || phase is .Bench {
-        steps.push(["run","integration/bench.blood"])
+    if phase is .Full | .Bench { steps.push(["run","integration/bench.blood"]) }
+    if phase is .BenchHeavy | .BenchLight {
+        let group = if phase is .BenchHeavy { "heavy" } else { "light" }
+        steps.push(["run","integration/bench.blood","--","--group",group])
+    }
+    if phase is .Full | .Bench | .BenchReplay {
         steps.push(["run","integration/replay.blood"])
     }
+    if phase is .BenchReplayDev { steps.push(["run","integration/replay.blood","--","--bootstrap-proofs"]) }
     steps
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let phase = parse_phase(std.os.args()) ?? {
-        std.sys.Stdio.write_err_bytes("usage: blood run integration/verify.blood [-- --fast|--unit|--integration|--bench]\n") ?? ()
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/verify.blood [-- --fast|--unit|--unit-core|--unit-math|--unit-oath|--integration|--bench|--bench-heavy|--bench-light|--bench-replay|--bench-replay-dev]\n") ?? ()
         return 2
     }
     let env = ["$key=$value" for (key,value) in std.sys.Env.vars()

@@ -31,6 +31,61 @@ test "verification phases preserve the local commands and split one distribution
     assert bench[1].contains("integration/bench.blood") && bench[2].contains("integration/replay.blood")
 }
 
+test "stock unit shards need no compiler workspace and oath retains all lint checks" {
+    assert parse_phase(["--unit-core"]) is .Some(.UnitCore)
+    assert parse_phase(["--unit-math"]) is .Some(.UnitMath)
+    assert parse_phase(["--unit-oath"]) is .Some(.UnitOath)
+    let unit = commands(.Unit)
+    let core = commands(.UnitCore)
+    let math = commands(.UnitMath)
+    let oath = commands(.UnitOath)
+    let flags = "--engine native --release --timeout 240 --all-errors --json"
+    assert core.len() == 5 && core[1] == unit[2] && core[2] == unit[3] && core[4] == unit[5]
+    assert std.text.join(core[3]," ") == "test kernel declarative proofcli prover $flags"
+    assert math.len() == 2 && std.text.join(math[1]," ") == "test math $flags"
+    assert oath.len() == 3 && oath[1] == unit[1] && std.text.join(oath[2]," ") == "test oath $flags"
+}
+
+test "only the dev replay phase requests temporary proofs" {
+    assert parse_phase(["--bench-heavy"]) is .Some(.BenchHeavy)
+    assert parse_phase(["--bench-light"]) is .Some(.BenchLight)
+    assert parse_phase(["--bench-replay"]) is .Some(.BenchReplay)
+    assert parse_phase(["--bench-replay-dev"]) is .Some(.BenchReplayDev)
+    assert parse_phase(["--bench-replay","--bootstrap-proofs"]) is .None
+    for (phase,group) in [(Phase.BenchHeavy,"heavy"),(Phase.BenchLight,"light")] {
+        let steps = commands(phase)
+        assert steps.len() == 2 && std.text.join(steps[1]," ") == "run integration/bench.blood -- --group $group"
+    }
+    let release = commands(.BenchReplay)
+    let dev = commands(.BenchReplayDev)
+    assert release.len() == 2 && release[1] == commands(.Bench)[2]
+    assert dev.len() == 2 && std.text.join(dev[1]," ") == "run integration/replay.blood -- --bootstrap-proofs"
+}
+
+test "split unit minima sum to the original floor and apply independently" {
+    assert UNIT_MIN == 626 && UNIT_MIN == UNIT_CORE_MIN + UNIT_MATH_MIN + UNIT_OATH_MIN
+    let vm = "{\"requested_engine\":\"vm\",\"picked\":111,\"executed\":111,\"passed\":111,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
+    assert summary("vm",vm,.UnitCore) is .Some
+    assert summary("vm",vm.replace("111","110"),.UnitCore) is .None
+    for engine in ["native","vm"] {
+        let pure = vm.replace("vm",engine).replace("111","9")
+        assert summary(engine,pure,.UnitCore,true) is .Some
+        assert summary(engine,pure.replace("9","8"),.UnitCore,true) is .None
+        assert summary(engine,pure,.UnitMath,true) is .None && summary(engine,pure,.UnitOath,true) is .None
+    }
+    let row = vm.replace("\"vm\"","\"release\",\"release\":true")
+    for (phase,n) in [(Phase.UnitCore,318u64),(Phase.UnitMath,86u64),(Phase.UnitOath,222u64)] {
+        let ok = row.replace("111","$n")
+        assert summary("release",ok,phase) is .Some
+        assert summary("release",row.replace("111","${n-1}"),phase) is .None
+        assert summary("release",ok.replace("true","false"),phase) is .None
+        assert summary("release",ok.replace("\"cached\":0","\"cached\":1"),phase) is .None
+    }
+    for phase in [Phase.BenchHeavy,Phase.BenchLight,Phase.BenchReplay,Phase.BenchReplayDev] {
+        assert summary("release",row.replace("111","626"),phase) is .None
+    }
+}
+
 test "verification requires clean lint and actual uncached tests" {
     let clean = "{\"count\":0,\"errors\":0,\"warnings\":0,\"advice\":0,\"findings\":[]}"
     assert summary("lint",clean) is .Some

@@ -1,9 +1,17 @@
 name: Verify Bloath
 
 on:
+  push:
+    branches: [dev]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: >-
+    ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'verify-dev'
+        || format('verify-{0}-{1}', github.event_name, github.event.pull_request.number || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,12 +28,55 @@ env:
 
 jobs:
   changes:
+    permissions:
+      contents: read
+      actions: write
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
+      skip_dev: ${{ steps.priority.outputs.skip_dev }}
     steps:
+      # Use only the workflow API before checkout. Fork PRs have a read-only token.
+      - name: Give pull requests to main priority over dev pushes
+        id: priority
+        if: >-
+          github.event_name == 'push' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          runs="repos/$GH_REPO/actions/workflows/verify.yml/runs"
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            # Collect IDs before cancelling so pagination cannot skip a run.
+            for state in waiting queued in_progress; do
+              gh api --paginate "$runs?event=push&branch=dev&status=$state&per_page=100" \
+                --jq '.workflow_runs[] | select(.event == "push" and .head_branch == "dev") | .id'
+            done > "$RUNNER_TEMP/dev-runs"
+            sort -u "$RUNNER_TEMP/dev-runs" > "$RUNNER_TEMP/dev-ids"
+            while read -r rid; do
+              # A run can finish between the list and cancellation requests.
+              gh run cancel "$rid" ||
+                gh api "repos/$GH_REPO/actions/runs/$rid" | jq -e '.status == "completed"'
+            done < "$RUNNER_TEMP/dev-ids"
+          else
+            # This workflow only accepts PRs to main. Fork runs may have no PR metadata.
+            for state in queued in_progress; do
+              ids=$(gh api --paginate "$runs?event=pull_request&status=$state&per_page=100" \
+                --jq '.workflow_runs[] | select(.event == "pull_request") |
+                  select((.pull_requests | length) == 0 or any(.pull_requests[]; .base.ref == "main")) | .id')
+              if [[ -n $ids ]]; then
+                echo 'skip_dev=true' >> "$GITHUB_OUTPUT"
+                echo 'Skipping dev verification: a pull request to main has priority.' >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+            echo 'skip_dev=false' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: github.event_name == 'pull_request'
         with:
           persist-credentials: false
           # The PR merge commit and its parents include the tested base.
@@ -79,9 +130,11 @@ jobs:
           done
           echo 'docs_only=true' >> "$GITHUB_OUTPUT"
 
-  build-dist:
+  build-bin:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true'
+    if: &run-ci >-
+      (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') &&
+      (github.event_name != 'push' || needs.changes.outputs.skip_dev != 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     outputs:
@@ -91,17 +144,57 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+        with:
+          profile: bin
+      - name: Build the release binaries and seal the standard library
+        run: blood run integration/build.blood -- --release
+      - name: Pack the installation and pinned compiler workspace
+        id: pack
+        run: |
+          tar -I 'zstd -T0 -1' -cf "$RUNNER_TEMP/bin.tar.zst" \
+            build/bin std compiler pkg/core pkg/binfmt pkg/diff pkg/verify
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/bin.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: build-bin
+          path: ${{ runner.temp }}/bin.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  build-dist:
+    needs: [changes, build-bin]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - &download-bin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-bin
+          path: ${{ runner.temp }}
+      - &unpack-bin
+        name: Verify and restore the release binaries and compiler workspace
+        env:
+          BIN_SHA256: ${{ needs.build-bin.outputs.sha256 }}
+        run: |
+          echo "$BIN_SHA256  $RUNNER_TEMP/bin.tar.zst" | sha256sum -c -
+          tar --zstd -xpf "$RUNNER_TEMP/bin.tar.zst"
       - name: Read the release version
         run: |
           VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*)?)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}(\.[1-9][0-9]*)?$ ]]
           echo "OATH_ARCHIVE=bloath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/setup-blood
-        with:
-          profile: dist
-      - name: Build the release distribution and replay the proof corpus
-        run: blood run integration/build.blood -- --dist
+      - name: Package the shared build and replay the proof corpus
+        run: OATH_BUILD_JOBS=4 blood run integration/build.blood -- --dist-from-bin
       - name: Verify the pure-Blood archive and all three proof manifests
         run: |
           cd build
@@ -115,14 +208,11 @@ jobs:
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
           sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
-      # Tar preserves executable bits and the sealed store. Integration unpacks
-      # the release archive itself; Lean and replay use different proof paths.
-      - name: Pack the verified installation and patched workspace packages
+      - name: Pack the verified archive and extracted proofs
         id: pack
         run: |
           tar -I 'zstd -T0 -1' -cf "$RUNNER_TEMP/dist.tar.zst" \
-            build/bin build/bloath/proofs "build/$OATH_ARCHIVE" "build/$OATH_ARCHIVE.sha256" \
-            std compiler pkg/core pkg/binfmt pkg/diff pkg/verify
+            build/bloath/proofs "build/$OATH_ARCHIVE" "build/$OATH_ARCHIVE.sha256"
           echo "sha256=$(sha256sum "$RUNNER_TEMP/dist.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
@@ -132,63 +222,138 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  verify-unit:
-    needs: build-dist
+  verify-unit-core:
+    needs: changes
+    if: *run-ci
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - *checkout
       - uses: ./.github/actions/setup-blood
-      - &download
+      - name: Check stock packages with the VM and native engines
+        run: blood run integration/verify.blood -- --unit-core
+
+  verify-unit-math:
+    needs: changes
+    if: *run-ci
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - name: Check mathematical proofs with the release engine
+        run: blood run integration/verify.blood -- --unit-math
+
+  verify-unit-oath-lint:
+    needs: build-bin
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+        with:
+          restore-profile: bin
+      - *download-bin
+      - *unpack-bin
+      - name: Lint the workspace and test oath against the pinned compiler
+        run: blood run integration/verify.blood -- --unit-oath
+
+  verify-integration:
+    needs: &with-dist [changes, build-bin, build-dist]
+    # Override the default success() only for the intentional dev archive skip.
+    if: &ready-with-dist >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.build-bin.result == 'success' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
+            needs.changes.outputs.skip_dev != 'true' && needs.build-dist.result == 'skipped') ||
+           (github.event_name != 'push' && needs.build-dist.result == 'success')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *download-bin
+      - *unpack-bin
+      - &download-dist
+        if: needs.build-dist.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-dist
           path: ${{ runner.temp }}
-      - &unpack
-        name: Verify and restore the shared build
+      - &unpack-dist
+        name: Verify and restore the archive and installed proofs
+        if: needs.build-dist.result == 'success'
         env:
           DIST_SHA256: ${{ needs.build-dist.outputs.sha256 }}
         run: |
           echo "$DIST_SHA256  $RUNNER_TEMP/dist.tar.zst" | sha256sum -c -
           tar --zstd -xpf "$RUNNER_TEMP/dist.tar.zst"
-      - name: Lint and run VM and native unit suites
-        run: blood run integration/verify.blood -- --unit
-
-  verify-integration:
-    needs: build-dist
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    steps:
-      - *checkout
-      - uses: ./.github/actions/setup-blood
-      - *download
-      - *unpack
+          test ! -e build/bin/proofs
+          cp -R build/bloath/proofs build/bin/proofs
       - name: Run the native integration suite
         run: blood run integration/verify.blood -- --integration
 
-  verify-bench:
-    needs: build-dist
+  verify-bench-math-heavy:
+    needs: build-bin
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - *checkout
       - uses: ./.github/actions/setup-blood
-      - *download
-      - *unpack
-      - name: Run proof and replay benchmarks
-        run: blood run integration/verify.blood -- --bench
-      - name: Summarize proof and replay costs
-        run: |
-          cat build/bench.md >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-          cat build/replay.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Save benchmark observations
+      - *download-bin
+      - *unpack-bin
+      - run: blood run integration/verify.blood -- --bench-heavy
+      - &math-summary
+        name: Summarize proof costs
+        run: cat build/bench.md >> "$GITHUB_STEP_SUMMARY"
+      - &math-artifact
+        name: Save proof benchmark observations
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: proof-benchmarks
+          name: proof-benchmarks-${{ github.job }}
           path: |
             build/bench.md
             build/bench.jsonl
+          if-no-files-found: error
+
+  verify-bench-math-light:
+    needs: build-bin
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *download-bin
+      - *unpack-bin
+      - run: blood run integration/verify.blood -- --bench-light
+      - *math-summary
+      - *math-artifact
+
+  verify-bench-replay:
+    needs: *with-dist
+    if: *ready-with-dist
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *download-bin
+      - *unpack-bin
+      - *download-dist
+      - *unpack-dist
+      - name: Benchmark source Replay
+        run: |
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            blood run integration/verify.blood -- --bench-replay-dev
+          else
+            blood run integration/verify.blood -- --bench-replay
+          fi
+      - name: Summarize replay costs
+        run: cat build/replay.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save replay observations and goals
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: proof-benchmarks-replay
+          path: |
             build/replay.md
             build/replay.jsonl
             build/goals/
@@ -198,11 +363,11 @@ jobs:
   # deleting or renaming a module always invalidates its compiled imports.
   lean-build:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true'
+    if: *run-ci
     runs-on: ubuntu-26.04
     timeout-minutes: 60
-    env: &lean-env
-      LEAN_NUM_THREADS: "2"
+    env:
+      LEAN_NUM_THREADS: "4"
     outputs:
       artifact: ${{ steps.pack.outputs.artifact }}
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -223,10 +388,11 @@ jobs:
         with:
           path: lean/.lake/build
           key: lake-tree-linux-${{ runner.arch }}-${{ steps.source.outputs.tree }}
-      - name: Start clean unless the entire source tree matches
+          restore-keys: lake-tree-linux-${{ runner.arch }}-
+      - name: Prune deleted modules and stale Refusal products
         if: steps.lake.outputs.cache-hit != 'true'
         working-directory: lean
-        run: lake clean
+        run: lean --run Verify.lean --prune-lake
       - name: Build the full target list from Verify.lean
         working-directory: lean
         run: |
@@ -238,7 +404,11 @@ jobs:
             Checks.X64{Elf,Decode,Machine,Vector,ABI,Structural,Storage,Heap,Numeric,Shared} \
             Checks.X64{LLVM,Loops,Calls,Fallback,Replay} Checks.NativeWireTests \
             Checks.{Expressiveness,ScalarAdequacy,LoopsAdequacy}Gate \
+            oath-expressiveness-gate oath-scalar-gate oath-loops-gate \
             oath-replay-gate oath-replay oath-tests oath-inventory
+          .lake/build/bin/oath-tests --list-suites > "$RUNNER_TEMP/suites"
+          printf '%s\n' gates-wasm x64-source-fast source-agg-mem source-agg-vec source-compose safety-plans |
+            diff -u - "$RUNNER_TEMP/suites"
       - name: Pack the build before any Refusal kernel replay
         id: pack
         run: |
@@ -257,10 +427,11 @@ jobs:
   # The comparator builds its own disposable project from source.
   lean-comparator:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true'
+    if: *run-ci
     runs-on: ubuntu-26.04
     timeout-minutes: 60
-    env: *lean-env
+    env: &lean-env
+      LEAN_NUM_THREADS: "2"
     steps:
       - *checkout
       - *lean
@@ -289,7 +460,6 @@ jobs:
           path: ${{ runner.temp }}
       - &unpack-lean
         name: Verify and restore the exact Lean build
-        id: restore-lean
         env:
           LEAN_SHA256: ${{ needs.lean-build.outputs.sha256 }}
         run: |
@@ -302,11 +472,19 @@ jobs:
           lake env lean -DwarningAsError=true Checks/OperationalImports.lean
           lake env lean -DwarningAsError=true -M 4096 Audit.lean
           for gate in ExpressivenessGate ScalarAdequacyGate LoopsAdequacyGate; do
-            lake env lean -DwarningAsError=true --run "Checks/$gate.lean"
+            lake env lean -DwarningAsError=true "Checks/$gate.lean"
           done
+          pids=()
+          for gate in expressiveness scalar loops; do
+            ".lake/build/bin/oath-$gate-gate" &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"
 
   lean-external-nanoda:
-    needs: [lean-build, build-dist]
+    needs: [lean-build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env: *lean-env
@@ -315,8 +493,6 @@ jobs:
       - *lean
       - *download-lean
       - *unpack-lean
-      - *download
-      - *unpack
       # External.lean exports Refusal alongside the universal theorems.
       - name: Replay Refusal in a fresh process below 3.5 GiB peak RSS
         working-directory: lean
@@ -332,10 +508,10 @@ jobs:
           (( 10#$peak > 0 && 10#$peak < 3670016 ))
       - name: Check the theorem inventory and dependency closure with nanoda
         working-directory: lean
-        run: OATH_PROOFS=../build/bloath/proofs lean -DwarningAsError=true --run External.lean
+        run: OATH_NANODA_THREADS=4 lean -DwarningAsError=true --run External.lean
 
-  lean-replay-and-tests:
-    needs: [lean-build, build-dist]
+  lean-test-gates-wasm:
+    needs: [lean-build, build-bin]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env: *lean-env
@@ -343,77 +519,176 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup-blood
       - *lean
-      - *download
-      - *unpack
+      - *download-bin
+      - *unpack-bin
       - *download-lean
       - *unpack-lean
-      - name: Run standalone tests, live Blood vectors and oath-replay-gate
+      - name: Check kernel gates, live Blood vectors and Wasm
         working-directory: lean
-        run: .lake/build/bin/oath-tests ../build/bloath/proofs ../build/bin/bloath
-      # Once both builds are ready, report each independent failure.
-      - name: Check and replay varint_len
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        env: {PACKAGE: varint_len}
-        run: &replay-ecosystem |
+        run: .lake/build/bin/oath-tests --suite gates-wasm ../build/bloath/proofs ../build/bin/bloath
+
+  lean-test-x64-source:
+    needs: [lean-build, build-bin]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *lean
+      - *download-bin
+      - *unpack-bin
+      - *download-lean
+      - *unpack-lean
+      - name: Check x86-64, source evaluation and acceptance
+        working-directory: lean
+        run: .lake/build/bin/oath-tests --suite x64-source-fast ../build/bloath/proofs ../build/bin/bloath
+
+  lean-test-source-agg:
+    needs: [lean-build, build-bin]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *lean
+      - *download-bin
+      - *unpack-bin
+      - *download-lean
+      - *unpack-lean
+      - name: Check memory and aggregate lowerings
+        working-directory: lean
+        env: {FIRST: source-agg-mem, SECOND: source-agg-vec}
+        run: &paired-suites |
           set -euo pipefail
-          src=release-examples/ecosystem/$PACKAGE
-          out=build/$PACKAGE
-          name=example.$PACKAGE
-          if [[ $PACKAGE == varint_len ]]; then name=example.pb_varint_len; fi
-          pin=$(jq -er --arg name "$name" '
-            .entries | select(length == 1 and .[0].function == $name) |
-            .[0].signature.oath_hash' "$src/oath.lock")
-          opts=(--expect-oath "$pin" --budget 0 --json)
+          pids=()
+          for suite in "$FIRST" "$SECOND"; do
+            BLOOD_DB="$RUNNER_TEMP/$suite-db" BLOOD_CACHE_DIR="$RUNNER_TEMP/$suite-cache" \
+              .lake/build/bin/oath-tests --suite "$suite" ../build/bloath/proofs ../build/bin/bloath \
+              > "$RUNNER_TEMP/$suite.log" 2>&1 &
+            pids+=("$!")
+          done
           failed=0
-          fail() { echo "::error::$PACKAGE: $* failed"; failed=1; }
-          proved() {
-            jq -e --arg name "$name" --arg pin "$pin" '
-              .targets | length == 1 and (.[0] | .name == $name and .mode == "reference" and
-                .pinned == true and .oath_hash == $pin and .verdict == "PROVED" and
-                .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
-          }
-
-          # Recompute the reference signature without rewriting the consumer's lock.
-          build/bin/bloath pin "$src/reference.blood" --witness 0 --hash-only --json |
-            jq -e --slurpfile lock "$src/oath.lock" '. == $lock[0].entries[0].signature' || fail pin
-          build/bin/bloath check "$src" "${opts[@]}" | proved || fail check
-          for ext in oks okp okc; do
-            build/bin/bloath prove "$src" --out "$out.$ext" "${opts[@]}" | proved || fail prove "$ext"
-          done
-          for ext in okp okc; do
-            build/bin/bloath replay "$src" "$out.$ext" "${opts[@]}" | proved || fail replay "$ext"
-          done
-          env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --okp1 "$out.oks" "$out.okp" || fail "Lean OKP1"
-          env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --okc1 "$out.oks" "$out.okc" || fail "Lean OKC1"
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          cat "$RUNNER_TEMP/$FIRST.log" "$RUNNER_TEMP/$SECOND.log"
           exit "$failed"
-      - name: Check and replay slots_of
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        env: {PACKAGE: slots_of}
-        run: *replay-ecosystem
-      - name: Check and replay frame_samples
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        env: {PACKAGE: frame_samples}
-        run: *replay-ecosystem
-      - name: Check and replay value_size
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        env: {PACKAGE: value_size}
-        run: *replay-ecosystem
-      - name: Check and replay ilog
-        if: ${{ !cancelled() && steps.restore-lean.outcome == 'success' }}
-        env: {PACKAGE: ilog}
-        run: *replay-ecosystem
 
-  # Keep the existing required status. Only a successful docs-only
-  # classification may skip certification, even if a prerequisite failed.
+  lean-test-compose-safety:
+    needs: [lean-build, build-bin]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *lean
+      - *download-bin
+      - *unpack-bin
+      - *download-lean
+      - *unpack-lean
+      - name: Check source composition and safety plans
+        working-directory: lean
+        env: {FIRST: source-compose, SECOND: safety-plans}
+        run: *paired-suites
+
+  lean-eco-replay:
+    needs: [lean-build, build-bin]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env: *lean-env
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup-blood
+      - *lean
+      - *download-bin
+      - *unpack-bin
+      - *download-lean
+      - *unpack-lean
+      - name: Check and replay five ecosystem packages offline
+        run: |
+          set -euo pipefail
+          replay() (
+            package=$1
+            src=release-examples/ecosystem/$package
+            dir="$RUNNER_TEMP/$package"
+            mkdir "$dir" || exit 1
+            export BLOOD_DB="$dir/db" BLOOD_CACHE_DIR="$dir/cache" TMPDIR="$dir"
+            out="$dir/$package"
+            name=example.$package
+            if [[ $package == varint_len ]]; then name=example.pb_varint_len; fi
+            pin=$(jq -er --arg name "$name" '
+              .entries | select(length == 1 and .[0].function == $name) |
+              .[0].signature.oath_hash' "$src/oath.lock") || exit 1
+            opts=(--expect-oath "$pin" --budget 0 --json)
+            failed=0
+            fail() { echo "::error::$package: $* failed"; failed=1; }
+            proved() {
+              jq -e --arg name "$name" --arg pin "$pin" '
+                .targets | length == 1 and (.[0] | .name == $name and .mode == "reference" and
+                  .pinned == true and .oath_hash == $pin and .verdict == "PROVED" and
+                  .goals_total > 0 and .goals_proved == .goals_total and .residual == [])'
+            }
+
+            # Recompute the reference signature without rewriting the consumer's lock.
+            build/bin/bloath pin "$src/reference.blood" --witness 0 --hash-only --json |
+              jq -e --slurpfile lock "$src/oath.lock" '. == $lock[0].entries[0].signature' || fail pin
+            build/bin/bloath check "$src" "${opts[@]}" | proved || fail check
+            for ext in oks okp okc; do
+              build/bin/bloath prove "$src" --out "$out.$ext" "${opts[@]}" | proved || fail prove "$ext"
+            done
+            for ext in okp okc; do
+              build/bin/bloath replay "$src" "$out.$ext" "${opts[@]}" | proved || fail replay "$ext"
+            done
+            env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+              --okp1 "$out.oks" "$out.okp" || fail "Lean OKP1"
+            env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+              --okc1 "$out.oks" "$out.okc" || fail "Lean OKC1"
+            exit "$failed"
+          )
+          group() {
+            local rc=0 package
+            for package in "$@"; do replay "$package" || rc=1; done
+            return "$rc"
+          }
+          group slots_of > "$RUNNER_TEMP/slots.log" 2>&1 &
+          slots=$!
+          group ilog varint_len frame_samples value_size > "$RUNNER_TEMP/others.log" 2>&1 &
+          others=$!
+          failed=0
+          wait "$slots" || failed=1
+          wait "$others" || failed=1
+          cat "$RUNNER_TEMP/slots.log" "$RUNNER_TEMP/others.log"
+          exit "$failed"
+
+  # A failed classification must reach both gates. Only a successful
+  # docs-only PR or a dev run yielding to a PR can skip them.
   lean-certify:
-    needs: [changes, build-dist, lean-build, lean-comparator, lean-audit, lean-external-nanoda, lean-replay-and-tests]
-    if: always() && (needs.changes.result != 'success' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs_only != 'true')
+    needs: [changes, build-dist, lean-build, lean-comparator, lean-audit, lean-external-nanoda,
+            lean-test-gates-wasm, lean-test-x64-source, lean-test-source-agg, lean-test-compose-safety, lean-eco-replay]
+    if: &require-results >-
+      always() && (needs.changes.result != 'success' ||
+        ((github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true') &&
+         (github.event_name != 'push' || needs.changes.outputs.skip_dev != 'true')))
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    steps:
-      - name: Require every certification job to succeed
+    steps: &check-results
+      - name: Require every prerequisite and account for the dev archive skip
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq -e 'length > 0 and all(.[]; . == "success")' <<< "$RESULTS"
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            .changes.result == "success" and
+            .["build-dist"].result == (if env.GITHUB_EVENT_NAME == "push" and env.GITHUB_REF == "refs/heads/dev"
+              then "skipped" else "success" end) and
+            (del(.["build-dist"]) | all(.[]; .result == "success"))
+          ' <<< "$RESULTS"
+
+  verify-bloath:
+    needs: [changes, build-bin, build-dist, lean-certify, verify-unit-core, verify-unit-math,
+            verify-unit-oath-lint, verify-integration, verify-bench-math-heavy, verify-bench-math-light,
+            verify-bench-replay]
+    if: *require-results
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps: *check-results

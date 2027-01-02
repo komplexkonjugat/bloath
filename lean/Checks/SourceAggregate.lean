@@ -219,11 +219,18 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     bad "increment by two" (edit q 9 1 (.literal 28 2))
   | _ => throw (IO.userError "unknown source fixture")
 
+private def compressed (name : String) : Bool :=
+  ["byte","equal","buffers","cleanup","vec_u32_safe","vec_write_self"].contains name
+
 private def verify (s : Selection) (name : String) (data : ByteArray) (negative : Bool) : IO Unit := do
   let wire := data.data.toList.map UInt8.toNat
-  require s!"aggregate source lowering: {name}" (check s wire)
-  let some r := elaborateSource s | throw (IO.userError "aggregate typing")
   let some m := decodeModule wire | throw (IO.userError "aggregate link")
+  require s!"aggregate source lowering: {name}" (checkSourceModule s m)
+  -- Exercise the wire entry point directly on the small fixtures. Reuse
+  -- the decoded module for the large links that include the whole stdlib.
+  unless compressed name do
+    require s!"aggregate wire check: {name}" (check s wire)
+  let some r := elaborateSource s | throw (IO.userError "aggregate typing")
   let some ls := tables s r.program m | throw (IO.userError "aggregate tables")
   let some db := source s r.program ls.layouts.names | throw (IO.userError "aggregate source")
   let some f := db.lookup s.entry | throw (IO.userError "aggregate entry")
@@ -233,7 +240,7 @@ private def verify (s : Selection) (name : String) (data : ByteArray) (negative 
   if negative then mutations name s wire m q f.params t
 
 private def frozen (ns name : String) : IO ByteArray := do
-  if ["byte","equal","buffers","cleanup","vec_u32_safe","vec_write_self"].contains name then
+  if compressed name then
     let p ← IO.Process.spawn {
       cmd := "gzip",args := #["-dc",s!"Checks/source/{ns}/{name}.bir.gz"],stdout := .piped}
     let data ← p.stdout.readBinToEnd
@@ -268,21 +275,16 @@ private def orderedFault (bin file : String) (out : System.FilePath) (data : Byt
 -- frames. Request the original bytes on the supported plan
 -- exports. For other entries, goals without --plan-out still emits
 -- the digest of the complete link, even for an incomplete review.
-def tests : IO Unit := IO.FS.withTempDir fun dir => do
+private def runCases (ns : String) (names : List String) (expectedPlans : Nat) : IO Unit :=
+    IO.FS.withTempDir fun dir => do
   let path : System.FilePath := "../build/bin/bloath"
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some bin => pure (some bin)
     | none => pure (if ← path.pathExists then some path.toString else none)
-  let memory := ["fields","select","tagged","present","mark","ordered","write","fixed","get",
-    "call","view_byte","view_word","binary_search","byte","equal","buffers","cleanup"]
-  let aggregate := ["vec_u32_safe","vec_write_self","nested_struct","enum_param_and_local_is",
-    "enum_is_twice","enum_two_is","view_fixed","mini_sieve"]
-  let inputs ← [("memory",memory),("aggregate",aggregate)].mapM fun (ns,names) => do
-    let file := s!"Checks/source/{ns}.blood"
-    let bs := (← IO.FS.readBinFile file).data.toList.map UInt8.toNat
-    return names.map fun name => (ns,file,bs,name)
+  let file := s!"Checks/source/{ns}.blood"
+  let bs := (← IO.FS.readBinFile file).data.toList.map UInt8.toNat
   let mut plans := 0
-  for (ns,file,bs,name) in inputs.flatten do
+  for name in names do
     let s : Selection := ⟨.linux64,⟨[],[bytes ns,bytes name]⟩,[],[("input.blood",bs)]⟩
     let data ← frozen ns name
     verify s name data true
@@ -304,7 +306,19 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
         require s!"{name}: live bytes" (live == data)
         verify s name live false
         plans := plans+1
-  if cmd.isSome then require "live aggregate plans" (plans == 12)
-  IO.println s!"Checked {inputs.flatten.length} aggregate lowerings in both modes, live subjects: {cmd.isSome}, plans: {plans}"
+  if cmd.isSome then require s!"live {ns} plans" (plans == expectedPlans)
+  IO.println s!"Checked {names.length} {ns} lowerings in both modes, live subjects: {cmd.isSome}, plans: {plans}"
+
+def testsMemory : IO Unit :=
+  runCases "memory" ["fields","select","tagged","present","mark","ordered","write","fixed","get",
+    "call","view_byte","view_word","binary_search","byte","equal","buffers","cleanup"] 5
+
+def testsAggregate : IO Unit :=
+  runCases "aggregate" ["vec_u32_safe","vec_write_self","nested_struct","enum_param_and_local_is",
+    "enum_is_twice","enum_two_is","view_fixed","mini_sieve"] 7
+
+def tests : IO Unit := do
+  testsMemory
+  testsAggregate
 
 end Checks.Source.AggregateTests

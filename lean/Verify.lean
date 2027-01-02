@@ -60,14 +60,15 @@ private def kernelUnit (name : String) (dir : Option String := none) : IO Unit :
     IO.println s!"{name}: peak RSS {peak} KiB"
 
 def main (args : List String) : IO Unit := do
+  unless Lean.versionString == "4.37.1" &&
+      Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
+    throw (IO.userError "use the pinned Lean 4.37.1 release")
+  if args == ["--prune-lake"] then return ← pruneLake
   let opts := args.takeWhile (·.startsWith "--")
   let args := args.drop opts.length
   unless opts.all (["--keep-lake","--external","--comparator"].contains ·) && opts == opts.eraseDups &&
       args.length ≤ 2 && !(args.any (·.startsWith "-")) do
-    throw (IO.userError "usage: lean --run Verify.lean [--keep-lake] [--external] [--comparator] [PROOFS_DIR [BLOATH]]")
-  unless Lean.versionString == "4.37.1" &&
-      Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
-    throw (IO.userError "use the pinned Lean 4.37.1 release")
+    throw (IO.userError "usage: lean --run Verify.lean --prune-lake | [--keep-lake] [--external] [--comparator] [PROOFS_DIR [BLOATH]]")
   if opts.contains "--keep-lake" then pruneLake else run "lake" #["clean"]
   run "lake" #["build","Oath","OathKernel","Checks.AxiomAudit","Oath.BIR.Counting",
     "Oath.BIR.Validate","Checks.Views","Checks.Multisite","Checks.Scalars","Checks.Arrays",
@@ -82,12 +83,16 @@ def main (args : List String) : IO Unit := do
     "Checks.X64LLVM","Checks.X64Loops","Checks.X64Calls","Checks.X64Fallback","Checks.X64Replay",
     "Checks.NativeWireTests","Checks.ExpressivenessGate","Checks.ScalarAdequacyGate",
     "Checks.LoopsAdequacyGate","oath-replay-gate",
+    "oath-expressiveness-gate","oath-scalar-gate","oath-loops-gate",
     "oath-replay","oath-tests","oath-inventory"]
   run "lake" #["env","lean","-DwarningAsError=true","Checks/OperationalImports.lean"]
   run "lake" #["env","lean","-DwarningAsError=true","-M","4096","Audit.lean"]
   kernelUnit "Refusal"
-  for gate in ["ExpressivenessGate","ScalarAdequacyGate","LoopsAdequacyGate"] do
-    run "lake" #["env","lean","-DwarningAsError=true","--run",s!"Checks/{gate}.lean"]
+  -- Re-elaborate the compile-time controls even on a Lake cache hit.
+  for (gate,exe) in [("ExpressivenessGate","expressiveness"),
+      ("ScalarAdequacyGate","scalar"),("LoopsAdequacyGate","loops")] do
+    run "lake" #["env","lean","-DwarningAsError=true",s!"Checks/{gate}.lean"]
+    run s!".lake/build/bin/oath-{exe}-gate" #[]
   -- oath-tests also runs NativeWireTests and NativeReplayGate against
   -- live Blood vectors and the oath-replay binary built above.
   run ".lake/build/bin/oath-tests" args.toArray
