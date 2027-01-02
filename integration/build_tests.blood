@@ -150,6 +150,44 @@ test "distribution width uses the build override then Blood jobs within bounds" 
     assert build_jobs("99","8") == 16
 }
 
+priv fn reuse_fixture(src: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$src/std-store-oath/units")?
+    for file in ["bloath","bloath-e2ev","LICENSE","std-store-oath/units/core"] {
+        std.sys.Fs.write_atomic("$src/$file",file)?
+    }
+    for file in NOTICES { std.sys.Fs.write_atomic("$src/$file",file)? }
+    std.sys.Fs.write_atomic("$src/std-store.current","std-store-oath\n")?
+    std.sys.Fs.write_atomic("$src/.oath-build",build_marker(.Release))?
+}
+
+priv fn refused_reuse(src: str, dest: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let reason = try { reuse_bin(src,dest)?; "" } catch {
+        Error { message } => message
+        _ => ?
+    }
+    assert std.sys.Fs.list(dest)?.len() == 0
+    reason
+}
+
+test "dist-from-bin refuses dev and legacy build markers" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-profile")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let src = "${temp.path()}/bin"
+    let dest = "${temp.path()}/stage"
+    reuse_fixture(src)?
+    std.sys.Fs.make_dir_all(dest)?
+    assert build_marker(.Dev) == "$RELEASE dev\n" && build_marker(.Dist) == build_marker(.Release)
+    for marker in [build_marker(.Dev),RELEASE] {
+        std.sys.Fs.write_atomic("$src/.oath-build",marker)?
+        assert refused_reuse(src,dest)?.contains("--release")
+    }
+    std.sys.Fs.write_atomic("$src/.oath-build","$RELEASE release\n")?
+    reuse_bin(src,dest)?
+    assert std.sys.Fs.read_text("$dest/bloath")? == "bloath" && !std.sys.Fs.exists("$dest/.oath-build")?
+}
+
 @timeout(secs: 240)
 test "an extracted offline distribution replays both native formats and requires the sealed store" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess

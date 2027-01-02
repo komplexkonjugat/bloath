@@ -573,10 +573,18 @@ const NOTICES: [str; 3] = ["BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLO
 @derive(Copy)
 enum Build { Dev, Release, Dist, DistFromBin }
 
+fn build_profile(mode: Build) -> str {
+    if mode is .Dev { "dev" } else { "release" }
+}
+
+fn build_marker(mode: Build) -> str {
+    "$RELEASE ${build_profile(mode)}\n"
+}
+
 fn build_bin(stage: str, dest: str, version: str, mode: Build)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError }
 {
-    let profile = if mode is .Dev { "--dev" } else { "--release" }
+    let profile = "--${build_profile(mode)}"
     prepare(stage)?
     let exe = "$dest/bloath"
     let workspace = "$stage/workspace"
@@ -602,14 +610,14 @@ fn build_bin(stage: str, dest: str, version: str, mode: Build)
 
 // Recreate the pre-bundle layout of --dist. Never package the local
 // installation marker, previously generated proofs or unrelated tools.
-fn reuse_bin(dest: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
-    if !std.bytes.eq(std.sys.Fs.read_regular_bounded("$OUTPUT/.oath-build",64)?.view_of(),RELEASE) ||
-       !std.bytes.eq(std.sys.Fs.read_regular_bounded("$OUTPUT/std-store.current",64)?.view_of(),"std-store-oath\n") {
-        fail Error { message: "expected a managed Blood $RELEASE installation in $OUTPUT" }
+fn reuse_bin(src: str, dest: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    if !std.bytes.eq(std.sys.Fs.read_regular_bounded("$src/.oath-build",64)?.view_of(),build_marker(.Release)) ||
+       !std.bytes.eq(std.sys.Fs.read_regular_bounded("$src/std-store.current",64)?.view_of(),"std-store-oath\n") {
+        fail Error { message: "--dist-from-bin requires a Blood $RELEASE --release build in $src" }
     }
-    let args: Vec<str> = ["-pR","$OUTPUT/bloath","$OUTPUT/bloath-e2ev","$OUTPUT/std-store-oath",
-                          "$OUTPUT/std-store.current","$OUTPUT/LICENSE"]
-    for file in NOTICES { args.push("$OUTPUT/$file") }
+    let args: Vec<str> = ["-pR","$src/bloath","$src/bloath-e2ev","$src/std-store-oath",
+                          "$src/std-store.current","$src/LICENSE"]
+    for file in NOTICES { args.push("$src/$file") }
     args.push(dest.clone())
     let _ = run("cp",move args)?
 }
@@ -634,7 +642,7 @@ fn build(mode: Build)
     }
     let dest = "$stage/bloath/bin"
     std.sys.Fs.make_dir_all(dest)?
-    if mode is .DistFromBin { reuse_bin(dest)? } else { build_bin(stage,dest,version,mode)? }
+    if mode is .DistFromBin { reuse_bin(OUTPUT,dest)? } else { build_bin(stage,dest,version,mode)? }
     let archive = if mode is .Dist | .DistFromBin {
         std.sys.Stdio.write_out("Packaging and replaying linked functions and mathematical proofs…\n")?
         let name = bundle(stage,version)?
@@ -647,7 +655,7 @@ fn build(mode: Build)
         if std.sys.Fs.exists("$OUTPUT/proofs")? { std.sys.Fs.exchange("$dest/proofs","$OUTPUT/proofs")? }
         else { std.sys.Fs.rename("$dest/proofs","$OUTPUT/proofs")? }
     } else {
-        std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?
+        std.sys.Fs.write_atomic("$dest/.oath-build",build_marker(mode))?
         // A sysroot is sealed to one compiler image. Publish the pair together.
         if replacing { std.sys.Fs.exchange(dest, OUTPUT)? } else { std.sys.Fs.rename(dest, OUTPUT)? }
         std.sys.Stdio.write_out("Built $OUTPUT/bloath\n")?
