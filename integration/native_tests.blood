@@ -55,10 +55,14 @@ test "stock and marked native midpoints match widened arithmetic and trap on inv
         let version = invoke(tool,dir,["--version"],0)?
         assert version.stdout.contains("0.0.30")
         for name in ["example.midpoint","example.midpoint_u32"] {
-            let r = report(exe,dir,["prove",".",name.clone()],0)?
-            let digest = r.get("bir")?.as_str() ?? ""
-            assert digest.len == 64
-            digests.push(digest.clone())
+            digests.push(emit(exe,dir,".",name,"mean.bir")?)
+        }
+        if tool != "blood" {
+            // The ordinary build requests the general contract, whereas
+            // the linked midpoint method checks a separate selected mode.
+            let refused = report(tool,dir,["build","example.main","-o","run"],2)?
+            assert refused.get("verdict")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/run")?
+            std.sys.Fs.write_atomic("$dir/midpoint.blood",plain)?
         }
         for profile in ["--dev","--release"] {
             let _ = invoke(tool,dir,["build",profile.clone(),"example.main","-o","run"],0)?
@@ -101,21 +105,16 @@ test "native scan finds the first true flag in every array with marked and stock
         std.sys.Fs.write_atomic("$dir/driver.blood",FLAG_DRIVER)?
         if tool == "blood" { std.sys.Fs.write_atomic("$dir/first.blood",plain)? }
         else { std.sys.Fs.write_atomic("$dir/first.blood",src)? }
-        let r = report(exe,dir,["prove",".","example.first","--cache","cache","--out","first.okp"],0)?
-        let version = report(exe,dir,["--version"],0)?
-        assert r.get("iteration_base")? == version.get("iteration_base")?
-        assert r.get("arithmetic_base")? == version.get("arithmetic_base")?
-        assert r.get("proof")?.get("admitted")?.as_str() == .Some("256")
-        let digest = r.get("bir")?.as_str() ?? ""
-        assert digest.len == 64
-        digests.push(digest.clone())
-        let cold = report(exe,dir,["replay",".","example.first","first.okp","--dump"],0)?
-        let goals = cold.get("goals")?.as_str() ?? ""
-        assert cold.get("proof")? == r.get("proof")? && goals.contains("visits(Nat,")
-        assert goals.contains("FirstHit(8,") && goals.contains("Exact(True,") && goals.contains("Live(True,")
+        digests.push(emit(exe,dir,".","example.first","first.bir")?)
         if tool != "blood" {
-            let batch = report(exe,dir,["prove",".","--cache","cache","--budget","0"],0)?
-            assert batch.len() == 1 && batch.at(0)?.get("cached")?.as_bool() == .Some(true)
+            let (_,_,text) = playback.example("first")
+            std.sys.Fs.write_atomic("$dir/scan.proof",text)?
+            let fresh = target(exe,dir,["prove",".","example.first","--mode","first","--proof","scan.proof","--out","first.okp"])?
+            let again = target(exe,dir,["replay",".","example.first","first.okp","--mode","first","--budget","0"])?
+            same_job(fresh,again)?
+            let refused = report(tool,dir,["build","example.main","-o","run"],2)?
+            assert refused.get("verdict")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/run")?
+            std.sys.Fs.write_atomic("$dir/first.blood",plain)?
         }
         for profile in ["--dev","--release"] {
             let _ = invoke(tool,dir,["build",profile.clone(),"example.main","-o","run"],0)?

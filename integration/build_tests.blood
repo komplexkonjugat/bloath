@@ -48,6 +48,30 @@ test "a reused Blood package must still match its pinned sources" provide { std.
     assert (try require_same_package(original, local)) is .Err(_)
 }
 
+test "a clean pinned standard library cannot be shadowed by a second package" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-standard")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = "${temp.path()}/std"
+    let expected = "${temp.path()}/expected"
+    for path in [expected.clone(),"$dir/source"] {
+        std.sys.Fs.make_dir_all(path)?
+        std.sys.Fs.write_atomic("$path/package.blood","Package { name: \"std\" }")?
+    }
+    assert standard_source(dir)? == "$dir/source"
+    require_same_package(standard_source(dir)?,expected)?
+    for name in ["package.blood","poison.blood",".extra"] {
+        std.sys.Fs.write_atomic("$dir/$name","unexpected")?
+        require_same_package("$dir/source",expected)?
+        assert (try standard_source(dir)) is .Err
+        std.sys.Fs.remove("$dir/$name")?
+    }
+    std.sys.Fs.remove_tree("$dir/source")?
+    std.sys.Fs.symlink(expected,"$dir/source")?
+    assert (try standard_source(dir)) is .Err
+}
+
 test "distribution round trips and GNU tar reproduces bytes after timestamps change" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-tar")?
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -71,218 +95,96 @@ test "distribution round trips and GNU tar reproduces bytes after timestamps cha
     assert std.sys.Fs.read_text("$root/example")? == "same contents"
 }
 
-@timeout(secs: 480)
-test "distribution proof and replay require the bundled standard library" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+test "distribution inventory selects both native formats and exactly five consumer pins" {
+    let names = Set.new<str>()
+    let linked = 0u64
+    let pins = 0u64
+    for e in distribution()? {
+        assert names.insert(e.name.clone())
+        if e.mode != "" { linked += 1 }
+        if e.pin != "" { pins += 1; assert e.pin.len == 64 }
+        for ext in ["okp","okc"] {
+            let file = "${base(e.name)}.$ext"
+            let prove = e.args(ext,false)
+            let replay = e.args(ext,true)
+            assert prove[0] == "prove" && prove.contains("--out") && prove.contains(file)
+            assert replay[0] == "replay" && replay.contains(file) && !replay.contains("--out")
+            assert replay.contains("--budget") && replay.contains("0")
+            assert prove.contains("--json") && replay.contains("--json")
+            if e.pin != "" { assert prove.contains(e.pin) && replay.contains(e.pin) }
+        }
+    }
+    assert linked == 9 && pins == 5 && names.len() == 35
+    for name in ["first","midpoint","midpoint_u32","double","read","index"] { assert names.contains(name) }
+}
+
+@timeout(secs: 240)
+test "an extracted offline distribution replays both native formats and requires the sealed store" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
-    let stage = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    let producer = "$stage/bloath"
-    let bin = "$producer/bin"
-    std.sys.Fs.make_dir_all(bin)?
-    for entry in std.fs_ops.walk_dir(OUTPUT)? {
-        if entry.path == "$OUTPUT/.oath-build" { continue }
-        if entry.path == "$OUTPUT/proofs" || entry.path.starts_with("$OUTPUT/proofs/") { continue }
-        let dest = "$bin${entry.path[OUTPUT.len()..]}"
-        if entry.is_dir { std.sys.Fs.make_dir_all(dest)? }
-        else { let _ = std.sys.Fs.copy_file(entry.path, dest)? }
+    try { extracted(temp.path())? } catch {
+        Error { message } => { let _ = dbg(message); assert false }
+        _ => ?
     }
+}
 
-    // Both verification processes must succeed despite an unusable host override.
-    let root = "$stage/unpacked/bloath"
+priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, Error }
+{
+    let root = "$stage/bloath"
+    std.sys.Fs.make_dir_all("$root/bin")?
+    for file in ["bloath","bloath-e2ev","std-store-oath","std-store.current"] {
+        let _ = run("cp",["-R","$OUTPUT/$file","$root/bin/"])?
+    }
     let expected = release_version()?
-    let invalid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", "$stage/missing")?
-    provide { std.sys.Env.Fixed(move invalid) } {
-        if std.sys.Fs.exists("$OUTPUT/proofs")? {
-            // --dist already proved and replayed the whole corpus. Prove a
-            // fresh midpoint to identify the archive, then test a private
-            // extraction of the exact installation before removing files.
-            copy_slice_sources(producer)?
-            std.sys.Fs.make_dir_all("$producer/proofs")?
-            let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.okp","--json"])?
-            assert prove.env == .Some(["PATH=/nonexistent"])
-            let fresh = checked(prove)?
-            let name = archive_name(fresh,"midpoint",expected)?
-            assert (try archive_name(fresh,"midpoint","$expected.1")) is .Err(_)
-            std.sys.Fs.make_dir_all("$stage/unpacked")?
-            let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
-            require_same_package("$root/bin",bin)?
-            require_same_package("$root/proofs","$OUTPUT/proofs")?
-            assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
-            let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.okp","--json"])?
-            assert replay.env == .Some(["PATH=/nonexistent"])
-            assert checked(replay)? == fresh
-        } else {
-            // A plain build has no distribution to unpack.
-            let _ = bundle(stage,expected)?
+    let archive = archive_name(root,expected)?
+    let wrong: Option<str> = try archive_name(root,"$expected.1")
+    assert wrong is .None
+    let exe = bundled_command(root,["--version"])?
+    assert exe.env == .Some(["PATH=/nonexistent"])
+    let copy = "$stage/copy"
+    std.sys.Fs.make_dir_all(copy)?
+    if std.sys.Fs.exists("$OUTPUT/proofs")? {
+        let _ = run("tar",["-xzf","build/$archive","-C",copy.clone()])?
+        require_same_package("$copy/bloath/proofs","$OUTPUT/proofs")?
+        let linked = std.sys.Fs.read_text("$OUTPUT/proofs/LINKED.sha256")?
+        manifests("$copy/bloath",linked,false)?
+    } else {
+        package_sources(root)?
+        std.sys.Fs.make_dir_all("$root/proofs/combined")?
+        for e in distribution()? {
+            if !archive_sample(e.name) { continue }
+            for ext in ["oks","okp","okc"] { e.verify(root,ext,false)? }
+            if e.mode != "" { e.emit(root)? }
         }
+        create_archive(stage,"$stage/$archive")?
+        let _ = run("tar",["-xzf","$stage/$archive","-C",copy.clone()])?
     }
+    let unpacked = "$copy/bloath"
+    assert !std.sys.Fs.exists("$unpacked/bin/oath-replay")? && std.sys.Fs.exists("$unpacked/bin/bloath-e2ev")?
+    assert std.sys.Fs.read("$unpacked/README.md")? == std.sys.Fs.read("docs/OFFLINE.md")?
+    assert std.sys.Fs.list("$unpacked/native-math")?.len() == 62
+    for (name,manifest) in [("combined","graphs"),("foundations","proofs"),("double","proofs")] {
+        let expected = std.sys.Fs.read_text("integration/$manifest.sha256")?
+        assert expected.contains(proof_sums(unpacked,[name.clone()])?)
+    }
+    for e in distribution()? {
+        if !archive_sample(e.name) { continue }
+        for ext in ["okp","okc"] { e.verify(unpacked,ext,true)? }
+    }
+    std.sys.Fs.rename("$unpacked/bin/std-store-oath","$stage/saved")?
+    for op in ["prove","replay"] {
+        let cmd = bundled_command(unpacked,[op.clone(),"read.blood","aac.table_entry","--safety"])?
+        cmd.env = .Some(["PATH=/nonexistent","TMPDIR=$stage"])
+        if op == "prove" { cmd.args.append_move(["--out","bad.okp"]) }
+        else { cmd.args.append_move(["proofs/read.okp","--budget","0"]) }
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 2 } && !std.sys.Fs.exists("$unpacked/bad.okp")?
+    }
+}
 
-    let guide = std.sys.Fs.read_text("$root/README.md")?
-    assert guide.contains("archive=bloath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
-    assert guide.contains("Bloath `$expected`")
-    assert std.sys.Fs.exists("$root/bin/bloath-e2ev")?
-    assert !std.sys.Fs.exists("$root/bin/oath-replay")?
-    let report = std.sys.Fs.read_text("$root/midpoint.json")?
-    let mid = std.json.Value.parse(report)?
-    let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?
-    assert version.get("version")? == mid.get("oath_version")?
-    assert version.get("compiler_image")? == mid.get("compiler_image")?
-    assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
-    let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv",
-                           "bisect","split","bisect-split","trial-packed","total","export-search"]
-    for c in slice_cases() { names.push(c.name.clone()) }
-    for name in PRIME_CASES { names.push(name.clone()) }
-    for name in DIRECT_CASES { names.push(name.clone()) }
-    for name in names {
-        let other = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
-        for field in ["oath_version","blood_version","blood_revision","bir_version","platform","compiler_image","std_store"] {
-            assert other.get(field)? == mid.get(field)?
-        }
-    }
-    assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
-    assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.okp\n")
-    let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve","packed","trial-packed",
-                 "direct-trial","direct-packed","total","guarded-trial","guarded-packed","prime-reference",
-                 "prime-count","export-search"] {
-        for ext in ["oks","okp"] { assert linked.contains("  proofs/$name.$ext\n") }
-    }
-    let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split",
-                               "total","export-search"]
-    for file in ["search/package.blood","search/export.blood","prime/package.blood","prime/prime_count_efficient.blood",
-                 "guarded/package.blood","guarded/packed.blood","prime_count_reference.blood",
-                 "prime_count_reference.proof","prime/prime_count_efficient.proof"] {
-        let path = "release-examples/$file"
-        assert std.sys.Fs.read("$root/$path")? == std.sys.Fs.read(path)?
-    }
-    assert std.sys.Fs.read("$root/proofs/total.bir")? == std.sys.Fs.read("$root/proofs/lower.bir")?
-    assert std.sys.Fs.read("$root/proofs/total.bir")? != std.sys.Fs.read("$root/proofs/export-search.bir")?
-    for name in PRIME_CASES { envelopes.push(name.clone()) }
-    for name in DIRECT_CASES {
-        envelopes.push(name.clone())
-        assert linked.contains("  proofs/$name.ref.bir\n")
-        let bytes = std.sys.Fs.read("$root/proofs/$name.ref.bir")?
-        let guarded = name.starts_with("guarded-")
-        let bounded = name.starts_with("prime-")
-        let ref = if guarded { "guarded-trial" } else if bounded { "prime-reference" } else { "direct-trial" }
-        assert bytes == std.sys.Fs.read("$root/proofs/$ref.bir")?
-        let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
-        let json = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
-        assert json.get("reference")?.get("bir")?.as_str() == .Some(digest)
-        let pin = if guarded { GUARDED_OATH } else if bounded { REFERENCE_OATH } else { TRIAL_OATH }
-        assert json.get("oath_hash")?.as_str() == .Some(pin)
-        if guarded || bounded {
-            let opt = json.get("optimization")?
-            assert opt.get("o1")?.as_str() == .Some("validated") && opt.get("applied")?.as_bool() == .Some(false)
-            let scope = if bounded { "matching entry requires" } else { "all represented inputs" }
-            assert opt.get("scope")?.get("coverage")?.as_str() == .Some(scope)
-        }
-    }
-    assert linked.contains("  proofs/direct-mask.ocv\n")
-    assert linked.contains("  proofs/stride.ocv\n") && linked.contains("  proofs/mask.ocv\n")
-    assert std.sys.Fs.read("$root/examples/primes/primes.proof")? == std.sys.Fs.read("$root/math/primes.proof")?
-    assert std.sys.Fs.read("$root/examples/primes/words.proof")? == std.sys.Fs.read("$root/math/words.proof")?
-    for c in slice_cases() {
-        if c.recipe is .Refute { assert linked.contains("  proofs/${c.name}.ocv\n") }
-        else { for ext in ["oks","okp"] { assert linked.contains("  proofs/${c.name}.$ext\n") } }
-        if !(c.recipe is .Swap) { envelopes.push(c.name.clone()) }
-    }
-    for name in envelopes {
-        assert linked.contains("  proofs/$name.bir\n")
-        let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
-        let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
-        let json = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
-        assert json.get("bir")?.as_str() == .Some(digest)
-    }
-    let accepted = std.sys.Fs.read_text("$root/double.json")?
-    assert std.json.Value.parse(accepted)?.get("oath_hash")?.as_str() == .Some(DOUBLE_CLAIM)
-    for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
-        std.sys.Fs.remove("$root/examples/oaths/$file.proof")?
-    }
-    // Replay reconstructs the base from the pinned prefix inside each
-    // distributed pair. No access to the producer's library is needed.
-    for file in ["bridge","bridge-scan","bridge-machine","bridge-loops","bridge-recursion"] {
-        for ext in ["pin","okp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
-    }
-    for file in ["primes","bounds","counting","divisors","candidates","marks","crossing","row","scan","outer",
-                 "trial","sieve","six","words","odds","coordinates","packed_bits","packed_rows","odd_count",
-                 "strike","odd_loop","packed","small","nine","agreement","direct.trial","demo.packed",
-                 "guard","direct.guarded","guarded_runs","guarded_packed"] {
-        std.sys.Fs.remove("$root/examples/primes/$file.proof")?
-    }
-    for name in PRIME_CASES {
-        assert prime_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
-        if name == "trial" || name == "packed" {
-            for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
-        }
-    }
-    for name in ["double","repeated","bisect","split"] {
-        assert frozen_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
-        for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
-    }
-    for name in ["equiv","bisect-split","trial-packed"] {
-        assert equiv_report(root,true,name)? == std.sys.Fs.read_text("$root/$name.json")?
-    }
-    for file in ["spec.proof","million.proof","trial.oath","packed.oath","mask.oath","sieve.oath","stride.oath"] {
-        std.sys.Fs.remove("$root/examples/primes/$file")?
-    }
-    for (file,_) in release_imports() { std.sys.Fs.remove("$root/release-examples/$file.proof")? }
-    for file in ["prime_count_reference","prime/prime_count_efficient","prime/bounded"] {
-        std.sys.Fs.remove("$root/release-examples/$file.proof")?
-    }
-    for name in DIRECT_CASES {
-        assert direct_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
-    }
-    for entry in ["remaining","countdown","recede"] {
-        std.sys.Fs.remove("$root/examples/$entry.proof")?
-        assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?
-    }
-    for t in LINKED {
-        for ext in ["oks","okp"] { assert linked.contains("  proofs/$t.$ext\n") }
-        let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.okp","--json"])?
-        assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
-    }
-    for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent",
-                 "suffix","first_diff","first_diff_bug","lower_short","first_diff_short","safety","total",
-                 "count_inv","count_lt","count_lt_short","count_lt_bug"] {
-        std.sys.Fs.remove("$root/examples/slices/$name.proof")?
-    }
-    for ext in ["pin","okp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
-    for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
-    assert total_report(root,.Plain,true)? == std.sys.Fs.read_text("$root/total.json")?
-    assert total_report(root,.Exported,true)? == std.sys.Fs.read_text("$root/export-search.json")?
-    // Drop the individual DAGs before replaying the substitutions. Each
-    // swap must carry everything it needs to check both closed callers.
-    for c in slice_cases() {
-        assert slice_report(root,c,true)? == std.sys.Fs.read_text("$root/${c.name}.json")?
-        if c.recipe is .Prove {
-            for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/${c.name}.$ext")? }
-        }
-    }
-    // OKS1 replay needs neither a Blood compiler store nor proof sources.
-    std.sys.Fs.remove_tree("$root/math")?
-    std.sys.Fs.remove_tree("$root/bin/std-store-oath")?
-    let math = bundled_command(root, ["proof", "replay", "proofs/index.pin", "proofs/index.okp", "--json"])?
-    let result = std.json.Value.parse(checked(math)?)?
-    assert result.get("verdict")?.as_str() == .Some("REPLAYED")
-    assert result.get("axioms")?.len() == 0
-    let names = result.get("theorems")?
-    assert names.at(names.len() - 1)?.as_str() == .Some("21.index_substitution")
-    let dag = bundled_command(root, ["proof","replay","proofs/combined.pin","proofs/combined.okp","--json"])?
-    let combined = std.json.Value.parse(checked(dag)?)?
-    assert combined.get("verdict")?.as_str() == .Some("REPLAYED")
-    assert combined.get("checker")?.as_str() == .Some("oath_kernel")
-    let external = std.sys.Fs.resolve("$OUTPUT/std-store-oath")?
-    let valid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", external)?
-    let replay = provide { std.sys.Env.Fixed(move valid) } {
-        bundled_command(root, ["replay", "examples", "example.midpoint", "proofs/midpoint.okp", "--json"])?
-    }
-    assert replay.env == .Some(["PATH=/nonexistent"])
-    let missing = std.sys.Process.run_status(replay)?
-    assert missing.status is .Code { code: 2 }
-    assert missing.stdout.contains("missing std-store")
-
-    // The same executable and proof would pass if the host store leaked in.
-    replay.env = .Some(["BLOOD_STD_STORE=$external"])
-    assert checked(replay)? == std.sys.Fs.read_text("$root/midpoint.json")?
+priv fn archive_sample(name: str) -> bool {
+    name is "first" | "midpoint" | "read" | "foundations" | "combined" | "double" | "frame_samples"
 }

@@ -1,0 +1,7 @@
+Workspace {
+    toolchain: "0.0.30"
+    members: [
+        "std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"
+        "kernel", "declarative", "native-math", "proof", "proofcli", "prover", "oath", "integration", "e2ev"
+    ]
+}

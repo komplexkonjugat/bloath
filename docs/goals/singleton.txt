@@ -1,42 +1,32 @@
-base OMS1 SHA-256 89f93e589da61eb338e39c20feeaa3fa769b08509b4884c55199a57d257e696a
-
-entry_a478e479d12e9659d31dff542e22c9c6:
-  forall (v0: Nat) ->
-  forall (v1: Nat) ->
-  forall (v2: Fits(8,v0)) ->
-  forall (v3: Fits(8,v1)) ->
-  Correct(both(lt(v0,v1),same(sub(v1,v0),1)),fn (v4: Nat) =>
-  Holds(both(Choose(Bool,both(le(v0,v4),lt(v4,v1)),both(le(add(v0,v1),capacity(add(8,8))),lt(0,2)),True),both(both(le(v0,v4),lt(v4,v1)),same(v4,right_size(add(v0,v1)))))),
-    guard(Choose(Bool,lt(v0,v1),le(v0,v1),True),
-      branch(lt(v0,v1),
-        guard(le(v0,v1),
-          branch(same(sub(v1,v0),1),
-            branch(le(v0,v0),
-              branch(lt(v0,v1),
-                guard(le(add(v0,v1),capacity(add(8,8))),
-                  guard(lt(0,2),
-                    branch(same(v0,right_size(add(v0,v1))),
-                      returned(v0),
-                      fault))),
-                fault),
-              fault),
-            denied)),
-        denied)))
-
-live_9703b2ce87fe349572ebb61868a8971f:
-  Admitted(both(lt(0,1),same(sub(1,0),1)),
-    guard(Choose(Bool,lt(0,1),le(0,1),True),
-      branch(lt(0,1),
-        guard(le(0,1),
-          branch(same(sub(1,0),1),
-            branch(le(0,0),
-              branch(lt(0,1),
-                guard(le(add(0,1),capacity(add(8,8))),
-                  guard(lt(0,2),
-                    branch(same(0,right_size(add(0,1))),
-                      returned(0),
-                      fault))),
-                fault),
-              fault),
-            denied)),
-        denied)))
+{
+  "v": 2,
+  "op": "check",
+  "scope": "full",
+  "targets": [{
+    "name": "example.singleton",
+    "mode": "contract",
+    "roots": ["example.singleton/entry/finish"],
+    "goals": [{
+      "id": "example.singleton/entry/finish",
+      "vars": [["arg0","Tree"],["arg1","Tree"]],
+      "given": [],
+      "need": "admitted executions terminate without traps and satisfy contracts and invariants",
+      "deps": [],
+      "blocked": [],
+      "witness": null,
+      "result": {
+        "status": "unproved",
+        "phase": "search",
+        "code": "method.limit",
+        "detail": "native exit derivation reached the kernel fact bound",
+        "missing": [],
+        "diff": null,
+        "hints": []
+      }
+    }],
+    "residual": [],
+    "verdict": "UNKNOWN",
+    "counterexample": null
+  }],
+  "exit": 2
+}

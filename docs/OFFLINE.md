@@ -1,592 +1,415 @@
-# Bloath offline checks
+# Offline Check and Replay with Bloath 0.10.0
 
-For Linux x86-64, verify the release archive against a checksum you trust
-before extracting it:
+Keep the consumer's inputs separately from the producer's delivery. A
+certificate can be perfectly valid for a different program or promise.
+Choose the check according to the question you need to answer:
 
-```sh
-archive=bloath-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz
-sha256sum -c "$archive.sha256" || exit 1
-tar -xzf "$archive" || exit 1
-cd bloath
-```
+| Question | Inputs | Command |
+|---|---|---|
+| Does the certificate close this pinned graph? | Reviewed native `.oks` and matching `.okp` or `.okc` | `oath-replay --okp1` or `--okc1` |
+| Is this still the obligation of the selected Blood source? | Source, entry, mode, any pinned inputs and the certificate | `bloath replay` |
+| Do these two linked scalar entries agree on the reference interval? | Both BIR images, entries, interval, admission witness, oath hash and native pair | `oath-replay --okc1` with `--reference` |
+| Does this input reproduce a violation? | Selected BIR, point, binding and `.ocv` | `oath-replay --ocv` |
+| Does the delivered binary implement the selected export? | Target-specific public inputs and delivery | `bloath-e2ev` or an independent [Lean target check](#check-a-delivered-binary) |
 
-Run the following checks from that directory. Keep the executable with
-`bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
-library. The archive contains everything needed for standalone Certificate
-Check and source Replay. `--version --json` should report Bloath `0.9.1`, Blood
-`0.0.30` (revision `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`) and BIR
-version `33`. Regenerate linked Certificates, Counterexamples and caches
-when changing compiler images. When upgrading from a pre-v33 compiler,
-review and pin Blood references again. Use `oath`, `--oath`, `--right-oath`
-and `--expect-oath` for oath manifests and oath hashes.
+**Check** accepts a certificate against the consumer's pinned inputs.
+**Replay** reconstructs the relevant request from the selected source,
+linked images or delivered artifact and repeats the checks. A successful
+standalone Check alone cannot identify the intended source.
 
-Replay checks a Certificate against the Blood source or reproduces a
-Counterexample. Standalone Check (`proof replay` with a pair of binary
-files) checks the supplied mathematics. For programs with a pinned oath,
-review the Blood reference or the definitions and oath manifest first.
-Protect the reviewed `oath.lock` independently of
-the program and proof. The examples below use `--hash-only` and explicit
-oath hashes to reproduce the bundled reports without writing a lock.
-Run the shell examples in order. File utilities such as `cmp` and
-`sha256sum` are used for comparisons. To isolate one source Replay
-from system tools, run `env -i PATH="$PWD/bin" bloath replay examples
-example.midpoint proofs/midpoint.okp --json`. The examples create files in the
-extracted directory and leave the bundled copies in `proofs/` intact.
+## Prepare the tools
+
+For the project CLI, keep `bin/bloath`, its matching `bin/std-store-oath`
+and the other files in the Blood distribution together. The distribution
+also includes the pure-Blood `bin/bloath-e2ev`. An independent Lean build
+provides `oath-replay`. Use the 0.10.0 versions of both tools for these
+commands.
+
+For a source checkout, prepare the dependencies **before disconnecting**.
+The [bootstrap](../integration/build.blood) uses Blood 0.0.30 and installs
+the pinned compiler and library sources. The [workspace](../workspace.blood)
+also includes the native declarative compiler and math library. From the
+repository root:
 
 ```sh
-unset BLOOD_STD_STORE
-sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
-bin/bloath --version --json
-bin/bloath replay examples example.midpoint proofs/midpoint.okp --dump
-bin/bloath replay examples example.midpoint_u32 proofs/midpoint_u32.okp --dump
-bin/bloath replay examples example.first proofs/first.okp --dump
-bin/bloath replay examples/remaining.blood demo.remaining proofs/remaining.okp --dump
-bin/bloath replay examples/countdown.blood demo.countdown proofs/countdown.okp --dump
-bin/bloath replay examples/recede.blood demo.recede proofs/recede.okp --dump
-approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/bloath replay examples/oaths/double.blood demo.double proofs/double.okp \
-  --oath examples/oaths/double.oath --expect-oath "$approved" --dump
-bin/bloath replay examples/oaths/repeated.blood demo.repeated proofs/repeated.okp \
-  --oath examples/oaths/repeated.oath --expect-oath "$approved" --dump
-bin/bloath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
-  --oath examples/oaths/repeated.oath --right-oath examples/oaths/double.oath \
-  --expect-oath "$approved" --replay proofs/equiv.okp --dump
-for name in bisect split; do
-  bin/bloath replay "examples/oaths/$name.blood" "demo.$name" "proofs/$name.okp" \
-    --oath "examples/oaths/$name.oath" --expect-oath "$approved" --dump
-done
-bin/bloath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
-  --oath examples/oaths/bisect.oath --right-oath examples/oaths/split.oath \
-  --expect-oath "$approved" --replay proofs/bisect-split.okp --dump
-bin/bloath proof check math/foundations.proof
-bin/bloath proof replay math/index.proof proofs/index.okp
-bin/bloath proof replay proofs/index.pin proofs/index.okp --json
-bin/bloath proof replay math/combined.proof proofs/combined.okp
-bin/bloath proof replay proofs/combined.pin proofs/combined.okp --json
-for name in compute transfer views primes words; do
-  bin/bloath proof replay "proofs/$name.pin" "proofs/$name.okp" || exit 1
-done
-bin/bloath proof replay proofs/equiv.oks proofs/equiv.okp
+blood run integration/build.blood -- --release
+export PATH="$PWD/build/bin:$PATH"
+bloath --version
 ```
 
-The first six replays link the functions again and reconstruct their
-obligations. Both midpoints admit exactly `lo < hi` and return the floor
-average in `[lo, hi)`. The `u32` contract classifies all 2⁶⁴ input pairs.
-`first` returns the first true position, or 8 if all flags are false.
-`remaining` admits exactly the byte pairs with `x + y ≤ 60` and returns
-`60 - x - y`. `countdown` returns zero for every positive byte and excludes
-zero. The recursive `recede` returns one for every positive byte and
-excludes zero. Contract attachments already have the labels for this build.
-The dumps show all linked obligations after the indicated library prefix.
-Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
-`midpoint_u32.json`, `first.json`, `remaining.json`, `countdown.json`,
-`recede.json`, `double.json`, `repeated.json`, `equiv.json`,
-`bisect.json`, `split.json` and `bisect-split.json`.
+To build the independent checker with the pinned Lean toolchain:
 
-The pinned oath uses `examples/oaths/spec.proof`: for each natural
-`x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
-`2*x` normally using nonnegative `i64` values. The admission witness is
-at 3 for `repeated` and at 5 for the other three. Behavior outside
-the domain is unconstrained. `equiv --replay` relinks both functions,
-checks both admissions and checks the equality proof in a single graph.
-Only the combined pair is needed for this command.
-`bin/bloath oath examples/oaths/double.oath --json` computes a
-candidate oath hash.
+```sh
+(cd lean && lake build oath-replay)
+export PATH="$PWD/lean/.lake/build/bin:$PATH"
+```
+
+The compiled checker reads the selected files directly. The broader
+[independent soundness proofs and verification workflow](../lean/README.md)
+have additional build and test dependencies.
+
+## Check a native certificate
+
+Use the [ordered midpoint](BRIDGE.md#ordered-mean-contract) in the source
+checkout. Save the following headerless text as `mean.proof`:
+
+```text
+attach entry { finish by midpoint; }
+```
+
+Run from the repository root. `bloath check` reports the proof goals.
+Each `bloath prove` invocation writes the file selected by its suffix:
+
+```sh
+set -eu
+mkdir mean
+src=examples/midpoint.blood
+bloath check "$src" example.midpoint --mode midpoint --proof mean.proof --json > mean/report.json
+for ext in oks okp okc; do
+  bloath prove "$src" example.midpoint --mode midpoint --proof mean.proof --out "mean/entry.$ext"
+done
+```
+
+Review the entry, domain, widened result and both interval bounds. The
+`.oks` here is a candidate statement until the consumer has reconstructed
+or approved it. Keep the approved copy under consumer control.
+
+* **OKS1** describes the subject, public graph and final request. It can
+  contain the linked images. Treat it as program data when distributing it.
+* **OKP1** carries the graph streams. The verifier compares the expanded
+  public bytes with the pin.
+* **OKC1** packages a descriptor and compact streams. The consumer checks
+  the descriptor against the pinned job and requires zero permission mask
+  and zero residual obligations.
+
+For the report above, take the fuel from the **target** job. A local
+goal bill or the search cost measures a different operation.
+
+```sh
+ticks=$(jq -er '.targets[0].jobs[] | select(.role == "target") | .total.ticks' mean/report.json)
+oath-replay --okp1 mean/entry.oks mean/entry.okp --fuel "$ticks"
+oath-replay --okc1 mean/entry.oks mean/entry.okc --fuel "$ticks"
+```
+
+Both invocations check a closed graph. With no `--expect-oath`, Lean
+derives the scalar identity from the supplied statement. In that case the
+consumer must already trust the selection of `.oks`. To check an externally
+approved native identity, append `--expect-oath HASH` **before** `--fuel`.
+Use `--views --expect-oath HASH` or `--point --expect-oath HASH` for those
+roles. The [identity functions](../lean/OathKernel/Replay/Pin.lean) encode
+the role separately.
+
+## Replay from source
+
+```sh
+bloath replay "$src" example.midpoint mean/entry.okc --mode midpoint --budget 0
+bloath replay "$src" example.midpoint mean/entry.okp --mode midpoint --budget 0
+```
+
+Bloath relinks the selected definition and reconstructs the statement from
+source. `--budget 0` disables proof search and retains the full certificate
+check. Keep the `.okc` or `.okp` suffix so Bloath can select the reader.
+If you also supply an attachment, Bloath checks every step in it. A
+successful Replay prints `PROVED` and exits zero. Unsupported requests,
+mismatched inputs, proof refusals and exhausted limits give `UNKNOWN` and
+exit 2.
+
+For the wider case, repeat generation and Replay with `example.midpoint_u32`
+and a separate output directory. The goal files linked from the
+[bridge](BRIDGE.md#both-linked-midpoints) are projections of the native
+reports. To reproduce the fields shown there, run:
+
+```sh
+jq '{v, op, scope, targets: [.targets[] | {
+  name, mode, roots, goals: [.goals[] | {
+    id, vars, given, need, deps, blocked, witness,
+    result: (.result | del(.certificate,.bill))
+  }], residual, verdict, counterexample
+}], exit}' mean/report.json
+```
+
+For the flag example, save the [scan attachment](BRIDGE.md#one-bounded-loop)
+as `scan.proof` and run:
+
+```sh
+bloath check examples/first.blood example.first --mode first --proof scan.proof --json
+```
+
+The [singleton example](SUPPORT.md#discover-functions-with-oath) illustrates
+an open goal. That check exits 2 and has no target certificate.
 
 ## Inspect a borrowed read and a string slice
 
-These two local safety checks need only the extracted verifier. The first
-function borrows a string from a vector. The second takes a range of bytes
-from a string.
+Save this separate attachment as `exits.proof`:
 
-```sh
-mkdir safety-example || exit 1
-cat > safety-example/reads.blood <<'BLOOD'
-@oath fn matches(v: Vec<str>, i: u64) -> bool {
-    if i < v.len() { v[i] == "first" } else { false }
-}
-@oath fn width(s: str, lo: u64, hi: u64) -> u64 {
-    s[lo..hi].len()
-}
-BLOOD
-bin/bloath prove safety-example/reads.blood matches --safety --json || exit 1
-bin/bloath goals safety-example/reads.blood width --safety --json && exit 1
-test "$?" -eq 2 || exit 1
+```text
+attach entry { finish by exits; }
 ```
 
-`matches` reports `PROVED` with one entry in `safety.inferred`. Bloath
-independently proved the index bound that Blood had already inferred.
-This result makes no edit and says nothing about which string was read.
+The [storage tests](../oath/native_storage_tests.blood) compare a guarded
+read with a branch that tests the complementary condition. For the `u32`
+case, put this definition in `read.blood`:
 
-`width` reports `UNKNOWN` (exit 2). Find `s[lo..hi]` in `safety.open_sites`.
-The matching entry in `safety.remaining` requires `lo <= hi <= s.len()`
-and both byte offsets to be UTF-8 character boundaries. For example,
-`0..1` fits in the two bytes of `"é"` but splits the character.
+```blood
+namespace aac
+@oath priv fn table_entry(table: [u32], index: u64) -> u32 {
+    if index < table.len() { return table[index] }; 0
+}
+```
+
+### Replay a safety certificate
+
+For `read.blood`, the guard must exclude `index == table.len()` before
+the read. Save the safety proof as a native `oath_kernel` certificate,
+then replay it offline against the same source:
+
+```sh
+bloath prove read.blood aac.table_entry --safety --out read.okp
+bloath replay read.blood aac.table_entry read.okp --safety --budget 0 --json
+```
+
+Use `read.okc` in both commands for the compact format. The consumer
+reconstructs the selected entry, linked code, safety obligation and any
+pinned oath hash. Replay checks the certificate with zero proof search.
+A changed entry or a certificate for a different mode fails Replay.
+`--assume` is for conditional inspection only. Bloath refuses to emit a
+certificate with it.
+
+To pass the same function to an external Lean tool, run:
+
+```sh
+bloath emit read.blood aac.table_entry --out read.bir --json
+```
+
+The [Lean decoder](../lean/Oath/BIR/Generic/Decode.lean) reads canonical
+linked BIR v33. [Export](SUPPORT.md#export-linked-bir) also works before
+the proof succeeds and outside the proof fragment. It runs no proof
+search and returns `emitted` on success, with no `PROVED` verdict.
+
+### Compare the two reads
+
+In `branch.blood` keep the same namespace, marker and signature and use
+`{ if index >= table.len() { 0 } else { table[index] } }` as the body.
+
+```sh
+bloath check branch.blood aac.table_entry --mode typed --reference read.blood --proof exits.proof --json
+```
+
+When `index == table.len()` both sides must return zero. Changing `<` to
+`<=` makes an invalid read reachable. A string slice has another
+requirement. Save this definition as `prefix.blood`:
+
+```blood
+namespace widgets
+@oath fn rtl_prefix(single: str, end: u64) -> u64
+    requires end < single.len() && (single.byte(end) & 192) != 128
+{ single[0..end].len() }
+```
+
+```sh
+bloath check prefix.blood widgets.rtl_prefix --mode contract --proof exits.proof --json
+```
+
+In `"é!"`, offset two begins `!`, but offset one points into `é`.
+The second clause excludes that continuation byte. With only the length
+test the function can fail the UTF-8 boundary check inside the body.
+
+### Replace a byte cursor loop
+
+The [packed-read comparison](../oath/native_packed_tests.blood) has two
+results: a big-endian word and the next cursor. Put the loop in `loop.blood`:
+
+```blood
+namespace git
+@oath fn be(d: [u8], at: u64) -> (u32,u64)
+    requires at <= d.len() && d.len() - at >= 4
+{
+    let word: u32 = 0
+    for i in 0..4u64 {
+        word = (word << 8) | d[at + i].to_u32()
+    }
+    (word,at + 4)
+}
+```
+
+In `packed.blood` keep the entire header including the `requires` clause
+and replace the body with:
+
+```blood
+{
+    let tail = d[at..d.len()]
+    (std.bytes.load_u32_be(tail,0),at + 4)
+}
+```
+
+```sh
+bloath check packed.blood git.be --mode typed --reference loop.blood --proof exits.proof --json
+```
+
+The first guard makes the subtraction safe. The second justifies all four
+reads and the updated cursor. A little-endian load can satisfy the same
+span check and still return a different word.
+
+## Check the native library exports
+
+The [example tests](../native-math/example_libs_tests.blood)
+write to `OATH_NATIVE_MATH_OUT` when it names an existing directory.
+Force the test to run so a cached test result cannot skip the writes.
+
+```sh
+mkdir library
+OATH_NATIVE_MATH_OUT="$PWD/library" BLOOD_NO_VERDICT_CACHE=1 \
+  blood test native-math/example_libs_tests.blood --engine native --show-output
+```
+
+There are six exported names: `slices_replace`, `slices_interval`,
+`slices_count_inv`, `oaths_bisection`, `oaths_induction` and `border_areas`.
+Each includes the native statement and certificate, the fixed consumer
+pin and both codec D streams. For example:
+
+```sh
+name=library/slices_interval
+oath-replay --okc1 "$name.oks" "$name.okc"
+```
+
+`--compact` checks the two streams against the fixed pin and reports
+frames, ticks and residuals. Use the reported charge to repeat the Check
+with exactly that much fuel:
+
+```sh
+bill=$(oath-replay --compact "$name.pin" "$name.1" "$name.2")
+ticks=$(printf '%s\n' "$bill" | sed -n 's/^CHECKED compact .* frames, \([0-9][0-9]*\) ticks, residual 0$/\1/p')
+test -n "$ticks"
+oath-replay --compact "$name.pin" "$name.1" "$name.2" --fuel "$ticks"
+```
+
+The expanded public stream must equal the independent `.pin`. Reducing
+the fuel by one tick must cause refusal. Omitting `--fuel` uses the
+16,000,000 tick cap. No budget can authorize an open residual. The
+[prime library](PRIMES.md#check-the-full-domain-substitution) exports
+the `.oks` and `.okc` pair through a separate test.
 
 ## Use Blood as the reference
 
-Read `examples/primes/reference.blood`. Its `@oath` function tries
-divisors up to the square root, with `requires` limiting `n` to
-0..10,000,000. `pin` computes a candidate oath hash and runs the
-admission witness. The first Replay establishes that trial division
-returns normally throughout that interval. The second proves the packed
-sieve returns the same answer on every input in it. The last reproduces
-`REFUTED` at 9: expected 4, observed 5. Its counterexample carries a
-proof that the reference works on the whole interval.
+For a project source snapshot use [`bloath pin` and `bloath replay`](OATHS.md#review-and-pin-a-snapshot).
+For a native Lean comparison, the [reference test](../lean/Checks/NativeReplayGate.lean)
+uses a `u8` input, two linked versions of `packet_channels`, the interval
+`0:255` and admission witness `4`. With that test's certificate saved as
+`proof.okc` and the consumer's native reference oath hash in `approved`,
+the invocation is:
 
 ```sh
-p=examples/primes
-trial=63e995392ccd1247ef783df76576b928d1bf0313f48c26460f114960c9e3e1f4
-bin/bloath pin "$p/reference.blood" --hash-only --witness 6
-bin/bloath equiv "$p/reference.blood" direct.trial "$p/reference.blood" direct.trial \
-  --expect-oath "$trial" --witness 6 --replay proofs/direct-trial.okp
-bin/bloath equiv "$p/reference.blood" direct.trial "$p/packed.blood" demo.packed \
-  --expect-oath "$trial" --witness 6 --replay proofs/direct-packed.okp
-bin/bloath equiv "$p/reference.blood" direct.trial "$p/mask.blood" demo.mask \
-  --expect-oath "$trial" --witness 6 --replay proofs/direct-mask.ocv && exit 1
-test "$?" -eq 1 || exit 1
+entry=oath_input:example.packet_channels
+oath-replay --okc1 statements.oks proof.okc \
+  --reference ref.bir impl.bir --reference-entry "$entry" --entry "$entry" \
+  --domain 0:255 --witness 4 --expect-oath "$approved"
 ```
 
-For the same comparison with a named candidate, `--oath` selects the
-Blood source. The sibling `demo.packed.proof` supplies the proof.
-`--emit-bir` saves both linked programs in Blood's intermediate
-representation (BIR).
+This route reads both linked images. The native reference oath hash also
+binds the two entry names, admission witness and statement. A project
+`oath.lock` alone cannot supply it.
+
+## Replay a counterexample
+
+The [native point reader](../lean/OathKernel/Replay/Counter.lean) checks a
+specific observation on the selected image. Use `--ocv` and the
+consumer's `--entry`, `--platform`, `--binding` and `--point`, followed
+by the mode below. These are the inputs used by the native Replay tests:
+
+| Format | Mode and point | Reproduced violation |
+|---|---|---|
+| OCV1 | `--point '[101]' --contract` | `run_start` violates its postcondition |
+| OCV2 | `--point '[4]' --scalar 3` | `packet_channels` returns two |
+| OCV3 | `--point '[[9,20,7],1]' --views 21` | `mod_u32_at` returns twenty |
+
+See the [complete OCV1 command](SUPPORT.md#replay-a-counterexample-in-lean).
+For a safety counterexample use `trap` in place of the expected scalar
+or view value. The point and expected observation must come from the
+intended claim. A successful point Replay confirms a violation; a
+rejected file gives no verdict on the general claim.
+
+## Check a delivered binary
+
+### Native OKS1 delivery
+
+This profile pins one linked export, with no BIR edits. Use separate
+directories for the [consumer pin and the delivery](../e2ev/cli.blood).
+Both inventories are exact:
+
+| Directory | Required files |
+|---|---|
+| Consumer pin | `selection`, `optimized.bir`, `entry.sha256` (32 raw bytes), `statements.oks` |
+| Delivery | `entry.wasm` or `entry.so`, plus exactly one of `proof.okp` and `proof.okc` |
+
+`selection` has three lines with a final newline. The first is
+`wasm-ground-oks1` or `native-ground-oks1`, the second `wasm` or `x64`
+respectively, and the third the selected export symbol. The second line
+can also be `bir33` on either target for a BIR-tagged subject. Use the
+same choice that was approved in the statement.
+
+With the directories assigned to the variables below, use the matching
+target pair. The pure-Blood `--oks1` route checks LLVM output.
 
 ```sh
-bin/bloath prove "$p/packed.blood" demo.packed --oath "$p/reference.blood" \
-  --expect-oath "$trial" --witness 6 --budget 0 --out direct-packed.okp --emit-bir
-for f in direct-packed.oks direct-packed.okp direct-packed.bir direct-packed.ref.bir; do
-  cmp "$f" "proofs/$f" || exit 1
-done
+bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle" --oks1
+oath-replay --wasm "$wasm_pin" "$wasm_bundle"
+bloath-e2ev --native-ground "$native_pin" "$native_bundle" --oks1
+oath-replay --x64 "$native_pin" "$native_bundle"
 ```
 
-## Inspect a proposed optimization
+For a structural delivery the Lean modes take `--structural` after the
+directories. Optional `--cached` comes next, then `--fuel N`. For Blood,
+`--cached` precedes `--oks1`. Cached calls repeat the checks. Each
+implementation has its own supported target profiles. Both the
+[Blood validator](../e2ev/native_ground.blood) and the [Lean bridge](../lean/OathKernel/Replay/Ground.lean)
+compute the delivered digest and reconstruct the final comparison.
+Translation and installation checks remain necessary after graph Check.
 
-The exported version uses `u32`. Review `release-examples/prime_count_reference.blood`
-and its `requires n <= 10_000_000` contract. Check the pin, then Replay
-the reference proof, the optimized algorithm's proof and the proof for
-binary search on every represented slice and key. Repeat `--opt` for each
-distinct site in one batch (O1).
-Each JSON report below should
-match the bundled copy, with `optimization.o1` set to `validated` and
-`optimization.applied` set to `false`.
+The [Blood pool format](../e2ev/pool.blood) shares repeated frames for a
+single architecture. Packing takes pin and bundle directories. Replay takes
+the same ordered pins with **image files**:
 
 ```sh
-ref=release-examples/prime_count_reference.blood
-pin=3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362
-test "$(bin/bloath pin "$ref" --hash-only)" = "$pin" || exit 1
-bin/bloath replay "$ref" direct.prime_count_reference proofs/prime-reference.okp \
-  --oath "$ref" --expect-oath "$pin" --opt 0.6.2 --json > prime-reference.check
-bin/bloath replay release-examples/prime example.prime_count_efficient proofs/prime-count.okp \
-  --oath "$ref" --expect-oath "$pin" --opt 0.8.13 --json > prime-count.check
-bin/bloath replay release-examples/search example.binary_search proofs/export-search.okp \
-  --opt 0.3.6 --json > export-search.check
-for name in prime-reference prime-count export-search; do cmp "$name.check" "$name.json" || exit 1; done
+bloath-e2ev --wasm-ground --pack-pool web.okb "$wasm_pin" "$wasm_bundle"
+bloath-e2ev --wasm-ground --pool web.okb "$wasm_pin" "$wasm_bundle/entry.wasm"
 ```
 
-For `prime_count_efficient`, both functions return normally and agree on the
-permitted interval. On larger `u32` inputs, the original and edited
-exports take the same entry `requires` trap. To inspect the available
-sites directly from the source and its sibling proofs:
+### Full build delivery
+
+The [required translation workflow](OPTIMIZATION.md#require-a-checked-translation)
+uses the source and build records too. Use its own `*-ground-v1` directories
+without `--oks1`. The delivery repeats the public files byte for byte:
+
+* `selection`, `toolchain`, `installation`, numbered `source.0` and
+  subsequent source files, `original.bir`, `edited.bir`, `batch`,
+  `release.bir`, `optimized.bir` and the selected image. Wasm also needs
+  `baseline.wasm`. A recorded declined image belongs to the structural route.
+* Reference mode also pins `oath.lock`, `oath.hash`, `reference.bir` and
+  `statements.oks`. The delivery adds `proof.okp`.
+* Safety mode adds `safety.plan` and, where needed, `inferred.plan` to
+  the delivery. Wasm deliveries also include `digests`.
 
 ```sh
-bin/bloath prove release-examples/prime --oath "$ref" --expect-oath "$pin" --explain-opt
+bloath-e2ev --native-ground "$build_pin" "$build_bundle"
+oath-replay --native-ground "$build_pin" "$build_bundle"
 ```
 
-For an ordinary project build, pin the reviewed reference once and
-keep the resulting `release-examples/prime/oath.lock`:
+Use `--wasm-ground` for the Wasm build layout. Set `OATH_REPLAY` to the
+chosen executable to override the builder's default `bloath-e2ev`.
+An optional `--sidecar FILE` is a hint checked against fresh decoding.
+Preserve the accepted target, route, installation assumptions and bytes.
+
+### Direct BIR comparison
+
+If the consumer already trusts the selected BIR and symbol, the
+[pure-Blood CLI](../e2ev/main.blood) also accepts:
 
 ```sh
-bin/bloath pin "$ref" --as example.prime_count_efficient --project release-examples/prime
-bin/bloath check release-examples/prime
-(
-  export PATH="$PWD/bin:$PATH"
-  cd release-examples/prime || exit 1
-  bloath build . --cdylib --release --explain -o prime.so
-)
+bloath-e2ev wasm32 "$symbol" optimized.bir entry.wasm
+bloath-e2ev x86_64 "$symbol" optimized.bir entry.so
 ```
 
-The project build needs an external compiler and linker. It checks the
-pinned oath and removes the three proved checks together. Run it on a
-working copy after the bundled Replay steps.
-To compare just one edit (O2), select a site and add `--opt-out NEW_DIR`.
-The selected `@export` supplies the symbol. This step requires Clang and
-LLD for Linux x86-64, plus `wasm-ld` for `--target wasm32-unknown-unknown`.
-The proof verdict controls the exit code. For a required build, also
-check `optimization.stage == "complete"`, `optimization.applied == true`
-and the expected target, symbol and output digest in `--json`.
-
-The plain search in `examples` has a totality proof. Only the marked
-export above requests an edit. Two more bundled checks cover functions
-that return zero above 10,000,000 on a full `u32` domain:
-
-```sh
-guarded=cf41551b1372925bf366a60aa5f76fd9daf0642292f6b295a571f2b153d7b63f
-bin/bloath replay examples example.binary_search proofs/total.okp --json > total.check
-bin/bloath replay "$p/guarded.blood" direct.guarded proofs/guarded-trial.okp \
-  --reference "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
-  --explain-opt --opt 0.9.2 --json > guarded-trial.check
-bin/bloath replay release-examples/guarded example.prime_count proofs/guarded-packed.okp \
-  --reference "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
-  --explain-opt --opt 0.18.17 --json > guarded-packed.check
-for name in total guarded-trial guarded-packed; do cmp "$name.check" "$name.json" || exit 1; done
-```
-
-## Count primes
-
-Review `examples/primes/spec.proof` and `million.proof` with the five
-oath manifests. Both definitions count primes from 2 through `n` by
-checking all ordered pairs of factors in `2..t` for each candidate `t`.
-Trial division and the packed sieve agree on **0..10,000,000**. The byte
-sieve has 1,000,001 cells and covers **0..1,000,000**. Its oath hash
-cannot authorize the full-domain substitution.
-
-```sh
-p=examples/primes
-full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
-million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
-bin/bloath replay "$p/trial.blood" demo.trial proofs/trial.okp \
-  --oath "$p/trial.oath" --expect-oath "$full"
-bin/bloath replay "$p/packed.blood" demo.packed proofs/packed.okp \
-  --oath "$p/packed.oath" --expect-oath "$full"
-bin/bloath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
-  --oath "$p/trial.oath" --right-oath "$p/packed.oath" \
-  --expect-oath "$full" --replay proofs/trial-packed.okp
-bin/bloath replay "$p/sieve.blood" demo.sieve proofs/sieve.okp \
-  --oath "$p/sieve.oath" --expect-oath "$million"
-bin/bloath replay "$p/mask.blood" demo.mask proofs/mask.ocv \
-  --oath "$p/mask.oath" --expect-oath "$full" && exit 1
-test "$?" -eq 1 || exit 1
-bin/bloath replay "$p/stride.blood" demo.stride proofs/stride.ocv \
-  --oath "$p/stride.oath" --expect-oath "$million" && exit 1
-test "$?" -eq 1 || exit 1
-```
-
-The first four commands return `PROVED`. The last two return `REFUTED`
-(exit 1). At 9 the wrong mask sets bit 1 and reads bit 4. The count is 5
-instead of 4. At 6 the wrong stride skips 6 after marking 4. The count
-is 4 instead of 3. In both cases the proof establishes domain membership
-and the expected answer; Blood's evaluator reproduces the wrong result.
-
-Rebuild the packed sieve certificate and compare it with the archived files:
-
-```sh
-bin/bloath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
-  --expect-oath "$full" --proof "$p/packed.proof" --budget 0 \
-  --out packed.okp --emit-bir
-for f in packed.oks packed.okp packed.bir; do cmp "$f" "proofs/$f" || exit 1; done
-```
-
-## Search and compare immutable slices
-
-Review `examples/slices/search.proof` and `examples/slices/prefix.proof`.
-The lower and upper searches return insertion positions: the length of
-the prefix `< key` or `≤ key` respectively on sorted inputs. Both
-terminate and return a position at most `xs.len` even on unsorted inputs,
-through length `2³²−1`. The two `equiv` replays check that changing the
-midpoint helper preserves the caller's result throughout that whole domain.
-Each comparison needs only its combined `.oks` and `.okp` pair.
-
-```sh
-s=examples/slices
-lower=e2f97561d8973c6952f9a20692ecd5ca0c33c71eb5010f6ee27210aa027b186a
-upper=ca544049c2e974f3fc559341e556e00c30a035a77e95c250be79cf557eac3fc0
-diff=c001adb20b1ff99760ffd1dd9e62c77f3f16b05cb16c5654c4ddcca2c663dabe
-for side in lower upper; do
-  if [ "$side" = lower ]; then target=binary_search; pin=$lower
-  else target=upper_bound; pin=$upper; fi
-  for suffix in '' _alt; do
-    name=$side$suffix
-    bin/bloath replay examples "example.$target$suffix" "proofs/$name.okp" \
-      --oath "$s/$name.oath" --expect-oath "$pin" --json > "$name.check" || exit 1
-    cmp "$name.check" "$name.json" || exit 1
-  done
-  bin/bloath equiv examples "example.$target" examples "example.${target}_alt" \
-    --oath "$s/$side.oath" --right-oath "$s/${side}_alt.oath" \
-    --expect-oath "$pin" --replay "proofs/${side}_swap.okp" || exit 1
-done
-bin/bloath replay examples example.first_diff proofs/first_diff.okp \
-  --oath "$s/first_diff.oath" --expect-oath "$diff"
-```
-
-`first_diff` returns the first unequal index, or the shorter length
-when the two views agree that far. Only the shorter length must fit `u32`.
-The following four replays should each print `REFUTED` and exit **1**:
-
-```sh
-refute() {
-  bin/bloath replay examples "example.$1" "proofs/$2.ocv" \
-    --oath "$s/$2.oath" --expect-oath "$3" && return 1
-  test "$?" -eq 1
-}
-refute upper_bound tie "$lower" || exit 1
-refute missing_bounds bounds "$lower" || exit 1
-refute binary_search_adjacent adjacent "$lower" || exit 1
-refute first_diff_bug first_diff_bug "$diff" || exit 1
-```
-
-On `[1,1]`, key `1`, the upper search returns `2` where the lower
-specification requires `0`. `missing_bounds` reads the empty slice.
-`adjacent` rejects `(0,2)` inside the caller. The buggy comparison
-returns `2` on `[1,3]` and `[1,2]`, whose first difference is at `1`.
-To regenerate a search proof, supply the existing scalar certificate:
-
-```sh
-bin/bloath prove examples example.binary_search --oath "$s/lower.oath" \
-  --expect-oath "$lower" --proof "$s/lower.proof" --callee-proof proofs/midpoint_u32.okp \
-  --budget 0 --out lower.okp --emit-bir
-for f in lower.oks lower.okp lower.bir; do cmp "$f" "proofs/$f" || exit 1; done
-```
-
-## Try a short attachment
-
-The verifier supplies the obligations for `attach entry := ...` and
-`attach live := ...`. The short `first_diff` attachment reproduces both
-packaged files. `--costs` reports fuel, conversion, table sizes and
-remaining budgets for the whole graph, each module and each declaration.
-It adds `costs.checking` and `costs.elaboration` to JSON reports.
-
-```sh
-s=examples/slices
-diff=c001adb20b1ff99760ffd1dd9e62c77f3f16b05cb16c5654c4ddcca2c663dabe
-bin/bloath prove examples example.first_diff --oath "$s/first_diff.oath" \
-  --expect-oath "$diff" --proof "$s/first_diff_short.proof" --budget 0 \
-  --out first_diff.okp --costs --json > first_diff.costs.json
-for f in first_diff.oks first_diff.okp; do cmp "$f" "proofs/$f" || exit 1; done
-```
-
-The archive also includes a source exercise. Review `tally.proof`:
-`count_lt` must count all words strictly below the key, in any order,
-through length `2³²−1`. Generate its pair locally:
-
-```sh
-count=7a8258e0a9b111db0fd5d595e34868de49f19aafd1c4086604ad71e54cccf402
-bin/bloath prove "$s/count_lt.blood" audit.count_lt --oath "$s/count_lt.oath" \
-  --expect-oath "$count" --proof "$s/count_lt_short.proof" --budget 0 \
-  --out count_lt.okp --costs --json > count_lt.costs.json
-bin/bloath replay "$s/count_lt.blood" audit.count_lt count_lt.okp \
-  --oath "$s/count_lt.oath" --expect-oath "$count"
-```
-
-The `<=` variant returns 3 instead of 1. Its `attach domain` and
-`attach expected` terms prove the pointwise premises. Both commands
-below print `REFUTED` and exit 1.
-
-```sh
-bin/bloath prove "$s/count_lt.blood" audit.count_lt_bug --oath "$s/count_lt_bug.oath" \
-  --expect-oath "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
-  --counterexample '[[2,1,2],2]:1' --out count_lt_bug.ocv && exit 1
-test "$?" -eq 1 || exit 1
-bin/bloath replay "$s/count_lt.blood" audit.count_lt_bug count_lt_bug.ocv \
-  --oath "$s/count_lt_bug.oath" --expect-oath "$count" && exit 1
-test "$?" -eq 1 || exit 1
-```
-
-## Regenerate the scalar examples
-
-To rebuild the other eight scalar certificates with BIR companions and
-compose both comparisons:
-
-```sh
-bin/bloath prove examples example.midpoint_u32 --out midpoint_u32.okp --emit-bir
-bin/bloath prove examples/remaining.blood demo.remaining \
-  --proof examples/remaining.proof --budget 0 --out remaining.okp --emit-bir
-bin/bloath prove examples/countdown.blood demo.countdown \
-  --proof examples/countdown.proof --budget 0 --out countdown.okp --emit-bir
-bin/bloath prove examples/recede.blood demo.recede \
-  --proof examples/recede.proof --budget 0 --out recede.okp --emit-bir
-approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/bloath prove examples/oaths/double.blood demo.double \
-  --oath examples/oaths/double.oath --expect-oath "$approved" \
-  --proof examples/oaths/double.proof --budget 0 --out double.okp --emit-bir
-bin/bloath prove examples/oaths/repeated.blood demo.repeated \
-  --oath examples/oaths/repeated.oath --expect-oath "$approved" \
-  --proof examples/oaths/repeated.proof --budget 0 --out repeated.okp --emit-bir
-bin/bloath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
-  --oath examples/oaths/repeated.oath --right-oath examples/oaths/double.oath \
-  --expect-oath "$approved" --left-proof repeated.okp --right-proof double.okp \
-  --budget 0 --out equiv.okp
-for name in bisect split; do
-  bin/bloath prove "examples/oaths/$name.blood" "demo.$name" \
-    --oath "examples/oaths/$name.oath" --expect-oath "$approved" \
-    --proof "examples/oaths/$name.proof" --budget 0 --out "$name.okp" --emit-bir
-done
-bin/bloath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
-  --oath examples/oaths/bisect.oath --right-oath examples/oaths/split.oath \
-  --expect-oath "$approved" --left-proof bisect.okp --right-proof split.okp \
-  --budget 0 --out bisect-split.okp
-for name in midpoint_u32 remaining countdown recede bisect split double repeated; do
-  cmp "$name.bir" "proofs/$name.bir" || exit 1
-done
-for name in midpoint_u32 remaining countdown recede bisect split double repeated bisect-split equiv; do
-  cmp "$name.oks" "proofs/$name.oks" || exit 1
-  cmp "$name.okp" "proofs/$name.okp" || exit 1
-done
-```
-
-## Independent checks
-
-The default release archive `bloath-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`
-is pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
-dependency. Verify `bin/bloath-e2ev` runs offline without host tools:
-
-```sh
-env -i PATH=/nonexistent bin/bloath-e2ev
-```
-
-It prints `usage: e2ev ...` and exits 2. For optional independent Lean
-cross-checking, download the separate
-`bloath-lean-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz` archive
-(containing `bin/oath-replay`, `LICENSE` and `README.md`), verify its
-`.sha256` file and extract it beside `bloath/`. Then check the combined
-proof without installing Lean:
-
-```sh
-env -i PATH=/nonexistent ../bloath-lean/bin/oath-replay proofs/combined.okp
-```
-
-This checks the graph enclosed in the certificate. To bind it to a
-reviewed pin, also run `bin/bloath proof replay proofs/combined.pin proofs/combined.okp`.
-
-`--emit-bir` writes the linked v33 envelope beside an `.okp` or `.ocv`.
-Direct comparisons also save `.ref.bir`. Blood relinks the source on
-Replay. The independent verification suite needs the matching source
-checkout and pinned Lean toolchain. From `lean/`:
-
-```sh
-lean --run Verify.lean --external /path/to/bloath/proofs /path/to/bloath/bin/bloath
-```
-
-This builds the independent Lean reference checker (`oath-replay`) and
-the pure Lean `oath-inventory`, runs standalone Checks and exercises
-live source links and selected BIR files from the archive. Lean and
-`nanoda` check the independent soundness proofs and refusal controls.
-`lean --run Verify.lean --comparator` is a separate clean run. It needs
-Linux sandbox support and checks 32 selected constructive statements with
-six kernels. See `lean/README.md` in the source checkout for prerequisites.
-
-### Check a delivered binary
-
-Ordinary source Replay stops at BIR. To check a specific `.wasm` or Linux
-x86-64 `.so`, you also need an independently approved target directory
-(`PIN_DIR`) and a matching delivery (`BUNDLE_DIR`). These are separate
-inputs. The archive's `proofs/` and a `build --translation` capture alone
-cannot supply them. From the extracted archive, run the matching command
-using the default pure-Blood `bin/bloath-e2ev` or substitute
-`../bloath-lean/bin/oath-replay` for optional independent Lean
-cross-checking:
-
-- **Ground replay mode (`bloath-e2ev --native-ground|--wasm-ground`, invoked
-  by `bloath --require-translation`):** covers single-argument unsigned word
-  `compose` entries on `toolchain: "0.0.30"` (LLVM route for single-block
-  32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
-  Wasm32; structural route for the three single-block-candidate reference
-  ecosystem examples `varint_len`, `ilog`, `frame_samples`).
-- **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
-  ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
-  `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
-  `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
-  optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
-  This mode validates Blood 0.0.30 LLVM cdylibs including supported
-  trapping contracts and their blame dispatcher, as well as Wasm modules.
-  `value_size`, `slots_of`, and those view/record/optional-byte shapes are
-  validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
-  replay.
-- **Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`):** supports
-  multi-argument word entries (`scalar`, `control`, `numeric` and Wasm
-  `aggregate`). For Blood 0.0.30, `oath-replay --native-ground` validates
-  supported infallible LLVM cdylibs and the structural fallback. The new
-  thread-local storage layout and split trap dispatcher still need Lean
-  proofs. Use the default checker's direct mode for those trapping cdylibs.
-
-```sh
-bin/bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle"
-bin/bloath-e2ev --native-ground "$native_pin" "$native_bundle"
-```
-
-Inspect the entry, route and installation requirements before using the
-checked bytes. Each route checks the source closure, original BIR, authorized
-batch, target release BIR and delivered file together. A declined LLVM
-translation can use a separately checked structural result for the same
-inputs. Only the selected file is covered. For a required project build,
-use `-o NEW_DIR` with
-`--require-translation wasm32 PIN_DIR BUNDLE_DIR` or
-`--require-translation x86_64 PIN_DIR BUNDLE_DIR`. Repeat once for both.
-`--require-translation` looks for `bloath-e2ev` beside `bloath` first,
-then sibling `oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
-Setting `OATH_REPLAY` overrides all default locations (for example,
-`OATH_REPLAY="$PWD/../bloath-lean/bin/oath-replay"`). An empty
-or unusable override fails the check.
-A refused required translation exits 2 and publishes no output.
-See `docs/OPTIMIZATION.md` and the trust table in `docs/PROGRESS.md` in
-the source checkout for the calling convention, memory and runtime limits.
-
-## Counterexamples and mathematics
-
-To see a counterexample, run the following commands separately. Both
-should exit **1** and identify the overflowing addition in `example.naive`.
-Exit **2** means the result is inconclusive or the invocation was invalid.
-
-```sh
-bin/bloath refute examples example.naive --out naive.ocv --emit-bir
-bin/bloath replay examples example.naive naive.ocv
-```
-
-`refute` searches and deterministically shrinks a failing input. Blood's
-evaluator confirms the failure. No confirmed input gives `UNKNOWN`.
-For OCV1 scalar contract failures, the optional `bloath-lean` archive
-provides `oath-replay --ocv` with `--contract`. It checks the point
-against an independently selected BIR file, entry, platform and subject.
-Use `bin/bloath replay` for the OCV2 and OCV3 examples above.
-
-In `math/index.proof`, `lookup_build_index` states that a binary range
-lookup on a stable sorted index recovers every matching original record
-in input order. `lookup_insertion` uses the other sorting implementation.
-For a concrete example see `math/examples.proof`. To inspect checking costs:
-
-```sh
-bin/bloath proof bench math/index.proof
-```
-
-`proofs/SHA256SUMS` covers 18 mathematical kernel pin (`.pin`) and
-certificate (`.okp`) pairs, including the arithmetic and iteration libraries.
-The three `counter_*` modules prove that specific defective implementations
-fail their specifications. `math/rejected/append_length.proof` should
-fail checking with exit 1. `proofs/LINKED.sha256` covers 31 linked
-`.oks`/`.okp` pairs, seven `.ocv` files and 38 `.bir` files. The linked certificates
-bind this compiler image, store, sources and linked intermediate code.
-
-`proofs/GRAPHS.sha256` covers ten mathematical graph pairs (`.pin`, `.okp`):
-`unsigned`, `mergesort`, `index`, `examples`, `combined`, `compute`, `transfer`,
-`views`, `primes` and `words`. Three pairs (`unsigned`, `index` and
-`examples`) also appear in `proofs/SHA256SUMS`.
-The combined example imports both the search and execution
-libraries, including two distinct declarations each named `Run`, `Fits`
-and `done`. Check it with `bin/bloath proof bench math/combined.proof`.
-`math/compute.proof` checks the sum of the first million squares by
-induction, binary arithmetic and exact division. `math/transfer.proof`
-proves that transferring a counter one unit at a time terminates and
-returns the same value as returning the input directly.
-`math/words.proof` proves bounds for fixed-width operations and shows that
-setting a bit leaves every other bit unchanged. Checking against `.proof`
-source reconstructs the ordered imports, obligations and definitions.
-Standalone Check verifies every reachable module from the fixed signature.
-
-Review the definitions and theorems in the source you intend to rely on.
-`proof replay` with source skips theorem bodies. With a reviewed `.pin`,
-it compares the entire kernel pin, including the proposed terms, to the
-pin in the `.okp`. With a reviewed `.oks`, it checks the proof against
-the selected statements, definitions and imports. The checksum list
-detects changed files; it cannot establish that
-the theorems match your intent or that the executable is trustworthy.
-
-For example, `bin/bloath proof replay proofs/midpoint.oks proofs/midpoint.okp`
-checks just the supplied core statements. Use `replay examples ...` above to
-also establish their binding to the selected function. Both routes check
-the whole module from scratch in `oath_kernel`. The same distinction applies
-to standalone `bin/bloath proof replay proofs/double.oks proofs/double.okp` and
-Replay under a pinned oath. These source results depend on faithful lowering
-and translation of the linked intermediate code. A final-binary result
-requires the additional target check above. Both rely on the intended
-specification, faithful input capture, checker implementations and the
-correspondence of formal definitions with the system used.
+Use the BIR for the chosen target. This checks the selected translation
+only. Source selection, the oath, any edits and the choice of release
+image must be established separately. A refused translation leaves
+end-to-end verification `UNKNOWN`.

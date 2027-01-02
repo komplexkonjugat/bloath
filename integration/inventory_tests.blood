@@ -1,0 +1,543 @@
+/// One native closure per test keeps the 240 second deadline local.
+/// Consumer inventory: directory, module, roots, goals, target rows and ticks.
+namespace corpus
+
+@timeout(secs: 240)
+test "Check and Replay examples/countdown" provide { std.sys.SystemFs } {
+    closure("examples","countdown",420,3346,3120,7768)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/bisect" provide { std.sys.SystemFs } {
+    closure("examples/oaths","bisect",493,3873,65359,294516)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/bisection" provide { std.sys.SystemFs } {
+    closure("examples/oaths","bisection",487,3835,61666,257672)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/bounds" provide { std.sys.SystemFs } {
+    closure("examples/oaths","bounds",404,3213,35400,98783)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/divide" provide { std.sys.SystemFs } {
+    closure("examples/oaths","divide",445,3471,41428,162966)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/double" provide { std.sys.SystemFs } {
+    closure("examples/oaths","double",410,3260,39361,118726)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/five" provide { std.sys.SystemFs } {
+    closure("examples/oaths","five",408,3244,10779,36006)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/induction" provide { std.sys.SystemFs } {
+    closure("examples/oaths","induction",508,3980,50732,225072)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/parts" provide { std.sys.SystemFs } {
+    closure("examples/oaths","parts",482,3750,54234,213044)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/repeated" provide { std.sys.SystemFs } {
+    closure("examples/oaths","repeated",514,4019,51662,224679)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/spec" provide { std.sys.SystemFs } {
+    closure("examples/oaths","spec",363,2877,404,454)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/oaths/split" provide { std.sys.SystemFs } {
+    closure("examples/oaths","split",488,3788,58476,249248)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/agreement" provide { std.sys.SystemFs } {
+    closure("examples/primes","agreement",936,7596,254511,1847366)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/bounds" provide { std.sys.SystemFs } {
+    closure("examples/primes","bounds",577,4186,103385,513864)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/candidates" provide { std.sys.SystemFs } {
+    closure("examples/primes","candidates",698,5333,103040,566152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/coordinates" provide { std.sys.SystemFs } {
+    closure("examples/primes","coordinates",614,4541,51458,222344)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/counting" provide { std.sys.SystemFs } {
+    closure("examples/primes","counting",629,4599,73133,367931)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/crossing" provide { std.sys.SystemFs } {
+    closure("examples/primes","crossing",763,6032,67450,281692)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/demo.packed" provide { std.sys.SystemFs } {
+    closure("examples/primes","demo.packed",946,7672,255660,1874573)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/direct.guarded" provide { std.sys.SystemFs } {
+    closure("examples/primes","direct.guarded",706,5371,79934,367301)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/direct.trial" provide { std.sys.SystemFs } {
+    closure("examples/primes","direct.trial",699,5338,98125,508080)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/divisors" provide { std.sys.SystemFs } {
+    closure("examples/primes","divisors",689,5261,135369,678152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/guard" provide { std.sys.SystemFs } {
+    closure("examples/primes","guard",633,4625,10928,36400)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/guarded_packed" provide { std.sys.SystemFs } {
+    closure("examples/primes","guarded_packed",945,7685,244408,1771949)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/guarded_runs" provide { std.sys.SystemFs } {
+    closure("examples/primes","guarded_runs",705,5369,80565,369965)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/marks" provide { std.sys.SystemFs } {
+    closure("examples/primes","marks",739,5756,91890,358541)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/million" provide { std.sys.SystemFs } {
+    closure("examples/primes","million",636,4641,12790,42761)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/nine" provide { std.sys.SystemFs } {
+    closure("examples/primes","nine",756,5897,96133,364939)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/odd_count" provide { std.sys.SystemFs } {
+    closure("examples/primes","odd_count",666,4978,84515,360947)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/odd_loop" provide { std.sys.SystemFs } {
+    closure("examples/primes","odd_loop",931,7581,261604,1953457)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/odds" provide { std.sys.SystemFs } {
+    closure("examples/primes","odds",602,4448,45750,199474)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/outer" provide { std.sys.SystemFs } {
+    closure("examples/primes","outer",802,6407,166565,940752)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/packed" provide { std.sys.SystemFs } {
+    closure("examples/primes","packed",944,7657,255446,1920801)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/packed_bits" provide { std.sys.SystemFs } {
+    closure("examples/primes","packed_bits",652,4892,114228,596123)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/packed_rows" provide { std.sys.SystemFs } {
+    closure("examples/primes","packed_rows",847,6829,212058,1242960)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/primes" provide { std.sys.SystemFs } {
+    closure("examples/primes","primes",169,1602,58663,162944)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/row" provide { std.sys.SystemFs } {
+    closure("examples/primes","row",780,6182,89979,455979)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/scan" provide { std.sys.SystemFs } {
+    closure("examples/primes","scan",794,6328,146885,779597)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/sieve" provide { std.sys.SystemFs } {
+    closure("examples/primes","sieve",804,6410,151950,835370)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/six" provide { std.sys.SystemFs } {
+    closure("examples/primes","six",756,5897,90935,344239)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/small" provide { std.sys.SystemFs } {
+    closure("examples/primes","small",754,5895,92611,327842)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/spec" provide { std.sys.SystemFs } {
+    closure("examples/primes","spec",640,4670,16076,56174)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/strike" provide { std.sys.SystemFs } {
+    closure("examples/primes","strike",904,7359,248811,1699152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/trial" provide { std.sys.SystemFs } {
+    closure("examples/primes","trial",711,5409,101775,539610)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/primes/words" provide { std.sys.SystemFs } {
+    closure("examples/primes","words",362,2876,100491,456889)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/recede" provide { std.sys.SystemFs } {
+    closure("examples","recede",424,3371,2794,4902)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/remaining" provide { std.sys.SystemFs } {
+    closure("examples","remaining",396,3229,43404,89733)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/restricted" provide { std.sys.SystemFs } {
+    closure("examples","restricted",401,3263,46418,101356)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/adjacent" provide { std.sys.SystemFs } {
+    closure("examples/slices","adjacent",391,3690,15758,32630)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/bounds" provide { std.sys.SystemFs } {
+    closure("examples/slices","bounds",391,3690,15639,32475)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/count_inv" provide { std.sys.SystemFs } {
+    closure("examples/slices","count_inv",214,1879,15315,46858)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/count_lt" provide { std.sys.SystemFs } {
+    closure("examples/slices","count_lt",228,1976,25671,82907)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/count_lt_bug" provide { std.sys.SystemFs } {
+    closure("examples/slices","count_lt_bug",222,1921,17056,36676)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/count_lt_short" provide { std.sys.SystemFs } {
+    closure("examples/slices","count_lt_short",230,1979,14433,42622)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/first_diff" provide { std.sys.SystemFs } {
+    closure("examples/slices","first_diff",335,3278,37798,138896)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/first_diff_bug" provide { std.sys.SystemFs } {
+    closure("examples/slices","first_diff_bug",180,1536,18528,36090)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/first_diff_short" provide { std.sys.SystemFs } {
+    closure("examples/slices","first_diff_short",337,3281,24431,95940)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/inputs" provide { std.sys.SystemFs } {
+    closure("examples/slices","inputs",168,1390,16478,32610)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/insertion_point" provide { std.sys.SystemFs } {
+    closure("examples/slices","insertion_point",608,5782,111375,680360)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/interval" provide { std.sys.SystemFs } {
+    closure("examples/slices","interval",600,5726,128221,828685)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/lower" provide { std.sys.SystemFs } {
+    closure("examples/slices","lower",611,5791,113686,707129)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/lower_short" provide { std.sys.SystemFs } {
+    closure("examples/slices","lower_short",610,5787,111106,682022)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/midpoint_alt" provide { std.sys.SystemFs } {
+    closure("examples/slices","midpoint_alt",149,1299,28407,94145)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/narrow" provide { std.sys.SystemFs } {
+    closure("examples/slices","narrow",607,5796,73302,407366)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/prefix" provide { std.sys.SystemFs } {
+    closure("examples/slices","prefix",174,1490,10121,36089)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/ranges" provide { std.sys.SystemFs } {
+    closure("examples/slices","ranges",394,3723,44172,195868)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/replace" provide { std.sys.SystemFs } {
+    closure("examples/slices","replace",188,1599,30887,118819)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/safety" provide { std.sys.SystemFs } {
+    closure("examples/slices","safety",509,4115,25254,98069)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/search" provide { std.sys.SystemFs } {
+    closure("examples/slices","search",386,3654,5712,23914)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/suffix" provide { std.sys.SystemFs } {
+    closure("examples/slices","suffix",216,1867,20909,79655)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/tally" provide { std.sys.SystemFs } {
+    closure("examples/slices","tally",220,1919,16865,34115)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/tie" provide { std.sys.SystemFs } {
+    closure("examples/slices","tie",392,3691,16769,34211)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/total" provide { std.sys.SystemFs } {
+    closure("examples/slices","total",608,5798,73870,414244)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay examples/slices/upper" provide { std.sys.SystemFs } {
+    closure("examples/slices","upper",611,5791,113953,712736)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/border/areas" provide { std.sys.SystemFs } {
+    closure("release-examples/border","areas",419,3315,49212,143896)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/border/edges" provide { std.sys.SystemFs } {
+    closure("release-examples/border","edges",453,3603,45288,125572)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/border/frame" provide { std.sys.SystemFs } {
+    closure("release-examples/border","frame",454,3602,53678,178527)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/border/runs" provide { std.sys.SystemFs } {
+    closure("release-examples/border","runs",452,3599,54563,180672)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/border/tiles.frame" provide { std.sys.SystemFs } {
+    closure("release-examples/border","tiles.frame",453,3601,52033,172287)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/border/tiles" provide { std.sys.SystemFs } {
+    closure("release-examples/border","tiles",421,3318,9786,38300)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/bounds" provide { std.sys.SystemFs } {
+    closure("release-examples","bounds",577,4186,103385,513864)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/candidates" provide { std.sys.SystemFs } {
+    closure("release-examples","candidates",698,5333,103040,566152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/counting" provide { std.sys.SystemFs } {
+    closure("release-examples","counting",629,4599,73133,367931)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/divisors" provide { std.sys.SystemFs } {
+    closure("release-examples","divisors",689,5261,135369,678152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/agreement" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","agreement",936,7596,254511,1847366)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/bounded" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","bounded",949,7684,261475,1954644)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/bounds" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","bounds",577,4186,103385,513864)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/candidates" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","candidates",698,5333,103040,566152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/coordinates" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","coordinates",614,4541,51458,222344)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/counting" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","counting",629,4599,73133,367931)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/crossing" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","crossing",763,6032,67450,281692)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/divisors" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","divisors",689,5261,135369,678152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/marks" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","marks",739,5756,91890,358541)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/odd_count" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","odd_count",666,4978,84515,360947)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/odd_loop" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","odd_loop",931,7581,261604,1953457)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/odds" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","odds",602,4448,45750,199474)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/packed_bits" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","packed_bits",652,4892,114228,596123)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/packed_rows" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","packed_rows",847,6829,212058,1242960)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/prime_count_efficient" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","prime_count_efficient",946,7675,256753,1884708)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/primes" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","primes",169,1602,58663,162944)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/strike" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","strike",904,7359,248811,1699152)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime/words" provide { std.sys.SystemFs } {
+    closure("release-examples/prime","words",362,2876,100491,456889)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/prime_count_reference" provide { std.sys.SystemFs } {
+    closure("release-examples","prime_count_reference",699,5338,98134,508233)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/primes" provide { std.sys.SystemFs } {
+    closure("release-examples","primes",169,1602,58663,162944)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/search/binary_search" provide { std.sys.SystemFs } {
+    closure("release-examples/search","binary_search",608,5798,73884,414510)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/search/narrow" provide { std.sys.SystemFs } {
+    closure("release-examples/search","narrow",607,5796,73302,407366)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/search/replace" provide { std.sys.SystemFs } {
+    closure("release-examples/search","replace",188,1599,30887,118819)?
+}
+
+@timeout(secs: 240)
+test "Check and Replay release-examples/search/safety" provide { std.sys.SystemFs } {
+    closure("release-examples/search","safety",509,4115,25254,98069)?
+}
