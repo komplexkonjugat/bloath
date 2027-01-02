@@ -96,7 +96,8 @@ private def rootLink (cmd : Option String) (entry manifest src : String) : IO (O
     let pkg := dir / "pkg"
     IO.FS.createDir pkg
     IO.FS.writeFile (pkg / "package.blood") manifest
-    IO.FS.writeFile (pkg / "input.blood") src
+    let [_,name] := entry.splitOn "." | throw (IO.userError s!"expected qualified root: {entry}")
+    writeMarked (pkg / "input.blood") src name
     let r ← IO.Process.output {
       cmd := (← IO.FS.realPath bin).toString,cwd := some pkg,
       env := #[("BLOOD_DB",some (dir / "db").toString)],
@@ -277,13 +278,18 @@ private def contracts (dir : System.FilePath) (cmd : Option String) : IO Unit :=
     if let some bin := cmd then
       let file := dir / "gate.blood"
       IO.FS.writeFile file text
-      let res ← IO.Process.output {cmd := bin,args := #["refute",file.toString,"scalar.gate","--json"]}
+      let out := dir / (if text == original then "gate" else "reordered")
+      let res ← IO.Process.output {cmd := bin,args := #["refute",file.toString,"scalar.gate","--json",
+        "--emit-bir","--out",out.toString ++ ".ocv"]}
       let report ← IO.ofExcept (Lean.Json.parse res.stdout)
       let bir ← IO.ofExcept (report.getObjValAs? String "bir")
       -- Only the compiler digest is compared. The installed report
       -- reader can separately decline noncanonical clause order.
       require s!"live gate digest: {res.stderr}" ((res.exitCode == 1 || res.exitCode == 2) &&
         bir == "f3747f42896d0e85b4cb18e6e5a262d05484937a15ef257cdbca6f3c9136c01a")
+      if text == original then
+        let live ← IO.FS.readBinFile (out.toString ++ ".bir")
+        require "canonical gate link" (res.exitCode == 1 && live.data.toList.map UInt8.toNat == wire)
   let pre := "requires x != 0 requires x < 128"
   let post := "ensures { r => r < 200 } ensures { y => y == x }"
   let head := "namespace sample\npub fn f(x:u8)->u8"

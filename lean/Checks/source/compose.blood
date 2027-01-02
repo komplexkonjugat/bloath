@@ -1,5 +1,6 @@
 namespace compose
 
+@oath
 pub fn outer(n: u32, m: u32) -> u32 ensures { r => r > 0 } {
     let i = 0u32
     while i < n {
@@ -10,6 +11,7 @@ pub fn outer(n: u32, m: u32) -> u32 ensures { r => r > 0 } {
     i
 }
 
+@oath
 pub fn leave(n: u32) -> u32 ensures { r => r > 0 } {
     let i = 0u32
     while true {
@@ -19,6 +21,7 @@ pub fn leave(n: u32) -> u32 ensures { r => r > 0 } {
     i
 }
 
+@oath
 pub fn closed(a: u32, b: u32) -> u32 ensures { r => r > 0 } {
     let last = a
     for i in a..=b { last = i }
