@@ -9,7 +9,7 @@ In a prepared Blood workspace, copy examples/verify there and add
     BLOOD_STD_STORE="$BIN/native-store" "$BIN/native" build --std-store "$BIN/native-store"
     BLOOD_STD_STORE="$BIN/std-store-oath" "$BIN/bloath" build --std-store "$BIN/std-store-oath"
 
-Run from the checkout with oath-replay on PATH and with BLOOD_STD_STORE
+Run from the checkout with the matching oath-replay on PATH and with BLOOD_STD_STORE
 unset or pointing at the store for bloath:
 
     python3 examples/verify/verify.py --driver "$BIN/check-examples" \\
@@ -112,7 +112,14 @@ def mathematical(args, path, prefix):
     cmd = [args.driver, prefix, roles if roles.is_file() else "-"]
     for name, file in sources(path):
         cmd.extend([name, file])
-    subprocess.run(cmd, check=True)
+    receipt = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True)
+    print(receipt.stdout, end="", flush=True)
+    charge = re.search(r"(\d+) ticks\s*$", receipt.stdout)
+    if not charge:
+        raise ValueError(f"{path}: missing kernel charge")
+    ticks = int(charge[1])
+    for kind in (".okp", ".okc"):
+        replay_fuel(args.replay, str(prefix) + ".oks", Path(str(prefix) + kind), ticks)
     subprocess.run([args.replay, "--okc", str(prefix) + ".okc"], check=True)
 
 
@@ -151,6 +158,19 @@ def locked(directory, pin_driver):
     return target, proof["text"]
 
 
+def replay_fuel(driver, statements, evidence, ticks):
+    """Replay the same statements at the exact charge and one tick short."""
+    kind = evidence.suffix[1:] + "1"
+    cmd = [driver, "--native-" + kind, statements, evidence, "--fuel"]
+    exact = subprocess.run([*cmd, str(ticks)], check=True, stdout=subprocess.PIPE, text=True)
+    if "residual 0" not in exact.stdout:
+        raise ValueError(f"{evidence}: missing closed replay receipt")
+    short = subprocess.run([*cmd, str(ticks - 1)], capture_output=True, text=True)
+    if short.returncode != 1 or "REJECTED (native replay)" not in short.stderr:
+        raise ValueError(f"{evidence}: expected rejection at {ticks - 1} ticks")
+    print(f"{kind.upper()} {ticks} ticks, residual 0; rejected {ticks - 1}", flush=True)
+
+
 def linked(args, goal, path, prefix):
     env = os.environ.copy()
     if args.native_store:
@@ -164,13 +184,31 @@ def linked(args, goal, path, prefix):
                     if result["status"] != "proved" and not g["blocked"]:
                         print(f'{g["id"]}: {result["code"]} {result["detail"]}', file=sys.stderr)
         report.check_returncode()
+    target, = json.loads(report.stdout)["targets"]
+    job, = (j for j in target["jobs"] if j["role"] == "target")
+    ticks = job["total"]["ticks"]
+    if (ticks <= 0 or target["residual"] or target["verdict"] != "PROVED" or not target["roots"]
+            or target["goals_proved"] != target["goals_total"]):
+        raise ValueError(f"{path}: incomplete target")
     oks = prefix.with_suffix(".oks")
-    okc = prefix.with_suffix(".okc")
-    for kind, file in (("oks", oks), ("okc", okc)):
+    for kind in ("oks", "okp", "okc"):
+        file = prefix.with_suffix("." + kind)
         data = subprocess.run([args.native, kind, *goal, path], env=env, stdout=subprocess.PIPE, check=True)
+        header = {"oks": b"OKS\x01N\x01", "okp": b"OKP1", "okc": b"OKC1\x01"}
+        if not data.stdout.startswith(header[kind]):
+            raise ValueError(f"{path}: incorrect {kind} framing")
+        if kind == "okc":
+            if data.stdout[13:21] != bytes(8):
+                raise ValueError(f"{path}: nonzero grant mask")
+        else:
+            expected = target["plan"] if kind == "oks" else job["certificate"]
+            if hashlib.sha256(data.stdout).hexdigest() != expected:
+                raise ValueError(f"{path}: {kind} differs from Check")
         file.write_bytes(data.stdout)
-    subprocess.run([args.native, "replay", *goal, oks, okc], env=env, check=True)
-    subprocess.run([args.replay, "--okc", okc], check=True)
+        if kind != "oks":
+            subprocess.run([args.native, "replay", *goal, oks, file], env=env, check=True)
+            replay_fuel(args.replay, oks, file, ticks)
+    subprocess.run([args.replay, "--okc", prefix.with_suffix(".okc")], check=True)
 
 
 def checks(files):
