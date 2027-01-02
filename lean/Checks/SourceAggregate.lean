@@ -244,7 +244,9 @@ private def frozen (ns name : String) : IO ByteArray := do
 -- refute emits a report entry, while the safety link has a library
 -- entry. Compare the decoded code and the evaluator's concrete fault.
 private def orderedFault (bin file : String) (out : System.FilePath) (data : ByteArray) : IO Unit := do
-  let res ← IO.Process.output {cmd := bin,args := #["refute",file,"memory.ordered","--json",
+  let marked := out.toString ++ ".blood"
+  writeMarked marked (← IO.FS.readFile file) "ordered"
+  let res ← IO.Process.output {cmd := bin,args := #["refute",marked,"memory.ordered","--json",
     "--emit-bir","--out",out.toString ++ ".ocv"]}
   require "ordered: live evaluator" (res.exitCode == 1)
   let report ← IO.ofExcept (Lean.Json.parse res.stdout)

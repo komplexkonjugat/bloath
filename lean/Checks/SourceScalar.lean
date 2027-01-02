@@ -125,9 +125,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
     let clauses := name == "clauses"
     let file := if clauses then (dir / "guarded.blood").toString else "Checks/source/scalars.blood"
     if clauses then
-      -- Opt the shared compiler fixture into this live proof only.
-      let text ← IO.FS.readFile "Checks/guarded.blood"
-      IO.FS.writeFile file (text.replace "pub fn guarded" "@oath\npub fn guarded")
+      writeMarked file (← IO.FS.readFile "Checks/guarded.blood") "guarded"
     let fn := if clauses then "demo.guarded" else "scalar." ++ name
     let path := (fn.splitOn ".").map bytes
     let b ← IO.FS.readBinFile file

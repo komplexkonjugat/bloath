@@ -346,8 +346,10 @@ private def neutral (cmd : String) (dir : System.FilePath) : IO Unit := do
 private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
   let scalars := "Checks/source/scalars.blood"
   let memory := "Checks/source/memory.blood"
+  let control := (dir / "control.blood").toString
+  writeMarked control (← IO.FS.readFile "Checks/source/control.blood") "caller"
   for (path,ns,name,route,report) in [(scalars,"scalar","ordered",Route.scalar,true),
-      (scalars,"scalar","gate",.scalar,true),("Checks/source/control.blood","control","caller",.control,true),
+      (scalars,"scalar","gate",.scalar,true),(control,"control","caller",.control,true),
       (memory,"memory","fields",.aggregate,false),(memory,"memory","present",.aggregate,false),
       (memory,"memory","view_byte",.aggregate,false),(memory,"memory","buffers",.aggregate,false),
       ("Checks/source/numeric/lanes.blood","numbers","lanes",.numeric,false),

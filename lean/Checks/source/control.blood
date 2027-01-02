@@ -1,6 +1,5 @@
 namespace control
 
-@oath
 pub fn nested(n: u8, m: u8) -> u8 {
     let i = 0u8
     let acc = 0u8
@@ -18,7 +17,6 @@ pub fn nested(n: u8, m: u8) -> u8 {
     acc + 1
 }
 
-@oath
 pub fn early(x: u8) -> u8
     ensures { r => r > 0 }
     ensures { r => r != 1 }
@@ -33,7 +31,6 @@ fn diff(x: u8, y: u8) -> u8
     x - y
 }
 
-@oath
 pub fn caller(x: u8, y: u8) -> u8 {
     let a = x + 1
     let r = diff(a, y)
@@ -45,7 +42,6 @@ pub fn fib(n: u8) -> u8 {
     fib(n - 1) + fib(n - 2)
 }
 
-@oath
 pub fn sum(n: u8) -> u8 {
     let acc = 0u8
     for i in 0..n {
@@ -54,20 +50,17 @@ pub fn sum(n: u8) -> u8 {
     acc
 }
 
-@oath
 pub fn inclusive(n: u8) -> u8 {
     let a = 0u8
     for i in 0..=n { a += i }
     a
 }
 
-@oath
 pub fn spin(x: u8) -> u8 {
     while x > 0 { continue }
     1 / x
 }
 
-@oath
 pub fn fact(n: u8) -> u8 {
     if n < 2 { return 1 }
     n * fact(n - 1)
@@ -75,7 +68,6 @@ pub fn fact(n: u8) -> u8 {
 
 // The recursive counterexample exporter accepts one integer input.
 // Pack the two operands into its high and low four bits.
-@oath
 pub fn gcd(n: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -85,12 +77,10 @@ pub fn gcd(n: u8) -> u8
     gcd((y << 4) | (x % y))
 }
 
-@oath
 pub fn orderedArgs(x: u8, y: u8) -> u8 {
     diff(x + 1, 10 / y)
 }
 
-@oath
 pub fn exit(n: u8, k: u8) -> u8
     ensures { r => r > 0 }
 {
