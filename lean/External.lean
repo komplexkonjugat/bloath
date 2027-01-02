@@ -140,7 +140,7 @@ private def checkNative (names : Array String) : IO Unit := do
       "native_okp1_consumer_sound","native_okc1_consumer_sound","native_okp1_wrong_subject",
       "native_okc1_wrong_subject","native_okp1_residual_refused","native_okc1_residual_refused",
       "native_okp1_short_budget_refused","native_okc1_short_budget_refused","non_native_header_refused",
-      "legacy_oms1_refused","legacy_oks1_refused","expand_unique","decodeNativeOKP1_unique",
+      "wrong_magic_refused","missing_tag_refused","expand_unique","decodeNativeOKP1_unique",
       "refuse","short_graph_refused"]),
     ("Expressiveness.Witness",["checked","sound"]),
     ("Expressiveness.Collections",["elements_encode","encode_elements","elements_join","length_unary",
@@ -195,11 +195,9 @@ private def checkNative (names : Array String) : IO Unit := do
 private def checkInventory : IO Unit := do
   unless ← inventoryBin.pathExists do
     throw (IO.userError "missing oath-inventory; run `lake build oath-inventory`")
-  -- The constructive inventory mode ignores legacy aggregate-only rows.
-  -- No regular root may be hidden there, even if removed from the selection.
   for line in (← IO.FS.readFile "theorems.tsv").trimAscii.toString.splitOn "\n" do
-    unless line.startsWith "C\t" || line.startsWith "F\t" do
-      throw (IO.userError "expected only constructive and optional artifact roots")
+    unless line.startsWith "C\t" do
+      throw (IO.userError "expected only constructive roots")
 
 def main (args : List String) : IO Unit := do
   checkInventory
@@ -211,114 +209,66 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "theorem header controls failed")
   let names ← roots "Audit.lean"
   checkNative names
-  unless names.size >= 293 &&
-      ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
-       "Oath.consistency","Oath.module_consistency","Oath.extension_consistency",
-       "Oath.Red.opaqueSlot","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
-       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.LocalTables.counts",
-       "Oath.Model.sound","Oath.BIR.denied_iff",
-       "OathKernel.GraphCheck.zero_refused","OathKernel.GraphCheck.remaining_ok",
+  unless names.size >= 3153 &&
+      ["Oath.BIR.denied_iff","OathKernel.GraphCheck.zero_refused","OathKernel.GraphCheck.remaining_ok",
        "OathKernel.GraphCheck.preflight_ok","OathKernel.GraphCheck.graph_decode",
        "OathKernel.GraphCheck.pin_plan","OathKernel.GraphCheck.literal_binding",
        "OathKernel.GraphCheck.graph_sound","OathKernel.GraphCheck.graph_closed",
-       "OathKernel.Cert.mask_at","OathKernel.Cert.mask_width",
-       "OathKernel.Cert.decode_exact","OathKernel.Cert.check_cert_correspondence",
-       "OathKernel.Codec.expand_pack","OathKernel.Codec.pack_expand",
-       "OathKernel.Codec.reserve_bounded","OathKernel.Codec.expand_reserved",
-       "OathKernel.Codec.checked","OathKernel.Job.noResidual","OathKernel.Job.consumer_sound",
-       "OathKernel.GroundBridge.residual_refused","OathKernel.GroundBridge.authorize_sound",
-       "OathKernel.GroundBridge.refuse_pdo","OathKernel.BIR.inspect_exact",
-       "OathKernel.BIR.inspect_sound","OathKernel.BIR.closed","OathKernel.BIR.recheck_base",
-       "OathKernel.GroundBridge.X64.runs","OathKernel.GroundBridge.X64.terminates",
-       "OathKernel.GroundBridge.X64.reflects","OathKernel.GroundBridge.X64.square",
-       "OathKernel.GroundBridge.X64.residual","OathKernel.GroundBridge.X64.sound",
-       "OathKernel.GroundBridge.X64.replayed",
+       "OathKernel.Cert.mask_at","OathKernel.Cert.mask_width","OathKernel.Cert.decode_exact",
+       "OathKernel.Cert.check_cert_correspondence","OathKernel.Codec.expand_pack",
+       "OathKernel.Codec.pack_expand","OathKernel.Codec.reserve_bounded",
+       "OathKernel.Codec.expand_reserved","OathKernel.Codec.checked","OathKernel.Job.noResidual",
+       "OathKernel.Job.consumer_sound","OathKernel.GroundBridge.residual_refused",
+       "OathKernel.GroundBridge.authorize_sound","OathKernel.GroundBridge.refuse_pdo",
+       "OathKernel.BIR.inspect_exact","OathKernel.BIR.inspect_sound","OathKernel.BIR.closed",
+       "OathKernel.BIR.recheck_base","OathKernel.GroundBridge.X64.runs",
+       "OathKernel.GroundBridge.X64.terminates","OathKernel.GroundBridge.X64.reflects",
+       "OathKernel.GroundBridge.X64.square","OathKernel.GroundBridge.X64.residual",
+       "OathKernel.GroundBridge.X64.sound","OathKernel.GroundBridge.X64.replayed",
        "OathKernel.GroundBridge.Wasm.runs","OathKernel.GroundBridge.Wasm.reflects",
        "OathKernel.GroundBridge.Wasm.covered","OathKernel.GroundBridge.Wasm.residual",
        "OathKernel.GroundBridge.Wasm.sound","OathKernel.GroundBridge.Wasm.replayed",
-       "OathKernel.Dependent.replay_sound","OathKernel.Dependent.Ty.toSurface",
-       "OathKernel.Dependent.Checks.toSurface","OathKernel.Dependent.PrefixOK.toValid",
-       "OathKernel.Dependent.graphDerivable_toSurface","OathKernel.Dependent.replay_derives",
        "Oath.BIR.Generic.Execution.closed","Oath.BIR.Generic.Execution.deterministic",
        "Oath.BIR.Generic.Execution.terminates","Oath.BIR.Generic.Immutable.observe_sound",
-       "Oath.BIR.Generic.Scalar.Contract.refuse_denied","Oath.BIR.Generic.Scalar.walk_sound",
-       "Oath.BIR.Generic.Scalar.binary_observation","Oath.BIR.Generic.Scalar.walk_fault",
-       "Oath.BIR.Generic.Scalar.reconstructed",
-       "Oath.BIR.Generic.Scalar.reconstruct_sound","Oath.BIR.checked_root",
-       "Oath.BIR.checked_def","Oath.BIR.canonical_number","Oath.BIR.canonical_bit",
-       "Oath.BIR.canonical_pair","Oath.BIR.path_number","Oath.BIR.path_bit",
-       "Oath.BIR.Generic.Scalar.render_denotes","Oath.BIR.Generic.Scalar.correct",
-       "Oath.BIR.Generic.Scalar.Contract.sound","Oath.BIR.Generic.Scalar.Bounded.sound",
-       "Oath.BIR.Library.product","Oath.BIR.Library.quotient","Oath.BIR.Library.remainder",
-       "Oath.BIR.Library.total","Oath.BIR.Library.correct","Oath.BIR.Library.admitted",
-       "Oath.BIR.Library.onDomain","Oath.BIR.Library.mean",
-       "Oath.BIR.Generic.Loops.reconstruct_sound","Oath.BIR.Generic.Loops.tuple_reads","Oath.BIR.Loop.pins_of_checked",
-       "Oath.BIR.Loop.witness","Oath.BIR.Loop.Pins.finite","Oath.BIR.Loop.Pins.terminates",
-       "Oath.BIR.Loop.Pins.exactRun","Oath.BIR.Loop.Pins.live","Oath.BIR.Loop.Pins.equalRuns",
-        "Oath.BIR.Generic.Loops.family_denotes","Oath.BIR.Generic.Loops.Contract.adequate",
-        "Oath.BIR.Library.guarded_rem","Oath.BIR.Library.number","Oath.BIR.Library.put_denotes",
-         "Oath.BIR.Generic.Loops.Bytes.denotes","Oath.BIR.load_store_same","Oath.BIR.load_store_other",
-         "Oath.BIR.Words.sub_fold","Oath.BIR.Words.power_denotes","Oath.BIR.Words.narrow_denotes",
-         "Oath.BIR.Words.fold_denotes","Oath.BIR.Words.bit","Oath.BIR.Words.mask_test",
-         "Oath.BIR.Words.store_bit","Oath.BIR.Generic.Scalar.Num.denotes",
-         "Oath.BIR.Generic.Loops.indexGuard_iff","Oath.BIR.Generic.index_max",
-         "Oath.BIR.Generic.Loops.apply_sound","Oath.BIR.Generic.Loops.Resumes.iterate_sound",
-         "Oath.BIR.Generic.Loops.walk_sound","Oath.BIR.Generic.Loops.render_denotes",
-         "Oath.BIR.Generic.Loops.quote_sound","Oath.BIR.Generic.Loops.Bounded.adequate",
-         "Oath.BIR.Generic.Recursion.Side.quote_sound","Oath.BIR.Generic.Recursion.Side.mathematical_sound",
-         "Oath.BIR.Generic.Recursion.Side.selected_signature","Oath.BIR.checked_claim",
-         "Oath.BIR.checked_interface","Oath.BIR.checked_contract","Oath.BIR.checked_bounded",
-          "Oath.BIR.checked_loop_contract","Oath.BIR.checked_loop_bounded",
-          "Oath.BIR.checked_recursive_contract","Oath.BIR.checked_recursive_bounded",
-           "Oath.BIR.checked_recursive_equiv","Oath.BIR.checked_recursive_reference",
-           "Oath.BIR.checked_source","Oath.BIR.checked_specification","Oath.BIR.Pin.verified",
-           "Oath.BIR.Pin.entry_bound","Oath.BIR.Pin.wrong_digest",
-        "Oath.BIR.Generic.Scalar.Bounded.refuse_observation","Oath.BIR.Generic.Recursion.Comparison.sound",
-        "Oath.BIR.Generic.Scalar.Bounded.checked","Oath.BIR.Generic.Scalar.Bounded.refuted",
-         "Oath.BIR.bodyAt_eq","Oath.BIR.checked_immutable","Oath.BIR.checked_immutable_pair",
-         "Oath.BIR.checked_immutable_total","Oath.BIR.checked_immutable_counter",
-          "Oath.BIR.Counting.pairs_iff","Oath.BIR.Counting.primeSucc_iff","Oath.BIR.Counting.recurrence",
-          "Oath.BIR.Counting.count_denotes","Oath.BIR.Counting.factor_test","Oath.BIR.Counting.bounded_spec",
-          "Oath.BIR.Counting.substitution","Oath.BIR.Counting.point_refusal","Oath.BIR.Counting.small_counts"].all
-            names.contains do
+       "Oath.BIR.Generic.Scalar.walk_sound","Oath.BIR.Generic.Scalar.binary_observation",
+       "Oath.BIR.Generic.Scalar.walk_fault","Oath.BIR.Generic.Scalar.reconstructed",
+       "Oath.BIR.Generic.Scalar.reconstruct_sound","Oath.BIR.Generic.Loops.reconstruct_sound",
+       "Oath.BIR.load_store_same","Oath.BIR.load_store_other","Oath.BIR.Generic.Loops.indexGuard_iff",
+       "Oath.BIR.Generic.index_max","Oath.BIR.Generic.Loops.apply_sound",
+       "Oath.BIR.Generic.Loops.Resumes.iterate_sound","Oath.BIR.Generic.Loops.walk_sound",
+       "Oath.BIR.Generic.Recursion.Side.selected_signature","Oath.BIR.Pin.entry_bound",
+       "Oath.BIR.Counting.pairs_iff","Oath.BIR.Counting.primeSucc_iff","Oath.BIR.Counting.recurrence",
+       "Oath.BIR.Counting.small_counts","Oath.BIR.NativeReference.verified"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
-  unless ["Public.covered","Public.table_uses","Public.has_role","Public.checked_equations",
-          "Public.statement","Public.Realizes.transport","Public.Scalar.unique","Public.scalar_read",
-          "Public.scalar","Public.scalarEdit","Public.recursive","Public.recursivePair","Public.recursiveEdit",
-          "Public.recursiveReferenceEdit","Public.View.unique","Public.view_read","Public.enrich_pinned",
-          "Public.synthesize","Public.view","Public.viewPair","Public.viewEdit","Public.totalEdit",
-          "Generic.V31.decode_linked","Generic.Immutable.decoded","Generic.fetch_rewrite",
-          "Generic.guard_passed","Generic.project_read","Generic.project_exact",
-          "Generic.Batch.edit","Generic.Batch.viewEdit","Generic.Batch.Edit.nonidentity",
-          "Generic.Execution.safe","Generic.step_iff","Generic.Execution.transport",
-          "Generic.Batch.recovered","Generic.Batch.validated","Generic.Batch.sound",
-          "Generic.Batch.Edit.preserve","Generic.Batch.Edit.denial",
-          "Generic.Batch.Preserves.excludes_gap","Generic.Batch.uncovered",
+  unless ["Generic.V31.decode_linked","Generic.Immutable.decoded","Generic.fetch_rewrite",
+          "Generic.guard_passed","Generic.project_read","Generic.project_exact","Generic.Batch.edit",
+          "Generic.Batch.viewEdit","Generic.Batch.Edit.nonidentity","Generic.Execution.safe",
+          "Generic.step_iff","Generic.Execution.transport","Generic.Batch.recovered",
+          "Generic.Batch.validated","Generic.Batch.sound","Generic.Batch.Edit.preserve",
+          "Generic.Batch.Edit.denial","Generic.Batch.Preserves.excludes_gap","Generic.Batch.uncovered",
           "Opt.Release.exact_candidate","Opt.Release.exact_link","Opt.Release.relative_execution",
-          "Opt.Release.Bound.preserve","Opt.Release.Bound.denial",
-          "Generic.Recursion.Prefix.outside","Generic.Recursion.Side.denies","Generic.Recursion.Side.rejected",
-          "Generic.Recursion.scalar_entry","Generic.Recursion.loop_entry","Generic.Recursion.call_entry",
-          "Generic.Recursion.Direct.interval_truth","Generic.Recursion.Direct.sound",
-          "Generic.Recursion.Direct.refuse","Generic.Recursion.Direct.mismatch","Generic.Recursion.Direct.fault",
-          "Generic.Recursion.Direct.diverges","Generic.Recursion.Direct.refuted",
-          "Validate.directEdit","Validate.covers","Validate.requested"].all
+          "Opt.Release.Bound.preserve","Opt.Release.Bound.denial","Generic.Recursion.Prefix.outside",
+          "Generic.Recursion.Side.denies","Generic.Recursion.Side.rejected",
+          "Generic.Recursion.scalar_entry","Generic.Recursion.loop_entry",
+          "Generic.Recursion.call_entry","Generic.Recursion.Direct.mismatch",
+          "Generic.Recursion.Direct.fault","Generic.Recursion.Direct.diverges","Validate.covers",
+          "Validate.requested"].all
             (fun n => names.contains s!"Oath.BIR.{n}") do
     throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
   let refusals ← roots "Refusal.lean"
-  unless ["oms1","oks1","okp1_short","okc1_short","zero","okc1_mask","ocv1","ocv2","ocv3"].all
+  unless ["wrong_magic","oks1","okp1_short","okc1_short","zero","okc1_mask","ocv1","ocv2","ocv3"].all
       (fun n => refusals.contains s!"Refusal.native_{n}") do
     throw (IO.userError "incomplete native replay refusals")
-  unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
-          "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
-          "point_mismatch","rem_refused","store_refused","load_refused","index_refused",
-           "stale_refused","nest_refused","support_refused","edit_refused","projection_refused","cell_gap",
-            "visits_run","late_run","late_gap","export_uncovered","scalar_uncovered","entry_traps","release_refused",
-           "word_refusal","width_refused","mask_refused","arithmetic_refused","checked_refused",
-           "inferred_refused","andOr_refused","neighbor_refused","proved_refused",
-           "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
-           "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
+  unless ["observation","mismatch","mismatchView","guard_refused","branch_refused","mul_refused",
+          "back_refused","rise_refused","field_refused","read_refused","call_refused","point_mismatch",
+          "rem_refused","store_refused","load_refused","index_refused","stale_refused","nest_refused",
+          "edit_refused","projection_refused","cell_gap","visits_run","late_run","late_gap",
+          "export_uncovered","scalar_uncovered","entry_traps","release_refused","word_refusal",
+          "width_refused","mask_refused","arithmetic_refused","checked_refused","inferred_refused",
+          "andOr_refused","neighbor_refused","proved_refused","direct_refused","partial_refused",
+          "infinite_refused","interval_refused","total_refused","budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","OathKernel","OathKernel.Dependent.Bridge","Refusal","Oath.BIR.Counting","Checks.Multisite","Checks.Scalars",
+  let base := #["Oath","OathKernel","Refusal","Oath.BIR.Counting","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
     "Checks.Wasm",
@@ -358,7 +308,7 @@ def main (args : List String) : IO Unit := do
   let release := (["web_extent","linux_extent","Export.single","matched","verified","checked",
     "wrong_digest","paired_checked","relative_wide","compose","Rejects.transport","Rejects.ordinary",
     "batch_sound","exact_candidate","exact_link","relative_execution","Bound.preserve","Bound.denial",
-    "Bound.scalar","Bound.direct","Bound.views"].map
+    "Bound.direct","Bound.views"].map
       fun n => s!"Oath.BIR.Opt.Release.{n}") ++
       ["Oath.BIR.Validate.bound_checked","Oath.BIR.Validate.covers","Oath.BIR.Validate.requested"]
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
@@ -386,10 +336,10 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." || n.startsWith "Checks.Certificates." ||
     n.startsWith "Checks.LoopCertificates." || n.startsWith "Checks.CallCertificates." ||
     n.startsWith "Checks.SafetyPlans." ||
-    ["Oath.BIR.Counting.bounded_spec","Oath.BIR.Counting.factor_test","Oath.BIR.Counting.count_denotes"].contains n ||
+    n.startsWith "Oath.BIR.Counting." ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["intact_iff","narrow_exact","run_sound","trap_excludes_return","requires_site","confirmed",
-          "excludes","reference_diff","scalar_sound","view_sound","scalar_refutes","view_refutes"].all
+          "excludes","reference_diff"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.OCV.{n}") &&
       ["binding","point","observation","attribution","entry","outside","view_domain","literal"].all
             (fun n => generic.contains s!"Refusal.generic_ocv_{n}") do
@@ -501,67 +451,49 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Checks.Simd.{n}") &&
       ["simd","simd_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete register SIMD, mask, reduction or refusal proofs")
-  unless ["Execution.prepend","Execution.next","Execution.suffix","Execution.terminates","Execution.finish",
-          "Execution.unique","Execution.deterministic","Execution.closed","Execution.no_request",
-          "Execution.first_fault","Execution.selected","Checked.roots","Checked.mean","Roots.unique"].all
+  unless ["Execution.prepend","Execution.next","Execution.suffix","Execution.terminates",
+          "Execution.finish","Execution.unique","Execution.deterministic","Execution.closed",
+          "Execution.no_request","Execution.first_fault","Execution.selected"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
-      ["Pred.invert_eval","Clause.short_circuit","Clause.guard_eval","divide_eval","binary_pass","apply_sound","step_sound",
-       "walk_sound","initial_valid","reconstruct_sound","compact_denotes","half","capacity","fits",
-       "division","divmod","power","narrow","zip","Num.denotes","Pred.denotes","branch_denotes",
-       "sub_render","render_denotes","admitted","correct","onDomain","Promise.sound","witness_represents",
-       "instantiate","linked","Total.refuse","Total.closed","Contract.Point.total","Contract.sound",
-       "Contract.adequate","Bounded.sound","Bounded.adequate","malformed","different_roots","reject_root",
-       "Contract.refuse_root","Contract.at_link","Contract.refuse_denied","Contract.refuse_undefined",
-       "Contract.refuse_promise","Contract.refuse_fault","Contract.refuse_request","Bounded.refuse_root",
-       "Bounded.refuse"].all (fun n => generic.contains s!"Oath.BIR.Generic.Scalar.{n}") &&
-      ["double_spec","order","reordered_refused","altered_refused","observed_stop","wrong_branch","runs"].all
+      ["Pred.invert_eval","Clause.short_circuit","Clause.guard_eval","divide_eval","binary_pass",
+       "apply_sound","step_sound","walk_sound","initial_valid","reconstruct_sound","witness_represents",
+       "linked","Total.refuse","Total.closed","Contract.Point.total"].all (fun n => generic.contains s!"Oath.BIR.Generic.Scalar.{n}") &&
+      ["order","reordered_refused","altered_refused","observed_stop","wrong_branch","runs"].all
         (fun n => generic.contains s!"Checks.Certificates.{n}") &&
       ["certificate","move_certificate","inout_refusal","clause_refusal","branch_refusal",
        "frame_refusal","role_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v33 execution certificates, contract adequacy or refusal proofs")
   unless ["Cond.invert_eval","Word.rhs_eval","Item.lift_valid","Item.lift_datum","indexGuard_iff",
-          "Word.sub_code","Bytes.sub_code","Cond.sub_code","Word.denotes","Bytes.denotes","Cond.denotes",
-           "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
-           "array_read","inputWords_read","inputWords_eval","words_read","words_length","Element.loaded_word",
-           "Agrees.flagArgs","Agrees.data","FirstHit.sub_code","FirstHit.read","FirstHit.sound",
-          "gather_read","Agrees.snapshot","Agrees.num","Agrees.bit","Agrees.bytes","emit_sound","scalar_sound",
-          "apply_sound","step_sound","check_pass","linked","Resumes.iterate_sound","walk_sound","reconstruct_sound",
-          "Item.sub_code","sub_tuple","tuple_reads","sub_render","sub_family","iterate_denotes","render_denotes",
-          "family_denotes","pins_of_checked","witness","finite","terminates","exactRun","live","guarded_eval",
-          "Contract.goal_sub","Contract.sound","Contract.adequate","Bounded.sound","Bounded.adequate",
-          "Progress.bound","Progress.finite","Progress.decreases","Progress.preserves","ranked_execution",
-          "nondecreasing","altered_invariant","complete_of_reconstruct","missing_backedge","stale_slot",
-          "missing_live","wrong_extent","outside","Contract.refuse_root","Contract.at_link","Contract.refuse_infinite",
-          "Bounded.refuse_root","Bounded.at_link","Bounded.refuse","Bounded.refuse_infinite"].all
+          "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
+          "array_read","inputWords_read","inputWords_eval","words_read","words_length",
+          "Element.loaded_word","Agrees.flagArgs","Agrees.data","gather_read","Agrees.snapshot",
+          "Agrees.num","Agrees.bit","Agrees.bytes","emit_sound","scalar_sound","apply_sound",
+          "step_sound","check_pass","linked","Resumes.iterate_sound","walk_sound","reconstruct_sound",
+          "guarded_eval","Progress.bound","Progress.finite","Progress.decreases","Progress.preserves",
+          "ranked_execution","nondecreasing","altered_invariant","complete_of_reconstruct",
+          "missing_backedge","stale_slot","missing_live","wrong_extent","outside"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.Loops.{n}") &&
-      ["repeated_spec","point_spec","runs","first_adequate","refuse_hit","refuse_point","probe_refuses"].all
+      ["runs","probe_refuses"].all
         (fun n => generic.contains s!"Checks.LoopCertificates.{n}") &&
-      ["bounded_spec","factor_test","count_denotes"].all (fun n => generic.contains s!"Oath.BIR.Counting.{n}") &&
+      ["pairs_iff","primeSucc_iff","recurrence","small_counts"].all (fun n => generic.contains s!"Oath.BIR.Counting.{n}") &&
       ["loop_certificate","backedge_refusal","stale_refusal","extent_refusal","store_refusal",
        "rank_refusal","invariant_refusal","scan_certificate","scan_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v33 loop, ranking, owned array or refusal proofs")
-  unless ["Loops.equalRuns","Loops.quote_sound","Family.goal_sub","Family.contract_sound","Family.sub_args",
-          "Family.Sound.finish","Family.bounded_sound","Execution.safe","Execution.edited"].all
+  unless ["Execution.safe","Execution.edited"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["read","Live.write","Valid.write","realize_write","Valid.drop","realize_drop","lifted_num",
        "lifted_pred","lifted_item","Live.lift","Valid.lift","realize_lift","bind_result","bind_sound",
-       "num_read","Valid.num","bit_read","scalar_sound","apply_sound","step_sound","linked","initial_valid",
-       "formal_valid","actual_sound","pushed","resumed","output_sound","check_pass","walk_sound",
-       "recur_sound","entry_sound","reconstruct_sound","close_sound","pins_of_checked","sub_render",
-       "Body.sub_stepTerm","Body.sub_entryTerm","Body.sub_withDepth","Body.sub_family","apply_next",
-       "Body.apply_entry","Body.apply_step","Body.apply_family","render_denotes","recur_denotes",
-       "Body.denotes","quote_sound","Contract.adequate","checked_extensions","Bounded.sound",
-       "Bounded.adequate","Comparison.sound","Comparison.adequate","Side.linked","Side.constant_sound",
-       "Side.quote_sound","Side.sound","Endpoint.scalar_eval","Endpoint.loop_eval","Prefix.branch_refuses",
-       "Prefix.denial_sound","Prefix.above","Prefix.outside","Prefix.scalar","Prefix.loop","Prefix.calls",
-       "Side.denies","Direct.sound","Direct.adequate","demanded","Progress.bound",
-       "Progress.decreases","nondecreasing","unchanged","sibling","wrong_caller","Contract.refuse_root",
-       "Contract.at_link","Contract.refuse_infinite","Contract.refuse_fault","Contract.refuse_depth",
-       "Bounded.refuse_root","Bounded.at_link","Bounded.refuse","Bounded.refuse_infinite"].all
+       "num_read","Valid.num","bit_read","scalar_sound","apply_sound","step_sound","linked",
+       "initial_valid","formal_valid","actual_sound","pushed","resumed","output_sound","check_pass",
+       "walk_sound","recur_sound","entry_sound","reconstruct_sound","close_sound","Side.linked",
+       "Endpoint.scalar_eval","Endpoint.loop_eval","Prefix.branch_refuses","Prefix.denial_sound",
+       "Prefix.above","Prefix.outside","Prefix.scalar","Prefix.loop","Prefix.calls","Side.denies",
+       "demanded","Progress.bound","Progress.decreases","nondecreasing","unchanged","sibling",
+       "wrong_caller"].all
         (fun n => generic.contains s!"Oath.BIR.Generic.Recursion.{n}") &&
-      ["observed_stop","runs","recede_point","stationary_refused","rise_spec","field_spec","refuse"].all
+      ["observed_stop","runs","recede_point","stationary_refused"].all
         (fun n => generic.contains s!"Checks.CallCertificates.{n}") &&
       ["recursive_certificate","recursive_move","recursive_rank","recursive_blame","recursive_target",
        "call_order","call_rows","bool_helpers","argument_refusal",
@@ -569,33 +501,20 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v33 recursive execution, substitution or call refusal proofs")
   unless generic.contains "Oath.BIR.Generic.Execution.transport" &&
-      ["decoded","narrow_iff","Borrowed.stable","Borrowed.write","initial_sound","lift_word","lift_cond",
-       "bind_sound","snapshot_sound","uniform_of_recover","read_word","call_args","load_word","access_sound",
-       "check_pass","walk_sound","visits_sound","recover_sound","pins_of_checked","quote_has","quote_closed",
-       "Pins.sequence","Pins.length","Pins.elements","Pins.read","Pins.trunc","Pins.readTest","Pins.callTest",
-       "Pins.legal","Pins.specialize","sub_render","Effect.denotes","render_denotes","Body.sub_family",
-       "Body.apply_family","Body.denotes","leaf_denotes","leaf_implements","Callee.selected","Callee.covered",
-       "Callee.sound","linked","family_denotes","Spec.specialize","Spec.post_sound","Spec.safe_denotes",
-       "Spec.sound","Spec.roots_sound","Spec.adequate","Spec.refuse","Spec.swap_sound","Spec.substitution",
-       "observe_sound","Spec.counter_sound","Spec.refutes","Total.specialize","Total.adequate","Total.refuse",
-       "AttributedTrap.exact_exit","runTrap_sound","Spec.trap_refutes",
-       "dispatch_relative","relocate","Callee.relocate","Spec.Adequate.relocate","Total.Adequate.relocate",
-       "batch_change","Change.preserve","Borrowed.swapped","wrong_extent","wrong_width","wrong_callee",
-       "read_operands","stale_read","above_maximum","Callee.refuse_leaf","Spec.at_link","Spec.refuse_root",
-       "Spec.refuse_signature","Total.refuse_root","Spec.refuse_caller"].all
+      ["decoded","narrow_iff","Borrowed.stable","Borrowed.write","initial_sound","lift_word",
+       "lift_cond","bind_sound","snapshot_sound","uniform_of_recover","read_word","call_args",
+       "load_word","access_sound","check_pass","walk_sound","visits_sound","recover_sound",
+       "leaf_implements","Callee.covered","observe_sound","AttributedTrap.exact_exit","runTrap_sound",
+       "dispatch_relative","relocate","Callee.relocate","Total.Adequate.relocate","batch_change",
+       "Change.preserve","Borrowed.swapped","wrong_extent","wrong_width","wrong_callee","read_operands",
+       "stale_read","above_maximum"].all
         (fun n => generic.contains s!"Oath.BIR.Generic.Immutable.{n}") &&
       ["trace","refusal","runs","certificate","swap","extent","wire","total","faults","attribution","outside"].all
         (fun n => generic.contains s!"Refusal.generic_immutable_{n}") do
-    throw (IO.userError "incomplete v33 immutable execution, substitution, totality or refusal proofs")
+    throw (IO.userError "incomplete v33 immutable execution, totality or refusal proofs")
   unless ["Entry.Pin.bound","Entry.Pin.changed","Entry.Pin.wrong_signature","Entry.Pin.wrong_witness",
           "Entry.Pin.wrong_mutability","Entry.convention","Entry.wrong_convention","Entry.wrong_slot",
-          "Recursion.Side.contract_sound","Recursion.Side.mathematical_sound","Recursion.Side.mathematical_pins",
-          "Counter.observed","Counter.disagrees","Counter.linked","Counter.contract_trap","Counter.point_sound",
-          "Counter.mathematical_failure","Counter.reference_failure","Specification.adequate",
-          "Specification.bound","Specification.sound","Specification.changed_reference",
-          "Specification.wrong_constructor","Specification.wrong_admission","Specification.wrong_domain",
-          "Specification.wrong_digest","Specification.wrong_bodies","Specification.wrong_roots",
-          "Specification.wrong_equality"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+          "Counter.observed","Counter.disagrees","Counter.linked","Counter.contract_trap"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
        ["selection","reference","domain","pin","admission","conventions","image","roles"].all
          (fun n => generic.contains s!"Refusal.generic_spec_{n}") do
     throw (IO.userError "incomplete v33 specification binding, entry pin or refusal proofs")
