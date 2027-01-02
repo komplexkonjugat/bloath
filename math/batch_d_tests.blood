@@ -70,131 +70,79 @@ priv fn batch_d() -> Vec<Batch> {
     ]
 }
 
-// Keep the full inventory in each group. Replay disjoint ranges so that
-// the larger certificates have separate test deadlines.
-priv fn replay_batch_d(first: u64, end: u64)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
-    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
-{
-    let temp = std.r#test.TempDir.with_prefix("oath-native-words")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
-    let all = batch_a()
-    all.append_move(batch_b())
-    let offset = all.len()
+test "word declaration and export totals" provide { std.sys.SystemFs } {
     let batch = batch_d()
-    all.append_move(batch.clone())
-    let sources = project(all)?
-    let definitions = 0u64
-    let laws = 0u64
-    let auxiliary = 0u64
-    let lemmas = 0u64
-    let exports = 0u64
     assert batch.len() == 12
-    for i in 0..batch.len() {
-        let spec = batch[i]
-        let file = sources.project[offset+i]
-        let lib = sources.load(file)?
-        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
-        let root = lib.units[lib.units.len()-1].file
-        let defs = [d.name.text.clone() for d in root.definitions]
-        let names = [l.name.text.clone() for l in root.lemmas]
-        let required = std.text.split_whitespace(spec.laws)
-        let functions = std.text.split_whitespace(spec.definitions)
-        assert functions.all(|name| defs.contains(name))
-        assert names.len() == required.len()+spec.helpers && required.all(|name| names.contains(name))
-        definitions += functions.len()
-        laws += required.len()
-        auxiliary += defs.len()-functions.len()
-        lemmas += names.len()
-        if spec.export { exports += 1 }
-        if i < first || i >= end { continue }
-        let roots: Vec<str> = []
-        for u in lib.units {
-            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
-            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
-        }
-        let actual = subject(lib)
-        let request = oath.declarative.Request {
-            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
-        }
-        let result = oath.declarative.check(file,request)?
-        assert closed(result,roots)
-        let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
-        let bill = result.bill ?? fail std.Malformed { at: i }
-        let ticks = bill.ticks
-        let pin = a.statements.view_of()
-        let body = a.evidence.view_of()
-        assert body[..4] == std.bytes.of_str("OKC1").view_of()
-        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
-        assert statement.expected == actual
-        let modules = statement.modules
-        assert modules.len() > 0 && modules.len() <= lib.units.len()
-        assert modules[modules.len()-1].frames.len() == names.len()
-        let frames = 0u64
-        for m in modules {
-            for f in m.frames {
-                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
-                frames += 1
-            }
-        }
-        assert frames >= names.len() && frames <= roots.len()
-        let job = statement.job() ?? fail std.Malformed { at: i }
-        let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
-        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
-            ?? fail std.Malformed { at: i }
-        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
-            |_leaf| false) == .Accepted([])
-        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
-        if !spec.export { continue }
-        let path = "$dir/${spec.name}"
-        std.sys.Fs.write_atomic("$path.oks",pin)?
-        std.sys.Fs.write_atomic("$path.okc",body)?
-        let saved = std.sys.Fs.read("$path.okc")?
-        assert saved == a.evidence
-        let altered = std.sys.Fs.read("$path.oks")?
-        assert altered == a.statements
-        altered[altered.len()-33] ^= 1
-        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
-        assert refuses_damage(pin,actual,ticks,saved,.OKC1)
-    }
+    let (definitions,laws,auxiliary,lemmas,exports) = compact_totals(batch)?
     assert definitions == 86 && laws == 236 && exports == 6
     assert auxiliary == 127 && lemmas == 813
 }
 
-@timeout(secs: 180)
-test "native words, radix, lanes, suffix and normalization close every declaration" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_batch_d(0,5)?
+priv fn replay_batch_d(target: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let all = batch_a()
+    all.append_move(batch_b())
+    replay_compact(move all,batch_d(),target,"oath-native-words")?
 }
 
 @timeout(secs: 180)
-test "native bit folds and horizontal reductions close every declaration" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_batch_d(5,7)?
+test "replay words.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("words")?
 }
 
 @timeout(secs: 180)
-test "native Mersenne sums close every declaration" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_batch_d(7,8)?
+test "replay radix.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("radix")?
 }
 
 @timeout(secs: 180)
-test "native loops, transfer and recursion close every declaration" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_batch_d(8,11)?
+test "replay lanes.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("lanes")?
 }
 
 @timeout(secs: 180)
-test "native counter and scan invariants close every declaration" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_batch_d(11,12)?
+test "replay suffix.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("suffix")?
+}
+
+@timeout(secs: 180)
+test "replay normalize.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("normalize")?
+}
+
+@timeout(secs: 180)
+test "replay bitfold.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("bitfold")?
+}
+
+@timeout(secs: 180)
+test "replay reduction.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("reduction")?
+}
+
+@timeout(secs: 180)
+test "replay mersenne.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("mersenne")?
+}
+
+@timeout(secs: 180)
+test "replay loops.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("loops")?
+}
+
+@timeout(secs: 180)
+test "replay transfer.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("transfer")?
+}
+
+@timeout(secs: 180)
+test "replay recursion.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("recursion")?
+}
+
+@timeout(secs: 180)
+test "replay invariants.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_d("invariants")?
 }

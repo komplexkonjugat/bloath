@@ -76,105 +76,257 @@ priv fn search_damage(pin: [u8], actual: oath_kernel.Subject, ticks: u64, body: 
         !oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),.OKC1)
 }
 
-// Check each dependency as a root, since reachable grant packing can
-// omit individual imported proofs. OATH_NATIVE_MATH_OUT retains the
-// five standalone certificates and their independent statement pins.
-@timeout(secs: 240)
-test "native search checks all declarations and replays complete paths" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    let temp = std.r#test.TempDir.with_prefix("oath-native-search")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
-    let names = std.text.split_whitespace("addition foundations logic order capacity height sequences halves
-                                           merge insertion permutation unique carry mergesort sorting")
-    let offset = names.len()
+priv fn search_base() -> Vec<str> {
+    std.text.split_whitespace("addition foundations logic order capacity height sequences halves
+                               merge insertion permutation unique carry mergesort sorting")
+}
+
+test "search declaration and export totals" provide { std.sys.SystemFs } {
     let batch = batch_e()
+    let names = search_base()
+    let offset = names.len()
     assert batch.len() == 12 && offset == 15
-    for spec in batch { names.push(spec.name.clone()) }
-    let sources = sorting_sources(names)?
     let definitions = 0u64
     let laws = 0u64
     let native_defs = 0u64
     let native_laws = 0u64
     let declarations = 0u64
     let exports = 0u64
-    for i in 0..sources.project.len() {
-        let file = sources.project[i]
-        let lib = sources.load(file)?
-        let root = lib.units[lib.units.len()-1].file
-        let export = false
-        if i >= offset {
-            let spec = batch[i-offset]
-            assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
-            let defs = [d.name.text.clone() for d in root.definitions]
-            let lemmas = [l.name.text.clone() for l in root.lemmas]
-            let expected = std.text.split_whitespace(spec.definitions)
-            let required = std.text.split_whitespace(spec.laws)
-            assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
-            assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
-            definitions += expected.len()
-            laws += required.len()
-            native_defs += defs.len()
-            native_laws += lemmas.len()
-            export = spec.export
-        }
-        let roots: Vec<str> = []
-        for u in lib.units {
-            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
-            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
-        }
-        let actual = subject(lib)
-        let request = oath.declarative.Request {
-            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
-        }
-        let result = oath.declarative.check(file,request)?
-        for g in result.goals {
-            if g.status == .Proved || g.blocked.len() > 0 { continue }
-            std.sys.Stdio.write_err_bytes("${g.file}:${g.at.line}:${g.at.column} ${g.id} ${g.code}: ${g.detail}\n")?
-        }
-        assert closed(result,roots)
-        let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
-        let bill = result.bill ?? fail std.Malformed { at: i }
-        let ticks = bill.ticks
-        let pin = a.statements.view_of()
-        let body = a.evidence.view_of()
-        assert ticks > 0 && pin[..6] == [79u8,75,83,1,78,1] && body[..4] == std.bytes.of_str("OKC1").view_of()
-        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
-        let modules = statement.modules
-        assert statement.expected == actual && modules.len() > 0 && modules.len() <= lib.units.len()
-        assert modules[modules.len()-1].frames.len() == root.lemmas.len()
-        let frames = 0u64
-        for m in modules {
-            for f in m.frames {
-                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
-                frames += 1
-            }
-        }
-        assert root.lemmas.len() > 0 && frames >= root.lemmas.len() && frames <= roots.len()
+    for name in names {
+        let root = inventory_file(name)?
         declarations += root.lemmas.len()
-        let job = statement.job() ?? fail std.Malformed { at: i }
-        let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
-        assert cert.mask == 0
-        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
-            ?? fail std.Malformed { at: i }
-        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
-            |_leaf| false) == .Accepted([])
-        std.sys.Stdio.write_err_bytes("${file.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
-        if !export { continue }
-        exports += 1
-        let path = "$dir/${file.name}"
-        std.sys.Fs.write_atomic("$path.oks",pin)?
-        std.sys.Fs.write_atomic("$path.okc",body)?
-        let saved = std.sys.Fs.read("$path.okc")?
-        let other = std.sys.Fs.read("$path.oks")?
-        assert saved == a.evidence && other == a.statements
-        other[other.len()-33] ^= 1
-        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(other.view_of(),actual,ticks,saved.view_of(),.OKC1)
-        assert search_damage(pin,actual,ticks,saved)
+    }
+    for spec in batch {
+        let root = inventory_file(spec.name)?
+        definitions += std.text.split_whitespace(spec.definitions).len()
+        laws += std.text.split_whitespace(spec.laws).len()
+        native_defs += root.definitions.len()
+        native_laws += root.lemmas.len()
+        declarations += root.lemmas.len()
+        if spec.export { exports += 1 }
     }
     assert definitions == 83 && laws == 111 && native_defs == 139 && native_laws == 299
     assert declarations == 594 && exports == 5
+}
+
+// Check each dependency as a root, since reachable grant packing can
+// omit individual imported proofs. OATH_NATIVE_MATH_OUT retains the
+// five standalone certificates and their independent statement pins.
+priv fn replay_batch_e(target: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-native-search")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let names = search_base()
+    let offset = names.len()
+    let batch = batch_e()
+    assert batch.len() == 12 && offset == 15
+    for spec in batch { names.push(spec.name.clone()) }
+    let sources = sorting_sources(names)?
+    let i = module_index(names,target)?
+    let file = sources.project[i]
+    let lib = sources.load(file)?
+    let root = lib.units[lib.units.len()-1].file
+    let export = false
+    if i >= offset {
+        let spec = batch[i-offset]
+        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+        let defs = [d.name.text.clone() for d in root.definitions]
+        let lemmas = [l.name.text.clone() for l in root.lemmas]
+        let expected = std.text.split_whitespace(spec.definitions)
+        let required = std.text.split_whitespace(spec.laws)
+        assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
+        assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
+        export = spec.export
+    }
+    let roots: Vec<str> = []
+    for u in lib.units {
+        assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+        for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+    }
+    let actual = subject(lib)
+    let request = oath.declarative.Request {
+        expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+    }
+    let result = oath.declarative.check(file,request)?
+    for g in result.goals {
+        if g.status == .Proved || g.blocked.len() > 0 { continue }
+        std.sys.Stdio.write_err_bytes("${g.file}:${g.at.line}:${g.at.column} ${g.id} ${g.code}: ${g.detail}\n")?
+    }
+    assert closed(result,roots)
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
+    let bill = result.bill ?? fail std.Malformed { at: i }
+    let ticks = bill.ticks
+    let pin = a.statements.view_of()
+    let body = a.evidence.view_of()
+    assert ticks > 0 && pin[..6] == [79u8,75,83,1,78,1] && body[..4] == std.bytes.of_str("OKC1").view_of()
+    let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
+    let modules = statement.modules
+    assert statement.expected == actual && modules.len() > 0 && modules.len() <= lib.units.len()
+    assert modules[modules.len()-1].frames.len() == root.lemmas.len()
+    let frames = 0u64
+    for m in modules {
+        for f in m.frames {
+            assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+            frames += 1
+        }
+    }
+    assert root.lemmas.len() > 0 && frames >= root.lemmas.len() && frames <= roots.len()
+    let job = statement.job() ?? fail std.Malformed { at: i }
+    let cert = oath_kernel.decode_cert(body) ?? fail std.Malformed { at: i }
+    assert cert.mask == 0
+    let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+        ?? fail std.Malformed { at: i }
+    assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+        |_leaf| false) == .Accepted([])
+    std.sys.Stdio.write_err_bytes("${file.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+    if !export { return }
+    let path = "$dir/${file.name}"
+    std.sys.Fs.write_atomic("$path.oks",pin)?
+    std.sys.Fs.write_atomic("$path.okc",body)?
+    let saved = std.sys.Fs.read("$path.okc")?
+    let other = std.sys.Fs.read("$path.oks")?
+    assert saved == a.evidence && other == a.statements
+    other[other.len()-33] ^= 1
+    assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+    assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+    assert !oath.declarative.replay_pinned(other.view_of(),actual,ticks,saved.view_of(),.OKC1)
+    assert search_damage(pin,actual,ticks,saved)
+}
+
+@timeout(secs: 180)
+test "batch E import addition.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("addition")?
+}
+
+@timeout(secs: 180)
+test "batch E import foundations.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("foundations")?
+}
+
+@timeout(secs: 180)
+test "batch E import logic.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("logic")?
+}
+
+@timeout(secs: 180)
+test "batch E import order.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("order")?
+}
+
+@timeout(secs: 180)
+test "batch E import capacity.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("capacity")?
+}
+
+@timeout(secs: 180)
+test "batch E import height.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("height")?
+}
+
+@timeout(secs: 180)
+test "batch E import sequences.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("sequences")?
+}
+
+@timeout(secs: 180)
+test "batch E import halves.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("halves")?
+}
+
+@timeout(secs: 180)
+test "batch E import merge.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("merge")?
+}
+
+@timeout(secs: 180)
+test "batch E import insertion.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("insertion")?
+}
+
+@timeout(secs: 180)
+test "batch E import permutation.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("permutation")?
+}
+
+@timeout(secs: 180)
+test "batch E import unique.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("unique")?
+}
+
+@timeout(secs: 180)
+test "batch E import carry.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("carry")?
+}
+
+@timeout(secs: 180)
+test "batch E import mergesort.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("mergesort")?
+}
+
+@timeout(secs: 180)
+test "batch E import sorting.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("sorting")?
+}
+
+@timeout(secs: 180)
+test "replay midpoint.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("midpoint")?
+}
+
+@timeout(secs: 180)
+test "replay linear.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("linear")?
+}
+
+@timeout(secs: 180)
+test "replay binary.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("binary")?
+}
+
+@timeout(secs: 180)
+test "replay boundary.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("boundary")?
+}
+
+@timeout(secs: 180)
+test "replay search.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("search")?
+}
+
+@timeout(secs: 180)
+test "replay slice.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("slice")?
+}
+
+@timeout(secs: 180)
+test "replay access.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("access")?
+}
+
+@timeout(secs: 180)
+test "replay probes.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("probes")?
+}
+
+@timeout(secs: 180)
+test "replay counter_search.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("counter_search")?
+}
+
+@timeout(secs: 180)
+test "replay index.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("index")?
+}
+
+@timeout(secs: 180)
+test "replay counter_index.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("counter_index")?
+}
+
+@timeout(secs: 180)
+test "replay examples.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_batch_e("examples")?
 }

@@ -63,9 +63,27 @@ priv fn prime_modules() -> Vec<SortingModule> {
     ]
 }
 
-// Check the full inventory in each group and replay disjoint ranges.
+test "prime declaration and export totals" provide { std.sys.SystemFs } {
+    let batch = prime_modules()
+    assert batch.len() == 15
+    let definitions = 0u64
+    let laws = 0u64
+    let native_defs = 0u64
+    let native_laws = 0u64
+    let exports = 0u64
+    for spec in batch {
+        let root = inventory_file("prime/${spec.name}")?
+        definitions += std.text.split_whitespace(spec.definitions).len()
+        laws += std.text.split_whitespace(spec.laws).len()
+        native_defs += root.definitions.len()
+        native_laws += root.lemmas.len()
+        if spec.export { exports += 1 }
+    }
+    assert definitions == 68 && laws == 90 && native_defs == 209 && native_laws == 459 && exports == 4
+}
+
 // Each module joins the project only after its dependencies.
-priv fn replay_prime(first: u64, end: u64)
+priv fn replay_prime(target: str)
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
 {
@@ -76,138 +94,162 @@ priv fn replay_prime(first: u64, end: u64)
     assert batch.len() == 15
     let sources = sorting_sources(std.text.split_whitespace("addition bits logic order capacity product digits
         euclidean run halves unsigned iteration machine primes parity words loops"))?
-    let definitions = 0u64
-    let laws = 0u64
-    let native_defs = 0u64
-    let native_laws = 0u64
-    let exports = 0u64
-    for i in 0..batch.len() {
+    let index = module_index([s.name.clone() for s in batch],target)?
+    for i in 0..index+1 {
         let spec = batch[i]
         let text = std.sys.Fs.read_text("math/prime/${spec.name}.proof")?
         let file = oath.declarative.Source { name: spec.name.clone(), text }
-        sources.project.push(file.clone())
-        let lib = sources.load(file)?
-        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
-        let root = lib.units[lib.units.len()-1].file
-        let defs = [d.name.text.clone() for d in root.definitions]
-        let lemmas = [l.name.text.clone() for l in root.lemmas]
-        let expected = std.text.split_whitespace(spec.definitions)
-        let required = std.text.split_whitespace(spec.laws)
-        assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
-        assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
-        definitions += expected.len()
-        laws += required.len()
-        native_defs += defs.len()
-        native_laws += lemmas.len()
-        if spec.export { exports += 1 }
-        if i < first || i >= end { continue }
-        let roots: Vec<str> = []
-        for u in lib.units {
-            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
-            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
-        }
-        let actual = subject(lib)
-        let result = oath.declarative.check(file,oath.declarative.Request {
-            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
-        })?
-        assert closed(result,roots)
-        let .Proved(a) = result.verdict else { fail std.Malformed { at: 0 } }
-        let bill = result.bill ?? fail std.Malformed { at: 1 }
-        let ticks = bill.ticks
-        let pin = a.statements.view_of()
-        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: 2 }
-        let modules = statement.modules
-        assert statement.expected == actual && ticks > 0 && modules.len() > 0 && modules.len() <= lib.units.len()
-        assert modules[modules.len()-1].frames.len() == lemmas.len()
-        let frames = 0u64
-        for m in modules {
-            for f in m.frames {
-                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
-                frames += 1
-            }
-        }
-        assert frames >= lemmas.len() && frames <= roots.len()
-        let job = statement.job() ?? fail std.Malformed { at: 3 }
-        let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 4 }
-        assert cert.mask == 0
-        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
-            ?? fail std.Malformed { at: 5 }
-        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
-            |_leaf| false) == .Accepted([])
-        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
-        if !spec.export { continue }
-        let path = "$dir/${spec.name}"
-        std.sys.Fs.write_atomic("$path.oks",pin)?
-        std.sys.Fs.write_atomic("$path.okc",a.evidence.view_of())?
-        std.sys.Fs.write_atomic("$path.pin",job.consumer_pin.view_of())?
-        std.sys.Fs.write_atomic("$path.1",cert.compact.pin.view_of())?
-        std.sys.Fs.write_atomic("$path.2",cert.compact.proof.view_of())?
-        let saved = std.sys.Fs.read("$path.okc")?
-        let altered = std.sys.Fs.read("$path.oks")?
-        assert saved == a.evidence && altered == a.statements
-        altered[altered.len()-33] ^= 1
-        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
-        assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
-        assert search_damage(pin,actual,ticks,saved)
-        if spec.name == "agreement" {
-            // Rebuild the subject for each wrong instruction. The link to
-            // the packed scan must fail even with a matching source pin.
-            for (op,wrong) in [("read_op = bounds.both","read_op = bounds.either"),
-                               ("write_op = bounds.either","write_op = bounds.both")] {
-                let changed = file.clone()
-                changed.text = file.text.replace(op,wrong)
-                assert changed.text != file.text
-                let other = subject(sources.load(changed)?)
-                let bad = oath.declarative.check(changed,oath.declarative.Request {
-                    expected: other.clone(), actual: other, sources: sources.clone(), format: .OKC1
-                })?
-                assert bad.verdict == .Unknown && bad.bill is .None
-                assert bad.goals.any(|g| g.id.starts_with("agreement/linked/") && g.status == .Unproved)
-            }
+        sources.project.push(move file)
+    }
+    let spec = batch[index]
+    let file = sources.project[sources.project.len()-1]
+    let lib = sources.load(file)?
+    assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+    let root = lib.units[lib.units.len()-1].file
+    let defs = [d.name.text.clone() for d in root.definitions]
+    let lemmas = [l.name.text.clone() for l in root.lemmas]
+    let expected = std.text.split_whitespace(spec.definitions)
+    let required = std.text.split_whitespace(spec.laws)
+    assert defs.len() == expected.len()+spec.extra_defs && expected.all(|name| defs.contains(name))
+    assert lemmas.len() == required.len()+spec.extra_laws && required.all(|name| lemmas.contains(name))
+    let roots: Vec<str> = []
+    for u in lib.units {
+        assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+        for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+    }
+    let actual = subject(lib)
+    let result = oath.declarative.check(file,oath.declarative.Request {
+        expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+    })?
+    assert closed(result,roots)
+    let .Proved(a) = result.verdict else { fail std.Malformed { at: 0 } }
+    let bill = result.bill ?? fail std.Malformed { at: 1 }
+    let ticks = bill.ticks
+    let pin = a.statements.view_of()
+    let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: 2 }
+    let modules = statement.modules
+    assert statement.expected == actual && ticks > 0 && modules.len() > 0 && modules.len() <= lib.units.len()
+    assert modules[modules.len()-1].frames.len() == lemmas.len()
+    let frames = 0u64
+    for m in modules {
+        for f in m.frames {
+            assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+            frames += 1
         }
     }
-    assert definitions == 68 && laws == 90 && native_defs == 209 && native_laws == 459 && exports == 4
+    assert frames >= lemmas.len() && frames <= roots.len()
+    let job = statement.job() ?? fail std.Malformed { at: 3 }
+    let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 4 }
+    assert cert.mask == 0
+    let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+        ?? fail std.Malformed { at: 5 }
+    assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+        |_leaf| false) == .Accepted([])
+    std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+    if !spec.export { return }
+    let path = "$dir/${spec.name}"
+    std.sys.Fs.write_atomic("$path.oks",pin)?
+    std.sys.Fs.write_atomic("$path.okc",a.evidence.view_of())?
+    std.sys.Fs.write_atomic("$path.pin",job.consumer_pin.view_of())?
+    std.sys.Fs.write_atomic("$path.1",cert.compact.pin.view_of())?
+    std.sys.Fs.write_atomic("$path.2",cert.compact.proof.view_of())?
+    let saved = std.sys.Fs.read("$path.okc")?
+    let altered = std.sys.Fs.read("$path.oks")?
+    assert saved == a.evidence && altered == a.statements
+    altered[altered.len()-33] ^= 1
+    assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+    assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+    assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
+    assert search_damage(pin,actual,ticks,saved)
+    if spec.name == "agreement" {
+        // Rebuild the subject for each wrong instruction. The link to
+        // the packed scan must fail even with a matching source pin.
+        for (op,wrong) in [("read_op = bounds.both","read_op = bounds.either"),
+                           ("write_op = bounds.either","write_op = bounds.both")] {
+            let changed = file.clone()
+            changed.text = file.text.replace(op,wrong)
+            assert changed.text != file.text
+            let other = subject(sources.load(changed)?)
+            let bad = oath.declarative.check(changed,oath.declarative.Request {
+                expected: other.clone(), actual: other, sources: sources.clone(), format: .OKC1
+            })?
+            assert bad.verdict == .Unknown && bad.bill is .None
+            assert bad.goals.any(|g| g.id.starts_with("agreement/linked/") && g.status == .Unproved)
+        }
+    }
 }
 
-@timeout(secs: 240)
-test "native prime bounds, counting, divisors and trial candidates" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_prime(0,4)?
+@timeout(secs: 180)
+test "replay prime/bounds.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("bounds")?
 }
 
-@timeout(secs: 240)
-test "native prime parity, coordinates, marks, crossing and packed bits" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_prime(4,10)?
+@timeout(secs: 180)
+test "replay prime/counting.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("counting")?
 }
 
-@timeout(secs: 240)
-test "native prime packed rows and guarded strikes" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_prime(10,12)?
+@timeout(secs: 180)
+test "replay prime/divisors.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("divisors")?
 }
 
-@timeout(secs: 240)
-test "native prime odd scan counts every inclusive prefix" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_prime(12,13)?
+@timeout(secs: 180)
+test "replay prime/candidates.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("candidates")?
 }
 
-@timeout(secs: 240)
-test "native prime agreement requires the linked AND and OR instructions" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_prime(13,14)?
+@timeout(secs: 180)
+test "replay prime/odds.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("odds")?
 }
 
-@timeout(secs: 240)
-test "native prime trial and packed counts agree with independent bounds" provide {
-    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
-} {
-    replay_prime(14,15)?
+@timeout(secs: 180)
+test "replay prime/odd_count.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("odd_count")?
+}
+
+@timeout(secs: 180)
+test "replay prime/coordinates.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("coordinates")?
+}
+
+@timeout(secs: 180)
+test "replay prime/marks.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("marks")?
+}
+
+@timeout(secs: 180)
+test "replay prime/crossing.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("crossing")?
+}
+
+@timeout(secs: 180)
+test "replay prime/packed_bits.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("packed_bits")?
+}
+
+@timeout(secs: 180)
+test "replay prime/packed_rows.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("packed_rows")?
+}
+
+@timeout(secs: 180)
+test "replay prime/strike.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("strike")?
+}
+
+@timeout(secs: 180)
+test "replay prime/odd_loop.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("odd_loop")?
+}
+
+@timeout(secs: 180)
+test "replay prime/agreement.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("agreement")?
+}
+
+@timeout(secs: 180)
+test "replay prime/bounded.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+    replay_prime("bounded")?
 }
