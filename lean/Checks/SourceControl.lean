@@ -266,7 +266,9 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
     verify s name (← faultBytes s!"source/{name}") none
     if let some tool := cmd then
       let out := (dir / name).toString
-      let file ← if file == "Checks/source/control.blood" then do
+      -- Only the scalar fixture already opts in. Keep the sources embedded
+      -- in Refusal and shared with stock Blood unchanged.
+      let file ← if name != "choose" then do
           let marked := out ++ ".blood"
           writeMarked marked (← IO.FS.readFile file) name
           pure marked

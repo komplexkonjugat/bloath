@@ -1,6 +1,5 @@
 namespace control
 
-@oath
 pub fn bounded(n: u8, m: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -9,7 +8,6 @@ pub fn bounded(n: u8, m: u8) -> u8
     i
 }
 
-@oath
 pub fn seqWhile(n: u8, m: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -20,7 +18,6 @@ pub fn seqWhile(n: u8, m: u8) -> u8
     a + b
 }
 
-@oath
 pub fn seqFor(n: u8, m: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -30,7 +27,6 @@ pub fn seqFor(n: u8, m: u8) -> u8
     a
 }
 
-@oath
 pub fn nestedFor(n: u8, m: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -41,7 +37,6 @@ pub fn nestedFor(n: u8, m: u8) -> u8
     acc
 }
 
-@oath
 pub fn forWhile(n: u8, m: u8) -> u8
     ensures { r => r > 0 }
 {
@@ -56,7 +51,6 @@ pub fn forWhile(n: u8, m: u8) -> u8
     acc
 }
 
-@oath
 pub fn forCondition(n: u8, m: u8) -> u8
     ensures { r => r > 0 }
 {
