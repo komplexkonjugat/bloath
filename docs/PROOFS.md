@@ -7,26 +7,41 @@ attachment. There is no version header. For an older file, see
 
 ## Short attachments
 
-For the [ordered midpoint](../examples/midpoint.blood), the consumer has
-already identified the inputs, the two postconditions and the arithmetic
-checks. The entire native proof is:
+How many samples does an Opus frame contain? The
+[reference decoder](../release-examples/ecosystem/frame_samples/reference.blood)
+from `libopus-blood` branches on a header byte. The
+[rewrite](../release-examples/ecosystem/frame_samples/frame_samples.blood)
+looks up the answer in two packed integers. The
+[pinned oath](../release-examples/ecosystem/frame_samples/oath.lock)
+requires both versions to return normally and agree for all 256 header values.
+The [attachment](../release-examples/ecosystem/frame_samples/frame_samples.proof)
+needs just one step:
 
 ```text
-attach entry { finish by midpoint; }
+attach entry { finish by exits; }
 ```
 
-Save that line as `mean.proof`. With [Bloath installed](OFFLINE.md#prepare-the-tools),
-run from the repository root:
+With [Bloath installed](OFFLINE.md#prepare-the-tools), run from the
+repository root:
 
 ```sh
-bloath check examples/midpoint.blood example.midpoint --mode midpoint --proof mean.proof --json
-bloath check examples/midpoint.blood example.midpoint_u32 --mode midpoint --proof mean.proof --json
+d=release-examples/ecosystem/frame_samples
+bloath check "$d/frame_samples.blood" example.frame_samples \
+  --mode typed --proof "$d/frame_samples.proof" --json
 ```
 
-Read `targets[0].goals[0].need`, then `result.status` and the target
-`verdict`. Both functions require the widened average on ordered inputs.
-Each gets a separate goal, linked image and certificate. Compare the
-[byte](goals/midpoint.txt) and [32-bit](goals/midpoint_u32.txt) reports.
+Read `targets[0].goals[0].need` to see the obligation Bloath built for
+`entry`. The `exits` method checks the return values and the safety of
+operations such as the shifts in the lookup. The goal's `result.status`
+is `proved`. Check the whole target too: `pinned` is `true`, `residual`
+is empty and `verdict` is `PROVED`.
+
+Two other [ecosystem rewrites](../release-examples/ecosystem/) use the
+same attachment shape. [slots_of](../release-examples/ecosystem/slots_of/slots_of.proof)
+uses `thresholds` to compare a doubling loop with a sequence of shifts.
+[value_size](../release-examples/ecosystem/value_size/value_size.proof)
+uses `columns` to compare an eight-bit scan with a masked multiplication
+and remainder.
 
 ## Files and names
 
@@ -236,7 +251,7 @@ attach entry := fn(v,h) =>
 **After (2027.1.0):** name the loop in the
 [reference](../release-examples/ecosystem/varint_len/reference.blood) and
 use its summary to check the [replacement](../release-examples/ecosystem/varint_len/varint_len.blood).
-Save the entire file below as `length.proof`:
+Here is the complete [attachment](../release-examples/ecosystem/varint_len/varint_len.proof):
 
 ```text
 attach entry {
@@ -248,7 +263,8 @@ attach entry {
 
 ```sh
 d=release-examples/ecosystem/varint_len
-bloath check "$d/varint_len.blood" example.pb_varint_len --mode u64 --proof length.proof --json
+bloath check "$d/varint_len.blood" example.pb_varint_len \
+  --mode u64 --proof "$d/varint_len.proof" --json
 ```
 
 The example's `oath.lock` selects the reference loop, which removes seven
@@ -256,9 +272,9 @@ bits per iteration. Inspect the `covered`, `shift`, `end` and `safe`
 obligations before the `length` summary and
 `finish` goal. In particular `64 <= (9 + 1) * 7` justifies coverage of the
 input width. `samples` does not restrict verification to nine inputs.
-The [scan attachment](BRIDGE.md#one-bounded-loop) uses an implementation
-site and different methods. A typed contract or comparison instead uses
-`attach entry { finish by exits; }`.
+Compare [ilog](../release-examples/ecosystem/ilog/ilog.proof): its
+[reference](../release-examples/ecosystem/ilog/reference.blood) shifts by
+one bit per iteration, so its summary uses `stride: 1` and `samples: 64`.
 
 ## Inspect proof costs
 
@@ -278,9 +294,11 @@ The [report](../declarative/json_v2.blood) from `--json` includes `rev`,
 4. Require the complete target verdict. A focused snapshot describes a
    dependency slice and has no target verdict, plan or target job.
 
-The [singleton report](goals/singleton.txt) illustrates a search limit:
-the typed exit derivation reached the fact bound. It has no target job or
-counterexample. The result is `UNKNOWN`.
+To see an open goal, save `attach entry { finish by ?entry; }` as
+`open.proof` and rerun the [frame_samples command](#short-attachments)
+with `--proof open.proof`. The goal's `result.status` is `hole` and
+`result.hints` suggests `exits`. There is no target job or counterexample.
+The verdict is `UNKNOWN` and the command exits with status 2.
 
 ## Find a library
 
@@ -290,6 +308,6 @@ for arithmetic, [iteration](../math/iteration.proof) and
 [recursion](../math/recursion.proof) for progress, and
 [sorting](../math/sorting.proof), [search](../math/search.proof)
 and [views](../math/views.proof) for sequences. The
-[example libraries](../math/example_libs_tests.blood) show how the
+[library tests](../math/batch_a_tests.blood) show how the
 consumer supplies named sources and requests closed certificates. The
 [offline guide](OFFLINE.md) explains how to retain and check the exports.
