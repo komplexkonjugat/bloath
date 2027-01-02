@@ -1,4 +1,0 @@
-import insertion_point
-
-attach entry { finish by insertion_point.search {q:key}; }
-attach live { finish by insertion_point.sample {q:insertion_point.one}; }

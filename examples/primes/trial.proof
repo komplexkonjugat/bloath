@@ -1,9 +1,0 @@
-import spec
-import counting
-import candidates
-
-attach entry { finish by candidates.trial_total; }
-attach live {
-    finish by spec.live {r:candidates.trial_run(slot,inner,outer,spec.six,counting.trial_visits(spec.six))}
-        where { ok by candidates.trial_total {n:spec.six} where { cap by spec.admitted; }; };
-}

@@ -1,9 +1,0 @@
-import runs
-import spec
-import order
-import loops
-
-attach entry {
-    rewrite runs.edge_value forward at goal;
-    finish by compute;
-}

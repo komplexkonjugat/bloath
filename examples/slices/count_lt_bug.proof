@@ -1,6 +1,0 @@
-import tally
-import inputs
-import run
-
-attach domain { finish by tally.domain; }
-attach expected { finish by tally.expected; }

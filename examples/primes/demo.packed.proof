@@ -1,8 +1,0 @@
-import agreement
-import candidates
-import counting
-
-attach entry {
-    finish by agreement.agreement {other:candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n))}
-        where { ok by candidates.trial_total; };
-}
