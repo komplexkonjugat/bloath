@@ -95,6 +95,8 @@ fn compare_goals(name: str, dir: str) -> std.json.Value needs { std.sys.Fs, std.
     if out.status != (std.sys.Exit.Code { code }) || !same_goals(reference,actual)? {
         fail Error { reason: "$name: changed goal report" }
     }
+    std.sys.Fs.make_dir_all("build/goals")?
+    std.sys.Fs.write_atomic("build/goals/$name.txt",out.stdout)?
     actual.get("targets")?.at(0)?
 }
 

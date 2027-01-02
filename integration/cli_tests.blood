@@ -88,6 +88,8 @@ test "published midpoint scan and open singleton projections agree with live che
     defer std.r#test.TempDir.close_quiet(move tmp)
     for name in ["midpoint","midpoint_u32","first","singleton"] {
         let t = playback.compare_goals(name,tmp.path())?
+        let saved = std.json.Value.parse(std.sys.Fs.read_text("build/goals/$name.txt")?)?
+        assert saved.get("targets")?.at(0)? == t
         if name == "singleton" { assert t.get("plan")? is .Null && t.get("jobs")?.len() == 0 }
         else { assert final_job(t)?.get("format")?.as_str() == .Some("OKC1/D") }
     }
