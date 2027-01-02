@@ -1,5 +1,0 @@
-lemma entry(slot,inner,outer,frame,depth,n) requires h: spec.InRange(slot,n);
-ensures counting.Finite(slot,inner,outer,frame,n,candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)));
-
-lemma live(slot,inner,outer,frame,depth)
-ensures spec.Live(slot,candidates.trial_run(slot,inner,outer,spec.six,counting.trial_visits(spec.six)));

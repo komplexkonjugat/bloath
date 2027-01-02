@@ -1,5 +1,0 @@
-lemma domain(slot,inner) ensures inputs.Key(slot,inputs.sample,inputs.two) &&
-    inputs.word(slot,inputs.one) == nil && tally.FitsCount(slot,inputs.sample,inputs.two) == run.yes &&
-    tally.Always(inputs.sample,inputs.two) == run.yes;
-
-lemma expected(slot,inner) ensures tally.CountLT(slot,inputs.sample,inputs.two) == inputs.one;

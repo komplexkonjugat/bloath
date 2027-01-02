@@ -1,4 +1,0 @@
-lemma entry(slot,inner,outer,frame,depth,n)
-requires cap: bounds.Small(slot,n);
-ensures counting.EqualRuns(candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)),
-    candidates.trial_run(slot,inner,outer,n,counting.trial_visits(n)));
