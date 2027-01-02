@@ -21,11 +21,11 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 43] = [
+const LIBRARY: [str; 37] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
-    "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
-    "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine",
-    "loops", "transfer", "recursion", "parity", "recurrence", "views", "primes", "words",
+    "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
+    "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "machine",
+    "loops", "recursion", "parity", "recurrence",
     "invariants", "lanes", "normalize", "radix", "suffix", "bitfold", "reduction", "mersenne"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
@@ -256,7 +256,7 @@ fn copy_ecosystem(root: str, name: str) needs { std.sys.Fs } fails { std.sys.IoE
 fn package_sources(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for name in ROOTS { copy_source(root,"native-math/$name.proof")? }
     for name in LIBRARY { copy_source(root,"native-math/$name.proof")? }
-    copy_source(root,"native-math/combined.proof")?
+    for name in GRAPHS { copy_source(root,"native-math/$name.proof")? }
     for file in ["package","midpoint","midpoint_tests","first","first_diff","first_diff_tests",
                  "binary_search","binary_search_tests","countdown","recede","remaining","restricted"] {
         copy_source(root,"examples/$file.blood")?
@@ -321,7 +321,8 @@ fn distribution() -> Vec<Example> fails { Error } {
 }
 
 fn base(name: str) -> str {
-    if name == "combined" { "proofs/combined/entry" } else { "proofs/$name" }
+    for graph in GRAPHS { if graph == name { return "proofs/$name/entry" } }
+    "proofs/$name"
 }
 
 fn digest(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -437,7 +438,7 @@ fn manifests(root: str, linked: str, write: bool) needs { std.sys.Fs } fails { E
 fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/bloath"
     let name = archive_name(root,version)?
-    std.sys.Fs.make_dir_all("$root/proofs/combined")?
+    for graph in GRAPHS { std.sys.Fs.make_dir_all("$root/proofs/$graph")? }
     package_sources(root)?
     let cases = distribution()?
     let names: Vec<str> = []

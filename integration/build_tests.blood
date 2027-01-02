@@ -129,9 +129,9 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
         manifests("$copy/bloath",linked,false)?
     } else {
         package_sources(root)?
-        std.sys.Fs.make_dir_all("$root/proofs")?
+        std.sys.Fs.make_dir_all("$root/proofs/combined")?
         for e in distribution()? {
-            if !(e.name is "first" | "midpoint" | "read" | "foundations") { continue }
+            if !archive_sample(e.name) { continue }
             for ext in ["oks","okp","okc"] { e.verify(root,ext,false)? }
             if e.mode != "" { e.emit(root)? }
         }
@@ -141,8 +141,13 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
     let unpacked = "$copy/bloath"
     assert !std.sys.Fs.exists("$unpacked/bin/oath-replay")? && std.sys.Fs.exists("$unpacked/bin/bloath-e2ev")?
     assert std.sys.Fs.read("$unpacked/README.md")? == std.sys.Fs.read("docs/OFFLINE.md")?
+    assert std.sys.Fs.list("$unpacked/native-math")?.len() == 62
+    for (name,manifest) in [("combined","graphs"),("foundations","proofs"),("double","proofs")] {
+        let expected = std.sys.Fs.read_text("integration/$manifest.sha256")?
+        assert expected.contains(proof_sums(unpacked,[name.clone()])?)
+    }
     for e in distribution()? {
-        if !(e.name is "first" | "midpoint" | "read" | "foundations") { continue }
+        if !archive_sample(e.name) { continue }
         for ext in ["okp","okc"] { e.verify(unpacked,ext,true)? }
     }
     std.sys.Fs.rename("$unpacked/bin/std-store-oath","$stage/saved")?
@@ -154,4 +159,8 @@ priv fn extracted(stage: str) needs { std.sys.Fs, std.sys.Process }
         let out = std.sys.Process.run_status(cmd)?
         assert out.status is .Code { code: 2 } && !std.sys.Fs.exists("$unpacked/bad.okp")?
     }
+}
+
+priv fn archive_sample(name: str) -> bool {
+    name is "first" | "midpoint" | "read" | "foundations" | "combined" | "double" | "frame_samples"
 }
