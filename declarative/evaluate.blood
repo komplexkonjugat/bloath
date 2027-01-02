@@ -9,6 +9,10 @@ pub struct Observation {
     pub rhs: Option<str> = .None
     pub operations: u64 = 0
     pub exhausted: bool = false
+    pub attempts: u64 = 0
+    pub admitted: u64 = 0
+    pub inputs: Vec<(str,str)> = []
+    pub words: Vec<u64> = []
 }
 
 priv struct Evaluation {
@@ -115,6 +119,10 @@ priv fn Dag.render_value(d: Dag, id: u32, sort: Sort) -> Option<str> {
 
 pub fn Dag.observe(mut d: Dag, x: Value, budget: u64 = 65536) -> Observation {
     let e = Evaluation { left: std.num.min(budget,65536) }
+    e.observe(mut d,x)
+}
+
+priv fn Evaluation.observe(mut e: Evaluation, mut d: Dag, x: Value) -> Observation {
     let start = e.left
     let size = d.nodes.len()
     let out = Observation {}
@@ -136,5 +144,60 @@ pub fn Dag.observe(mut d: Dag, x: Value, budget: u64 = 65536) -> Observation {
     out.operations = start-e.left
     out.exhausted = e.left == 0
     d.rewind(size)
+    move out
+}
+
+// Evaluate the actual local context before asserting a counterexample.
+// The temporary variable table is private to one evaluation. It never
+// rewrites the derivation or supplies a fact to proof search.
+fn Dag.examples(mut d: Dag, scope: Scope, x: Value) -> Observation {
+    let size = d.nodes.len()
+    defer { d.rewind(size) }
+    let out = Observation {}
+    if scope.env.len() == 0 || scope.env.len() > 8 || scope.env.any(|b|
+        b.variable is .None || !(b.data.sort is .Word | .Bool | .Tree)) { return out }
+    for k in 0..(5+scope.env.len()*2) {
+        let e = Evaluation { left: 65536-out.operations }
+        let inputs: Vec<(str,str)> = []
+        let words: Vec<u64> = []
+        for i in 0..scope.env.len() {
+            let b = scope.env[i]
+            let slot = b.variable ?? return out
+            let var = d.add(.Var(slot))
+            let w = if b.data.sort is .Word(width,_) { width } else { 1u64 }
+            let high = 1u64 << (w-1)
+            let last = high | (high-1)
+            let n = match k {
+                0 => 0u64
+                1 => 1u64
+                2 => last
+                3 => high
+                4 => high-1
+                _ => if (k-5)/2 != i { 0u64 } else if k%2 == 1 { 1u64 } else { last }
+            }
+            let v = if b.data.sort is .Word { let bits = d.digits(n,w); d.pack(bits) } else { d.bit(n != 0) }
+            let text = if b.data.sort == .Bool { if n == 0 { "false" } else { "true" } }
+                else { d.render_value(v,b.data.sort) ?? return out }
+            e.ready.insert(var,v)
+            inputs.push((b.name.clone(),move text))
+            words.push(n)
+        }
+        out.attempts += 1
+        let context = e.reduce(mut d,scope.ctx)
+        if d.truth(context) == .Some(true) {
+            out.admitted += 1
+            let hit = e.observe(mut d,x)
+            if hit.defined == .Some(true) && hit.holds == .Some(false) && hit.lhs is .Some && hit.rhs is .Some {
+                hit.attempts = out.attempts
+                hit.admitted = out.admitted
+                hit.inputs = move inputs
+                hit.words = move words
+                hit.operations = 65536-e.left
+                return hit
+            }
+        }
+        out.operations = 65536-e.left
+        if e.left == 0 { out.exhausted = true; break }
+    }
     move out
 }

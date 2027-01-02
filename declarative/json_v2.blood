@@ -166,12 +166,10 @@ priv fn Goal.result_v2(g: Goal) -> ResultV2 {
 priv fn Goal.wire(g: Goal) -> GoalV2 {
     let given: Vec<(str,str,Option<str>)> = []
     for (name,text) in g.given { given.push((name.clone(),text.clone(),.None)) }
-    let attempts = if g.probes == 0 { 0u64 } else { 1u64 }
-    let accepted = if g.probe_stop is "hit" | "miss" { 1u64 } else { 0u64 }
     let code = match g.status { .Hole => "hole", .Falsified => "falsified", _ => g.code.clone() }
     GoalV2 { id: g.id.clone(), path: g.path.clone(), obligation_key: g.obligation_key.clone(), attempt: g.attempt.clone(),
         at: g.span(), vars: g.vars.clone(), given, need: g.need.clone(), deps: g.deps.clone(),
-        blocked: g.blocked.clone(), probe: (attempts,accepted,g.probe_stop.clone()),
+        blocked: g.blocked.clone(), probe: (g.attempts,g.admitted,g.probe_stop.clone()),
         search: SearchV2 { ticks: g.search, probe_ops: g.probes },
         witness: g.witness.clone(), triage: g.triage.clone(), result: g.result_v2(),
         blame_layer: if code == "" { .None } else { .Some(blame(code)) },

@@ -80,6 +80,9 @@ pub struct Goal {
     pub triage: Option<str> = .None
     pub search: u64 = 0
     pub probes: u64 = 0
+    pub attempts: u64 = 0
+    pub admitted: u64 = 0
+    pub words: Vec<u64> = []
     pub probe_stop: str = "skipped"
     pub bill: Option<Bill> = .None
     pub certificate: Option<str> = .None
@@ -229,9 +232,18 @@ fn Checker.goal(mut c: Checker, scope: Scope, name: str, id: u64) -> Task {
     let at = file.terms[id].head.at
     let need = file.describe(id)
     match try c.lib.typed(scope.unit,mut c.d,scope.env,id,.Some(.Bool)) {
-        .Ok(v) => c.task(name,at,need,v)
+        .Ok(v) => c.authored(scope,name,at,need,v)
         .Err(e) => Task { name: name.clone(), at, need, claim: INVALID, error: .Some(move e), start: c.s.ticks }
     }
+}
+
+fn Checker.authored(mut c: Checker, scope: Scope, name: str, at: Position, need: str, v: Value) -> Task {
+    let t = c.task(name,at,need,v)
+    if c.request.file is .Some && scope.unit+1 == c.lib.units.len() && t.claim != INVALID &&
+       c.d.rels[t.claim.to_u64()] == 0 && (c.d.vars[t.claim.to_u64()] != 0 || c.d.vars[scope.ctx.to_u64()] != 0) {
+        t.observed = c.d.examples(scope,v)
+    }
+    move t
 }
 
 priv fn add_unique(mut ids: Vec<str>, id: str) {
@@ -303,7 +315,9 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         via: t.via.clone(), search: c.s.ticks-std.num.max(t.start,c.charged), probes: t.observed.operations,
         given: scope.given.clone() }
     c.charged = c.s.ticks
-    let admissible = scope.hyps.len() == 0
+    let admissible = scope.hyps.len() == 0 || t.observed.admitted > 0
+    g.attempts = t.observed.attempts
+    g.admitted = t.observed.admitted
     if g.probes > 0 {
         if !admissible && c.d.vars[scope.ctx.to_u64()] == 0 {
             let context = Value { sort: .Bool, value: scope.ctx, defined: c.d.add(.Top) }
@@ -311,8 +325,9 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
             g.probes += checked.operations
             admissible = checked.holds == .Some(true)
         }
+        if g.attempts == 0 { g.attempts = 1; if admissible { g.admitted = 1 } }
         g.probe_stop = if t.observed.exhausted || g.probes == 65536 { "budget" }
-            else if admissible && t.observed.holds == .Some(true) { "miss" } else { "partial" }
+            else if admissible && (t.observed.holds == .Some(true) || t.observed.admitted > 0) { "miss" } else { "partial" }
     }
     for b in scope.env { g.vars.push((b.name.clone(),b.data.sort.name())) }
     for i in t.deps {
@@ -344,7 +359,10 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         g.status = .Falsified
         g.phase = "probe"
         g.probe_stop = "hit"
-        g.witness = .Some(.ClosedExpression { lhs: lhs.clone(), rhs: rhs.clone() })
+        if t.observed.inputs.len() != 0 {
+            g.words = t.observed.words.clone()
+            g.witness = .Some(.LocalExecution { inputs: t.observed.inputs.clone(), expected: rhs.clone(), actual: lhs.clone() })
+        } else { g.witness = .Some(.ClosedExpression { lhs: lhs.clone(), rhs: rhs.clone() }) }
     } else if t.hole is .Some(h) {
         g.status = .Hole
         if h.text != "" { g.hole = .Some(h.text.clone()) }

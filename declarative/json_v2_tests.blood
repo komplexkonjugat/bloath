@@ -1,5 +1,20 @@
 namespace oath.declarative
 
+test "native utilization probes obey the hypotheses and report the exact failing calc input" {
+    let r = utilization()
+    r.file = .Some("busy.proof")
+    let file = sample("lemma busy(x: u8) requires live: x != 0; ensures x == x; {
+        have positive: x != 0 by live;
+        calc percent { from x; == 0u8 by compute; }
+        finish by refl;
+    }")
+    let s = check(file,r)?
+    assert s.verdict == .Unknown && s.goals[0].status == .Proved
+    assert s.goals[1].witness is .Some(.LocalExecution { actual: "1", expected: "0" })
+    assert s.goals[1].words == [1u64] && s.goals[1].attempts == 2 && s.goals[1].admitted == 1
+    assert s.goals[2].blocked == [s.goals[1].id.clone()] && s.goals[3].status == .Proved
+}
+
 test "native utilization exposes stable reason positions and isolated single-step probes" {
     let r = utilization()
     r.file = .Some("busy.proof")

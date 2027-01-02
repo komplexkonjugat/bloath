@@ -40,7 +40,7 @@ priv fn Checker.calc_link(mut c: Checker, scope: Scope, name: str, x: u64, y: u6
     let need = "${f.describe(x)} == ${f.describe(y)}"
     let result = try c.lib.link(scope.unit,mut c.d,scope.env,x,y)
     match result {
-        .Ok(v) => c.task(name,at,need,v)
+        .Ok(v) => c.authored(scope,name,at,need,v)
         .Err(e) => Task { name: name.clone(), at, need, claim: INVALID, start: c.s.ticks, error: .Some(move e) }
     }
 }
