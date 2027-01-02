@@ -1,0 +1,38 @@
+namespace oath
+
+priv fn visit_proof(g: NativeGoal, path: str) -> NativeProof
+    needs { std.sys.Fs, std.sys.Stdio } fails { Problem, oath.declarative.Diagnostic }
+{
+    let text = native_text(path)?
+    let sources = oath.math.native_sources(path,text,false)?.sources
+    let a = NativeAttachment { path: path.clone(), text, sources }
+    try { g.authorize_native(.Some(move a),.OKP1)? } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
+            fail Problem { why }
+        }
+    }
+}
+
+@timeout(secs: 180)
+test "linked visits check the midpoint, length, load and both transfers" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let dir = "release-examples/search"
+    let source = std.sys.Fs.read_text("$dir/export.blood")?
+    let name = "example.binary_search"
+    let p = boundary_program(source,name)?
+    let _ = try { native_range(p)? } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("$why\n") ?? ()
+            fail Problem { why }
+        }
+    }
+    let proof = visit_proof(.Contract(p.clone()),"$dir/binary_search.proof")?
+    for (before,after) in [("hi - lo","hi + lo"),("lo = mid + 1","lo = mid"),("hi = mid","hi = lo"),
+                           ("xs[mid.to_u64()]","xs[hi.to_u64()]")] {
+        let changed = boundary_program(source.replace(before,after),name)?
+        assert NativeGoal.Contract(changed.clone()).replay(proof.artifact,proof.format) == .Unknown
+        if before != "hi - lo" { assert (try native_range(changed)) is .Err }
+    }
+}

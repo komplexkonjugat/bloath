@@ -1,0 +1,74 @@
+/// A narrowing loop over an immutable slice. Both continuations decrease
+/// hi - lo, independently of the data and of the result of the comparison.
+namespace oath
+
+// Require the caller's entire successful path, the stop edge, the ordered
+// arguments to the scalar leaf and both simultaneous loop transfers.
+priv fn range_leaf(p: Program) -> Program fails { Problem } {
+    let bad = Problem { why: "expected a narrowing immutable range" }
+    let t = trace(p)?
+    let c = t.certificate
+    if c.types != [.Slice,.U32] || c.result != (Word { width: 32, signed: false }) ||
+       c.cuts.len() != 1 || c.steps.len() != 1 || c.calls.len() != 1 || p.sources[0].checks.len() != 0 { fail bad }
+    let r = VisitReader {}
+    let start = r.edge(t,0,2,true)?
+    let .Trunc(len) = t.values[start[1]].expr else { fail bad }
+    if !t.constant(start[0],0) || !(t.values[len].expr is .Length(0)) { fail bad }
+    let slots = r.header(t,0,[])?
+    let (a,b,done) = r.branch(t,.Lt)?
+    if slots != [a,b] { fail bad }
+    let mid = r.checked(t)?
+    let .Invoke { callee, x, y } = t.values[mid].expr else { fail bad }
+    if x != a || y != b { fail bad }
+    let value = r.checked(t)?
+    let .Indexed { input: 0, index, .. } = t.values[value].expr else { fail bad }
+    if !t.extends_value(index,mid) { fail bad }
+    let (probe,key,other) = r.branch(t,.Lt)?
+    if probe != value || key != 1 { fail bad }
+    let (next,one) = r.arithmetic(t,.IntAddChecked,mid)?
+    if !t.constant(one,1) || r.edge(t,0,2)? != [next,b] || r.pos != other ||
+       r.edge(t,0,2)? != [a,mid] || r.pos != done || !r.returning(t,a)? || r.pos != c.path.len() { fail bad }
+    p.leaf(callee)?
+}
+
+priv const RANGE_MATH: str = "
+let four = inc(inc(two));
+let eight = add(four,four);
+let sixteen = add(eight,eight);
+fn limit(slot) = capacity(slot,add(sixteen,sixteen));
+fn narrow(slot,n) = select(le(n,limit(slot)),n,remainder(slot,n,inc(limit(slot))));
+"
+
+fn native_range(p: Program) -> oath.declarative.Linked fails { Problem } {
+    let view = p.clone()
+    view.views = true
+    view.entry_only = false
+    let leaf = range_leaf(view)?
+    let call = native_midpoint(leaf)?
+    call.role.name = "midpoint_call"
+    call.obligation.bind_subject = true
+    let d = move call.dag
+    // The precondition of the independently proved call is exactly the
+    // loop test. Its postcondition gives a <= m < b for this visit. A
+    // strict decrease also covers the branch that updates only the low end.
+    let params: Vec<str> = ["slot","n","a","b","m"]
+    let root = natural_claim(mut d,RANGE_MATH,params,
+        "lt(m,n)==nil && le(inc(m),limit(slot))==nil &&
+         lt(le(m,a),le(b,a))==nil && lt(le(b,inc(m)),le(b,a))==nil")?
+    let ob = oath.declarative.Obligation { root, fragment: .Scalar, bind_subject: true }
+    for (name,expr) in [("length","le(b,n)==nil"),("word","le(b,limit(slot))==nil"),
+                         ("lower","le(a,m)==nil"),("upper","lt(m,b)==nil")] {
+        let fact = natural_claim(mut d,RANGE_MATH,params,expr)?
+        ob.conditions.push((name.clone(),fact))
+    }
+    let initial: Vec<str> = ["slot","inner","n"]
+    let start = natural_claim(mut d,RANGE_MATH,initial,
+        "le(narrow(slot,n),n)==nil && le(narrow(slot,n),limit(slot))==nil")?
+    let first = oath.declarative.Obligation { root: start, fragment: .Scalar, bind_subject: true }
+    let description = "safe load and increment; both continuations strictly decrease the range"
+    let job = native_link(view,view,.Contract,"all u32 slices and keys",description,move d,move ob)?
+    job.checks.push((move call.role,move call.obligation))
+    job.checks.push((tree_role("initial",initial,"narrowed length fits the word and the slice"),move first))
+    job.role = tree_role("entry",params,description)
+    move job
+}

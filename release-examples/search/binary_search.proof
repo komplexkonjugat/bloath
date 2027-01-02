@@ -1,3 +1,15 @@
-import narrow
+import safety
+import order
+import replace
 
-attach entry { finish by narrow.total; }
+attach midpoint_call { finish by midpoint; }
+attach initial { finish by safety.initial; }
+attach entry {
+    have read_ok: order.Lt(m,n) by order.le_trans {a:fork(nil,m),b:b,c:n};
+    have step_ok: replace.Fits(slot,fork(nil,m)) by order.le_trans
+        {a:fork(nil,m),b:b,c:replace.limit(slot)};
+    have left_ok: order.Lt(replace.gap(m,a),replace.gap(b,a)) by replace.shrink_left {a:a,j:m,b:b};
+    have right_ok: order.Lt(replace.gap(b,fork(nil,m)),replace.gap(b,a)) by replace.shrink_right
+        {a:a,j:fork(nil,m),b:b} where { aj by replace.widen {a:a,b:m}; };
+    finish by congr using [read_ok,step_ok,left_ok,right_ok];
+}

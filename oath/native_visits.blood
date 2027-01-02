@@ -1,0 +1,81 @@
+/// Read a complete symbolic traversal. The execution certificate already
+/// checks the nesting of the two successors. Keep their join positions,
+/// all simultaneous transfers and the step ancestry when reducing a loop.
+namespace oath
+
+struct VisitReader { pos: u64 = 0 }
+
+fn VisitReader.take(mut r: VisitReader, t: Trace) -> Event fails { Problem } {
+    let e = t.certificate.event(r.pos) ?? fail Problem { why: "incomplete visit" }
+    r.pos += 1
+    e
+}
+
+fn VisitReader.branch(mut r: VisitReader, t: Trace, op: compiler.BirBinOp) -> (u64,u64,u64) fails { Problem } {
+    let bad = Problem { why: "unexpected loop decision" }
+    let .Branch { condition, other } = r.take(t)? else { fail bad }
+    let .Binary { op: actual, x, y } = t.values[condition].expr else { fail bad }
+    if blood.codec.pack(actual) != blood.codec.pack(op) { fail bad }
+    (x,y,other)
+}
+
+fn VisitReader.checked(mut r: VisitReader, t: Trace) -> u64 fails { Problem } {
+    let .Guard { result, .. } = r.take(t)? else { fail Problem { why: "missing loop guard" } }
+    result
+}
+
+fn VisitReader.arithmetic(mut r: VisitReader, t: Trace, op: compiler.BirBinOp, x: u64) -> (u64,u64) fails { Problem } {
+    let v = r.checked(t)?
+    let bad = Problem { why: "unexpected guarded arithmetic" }
+    let .Binary { op: actual, x: a, y } = t.values[v].expr else { fail bad }
+    let inferred = match actual {
+        .IntAddNoWrap => op is .IntAddChecked
+        .IntMulNoWrap => op is .IntMulChecked
+        .IntDivNonZero => op is .IntDivChecked
+        .IntRemNonZero => op is .IntRemChecked
+        .ShlInRange => op is .ShlChecked
+        _ => false
+    }
+    if (!inferred && blood.codec.pack(actual) != blood.codec.pack(op)) || a != x { fail bad }
+    (v,y)
+}
+
+fn VisitReader.edge(mut r: VisitReader, t: Trace, step: u64, size: u64, enter: bool = false)
+    -> Vec<u64> fails { Problem }
+{
+    let bad = Problem { why: "unexpected loop transfer" }
+    let id = match r.take(t)? {
+        .Enter(i) if enter => i
+        .Back(i) if !enter => i
+        _ => fail bad
+    }
+    let e = t.certificate.edges[id]
+    if e.step != step || e.state.len() != size { fail bad }
+    e.state.clone()
+}
+
+fn VisitReader.header(r: VisitReader, t: Trace, step: u64, outer: Vec<u64>) -> Vec<u64> fails { Problem } {
+    let bad = Problem { why: "unexpected loop continuation" }
+    let s = t.certificate.steps.get_cloned(step) ?? fail bad
+    if s.start != r.pos || s.outer != outer { fail bad }
+    let cells = t.certificate.cuts[s.plan].cells
+    let ids: Vec<u64> = []
+    for i in 0..t.values.len() {
+        if t.values[i].expr is .Carried { step: j, index } && j == step {
+            if index != ids.len() { fail bad }
+            ids.push(i)
+        }
+    }
+    if ids.len() != cells.len() { fail bad }
+    move ids
+}
+
+fn Trace.constant(t: Trace, id: u64, n: u64) -> bool { t.values[id].expr is .Literal(k) && k == n }
+
+fn Trace.extends_value(t: Trace, id: u64, arg: u64) -> bool {
+    t.values[id].width == 64 && t.values[id].expr is .Extend(x) && x == arg
+}
+
+fn VisitReader.returning(mut r: VisitReader, t: Trace, id: u64) -> bool fails { Problem } {
+    r.take(t)? is .Return(x) && x == id
+}

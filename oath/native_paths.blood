@@ -374,6 +374,7 @@ fn native_typed(p: Program, q: Program, pinned: bool = false) -> oath.declarativ
 
 fn native_contract(p: Program, safety: bool = false, pin: Option<str> = .None) -> oath.declarative.Linked fails { Problem } {
     let _ = typed_signatures(p,safety && pin is .Some)?
+    if !safety && p.leaves.len() == 1 && (try native_range(p)) is .Ok(job) { return move job }
     if !safety && (try signed_interval(p,p,false)) is .Ok(job) { return move job }
     let b = Boundary {}
     let entry = b.execute(p)?
