@@ -288,6 +288,7 @@ fn Checker.close_fact(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Op
 
 // Preserve the stage across packing. Only Plan.prove observes a refusal
 // from check_job; failing to construct or read a job is a frontend error.
+@derive(Copy)
 enum CertFailure { Close, Seal, Decode, Bill, Kernel }
 
 priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> (Bill,str) fails { CertFailure } {

@@ -17,9 +17,9 @@ fn Goal.cert_failure(mut g: Goal, error: CertFailure) {
 // interpreted as a hypothesis, a permission or a verdict.
 fn blame(code: str) -> str {
     match code {
-        "kernel.refused" | "internal.disagreement" => "kernel_reject"
+        "kernel.refused" => "kernel_reject"
         "method.limit" | "candidate.shape" | "dependency.open" => "tactic_incomplete"
-        "frontend.close_fact" | "frontend.seal" | "frontend.decode_proof" | "frontend.bill" |
+        "internal.disagreement" | "frontend.close_fact" | "frontend.seal" | "frontend.decode_proof" | "frontend.bill" |
         "reconstruct" | "link.profile" | "select.outside_cone" | "SiteUnmapped" => "frontend_lowering"
         _ => "script_error"
     }
