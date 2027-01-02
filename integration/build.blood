@@ -82,7 +82,7 @@ fn compiler_workspace(root: str) needs { std.sys.Fs, std.sys.Process } fails { E
     std.sys.Fs.create_dir_mode(root,448)?
     std.sys.Fs.make_dir_all("$root/pkg")?
     let _ = run("cp",["-R",standard,"$root/std"])?
-    let _ = run("cp",["-R","compiler","kernel","declarative","math","proof","proofcli",
+    let _ = run("cp",["-R","compiler","kernel","declarative","math","proofcli",
                       "prover","oath","integration","e2ev",root.clone()])?
     let _ = run("cp",["-R","pkg/core","pkg/binfmt","pkg/diff","pkg/verify","$root/pkg"])?
     std.sys.Fs.write_atomic("$root/workspace.blood",std.sys.Fs.read("integration/compiler-workspace.txt")?)?

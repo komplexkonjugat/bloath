@@ -3,6 +3,6 @@
 Workspace {
     toolchain: "0.0.30"
     members: [
-        "kernel", "declarative", "math", "proof", "proofcli", "prover", "integration", "e2ev"
+        "kernel", "declarative", "math", "proofcli", "prover", "integration", "e2ev"
     ]
 }
