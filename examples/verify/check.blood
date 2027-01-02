@@ -1,0 +1,127 @@
+/// Check one complete mathematical source closure, then reopen its
+/// certificate against the consumer's original subject and measured fuel.
+namespace example_checks
+
+priv fn subject(lib: oath.declarative.Library) -> oath_kernel.Subject {
+    let root = lib.units[lib.units.len()-1]
+    let linked: Vec<Vec<u8>> = []
+    for u in lib.units {
+        let entry = std.bytes.of_str(u.name)
+        entry.push_bytes(std.crypto.sha256(u.file.source))
+        linked.push(move entry)
+    }
+    let source = std.bytes.of_str(root.file.source)
+    oath_kernel.Subject {
+        target: .SourceFragment, entry: std.bytes.of_str(root.name), linked,
+        original: source.clone(), edits: [], candidate: source.clone(), released: move source,
+        domain: [], observation: [], external_policy: []
+    }
+}
+
+// A manifest's mathematical roles can mention imported functions.
+// The simple Role expression parser intentionally has no such scope.
+// Check the original attachment syntax and inventory first. Introduce
+// the consumer's quantified statements in that scope, keeping each
+// proof block intact. Linked BIR examples use the native driver instead.
+priv fn declarations(move root: oath.declarative.Source, roles: str) -> oath.declarative.Source
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let file = oath.declarative.parse(root.text)?
+    if roles == "-" {
+        if file.attachments.len() != 0 { fail std.Malformed { at: 10 } }
+        return root
+    }
+    let headers = std.sys.Fs.read_text(roles)?.trim().split("\n\n")
+    if headers.len() != file.attachments.len() { fail std.Malformed { at: 11 } }
+    let text = ""
+    let start = 0u64
+    for i in 0..headers.len() {
+        let name = file.attachments[i].role
+        let end = name.at.offset+name.text.len
+        let prefix = "attach ${name.text}"
+        if end < start+prefix.len || root.text[end-prefix.len..end] != prefix ||
+           !headers[i].starts_with("lemma ${name.text}(") || !headers[i].ends_with(";") {
+            fail std.Malformed { at: 12 }
+        }
+        text = "$text${root.text[start..end-prefix.len]}${headers[i]}"
+        start = end
+    }
+    root.text = "$text${root.text[start..root.text.len]}"
+    let script = oath.declarative.parse(root.text)?
+    if script.lemmas.len() != headers.len() || script.definitions.len() != 0 ||
+       script.imports.len() != file.imports.len() { fail std.Malformed { at: 13 } }
+    root
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    if args.len() < 4 || args.len() % 2 != 0 { fail std.Malformed { at: 0 } }
+    let sources = oath.declarative.Sources {}
+    for i in 1..args.len()/2 {
+        let text = std.sys.Fs.read_text(args[2*i+1])?
+        sources.project.push(oath.declarative.Source { name: args[2*i].clone(), text })
+    }
+    let script = sources.project.pop() ?? fail std.Malformed { at: 1 }
+    let root = declarations(move script,args[1])?
+    let lib = sources.load(root)?
+    let expected = subject(lib)
+    let edges = 0u64
+    let depths: Vec<u64> = []
+    let roots: Vec<str> = []
+    for u in lib.units {
+        let depth = 1u64
+        for i in u.deps { depth = std.num.max(depth,depths[i]+1) }
+        edges += u.deps.len()
+        depths.push(depth)
+        for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+    }
+    let out = oath.declarative.check(root,oath.declarative.Request {
+        expected: expected.clone(), actual: expected.clone(), sources: move sources, format: .OKC1
+    })?
+    let .Proved(a) = out.verdict else {
+        for g in out.goals {
+            if g.status != .Proved && g.blocked.len() == 0 {
+                std.sys.Stdio.write_err_bytes("${g.id}:${g.at.line}: ${g.code} ${g.detail}: ${g.need}\n")?
+            }
+        }
+        std.sys.Stdio.write_err_bytes("${root.name}: UNKNOWN (${out.roots.len()} roots, ${out.search} search ticks)\n")?
+        return 2
+    }
+    if out.roots != roots || roots.len() == 0 || !out.goals.all(|g| g.status == .Proved) {
+        fail std.Malformed { at: 2 }
+    }
+    let b = out.bill ?? fail std.Malformed { at: 3 }
+    let statement = oath.declarative.decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 4 }
+    let frames = 0u64
+    for m in statement.modules {
+        for f in m.frames {
+            if !f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames) { fail std.Malformed { at: 5 } }
+            frames += 1
+        }
+    }
+    let job = statement.job() ?? fail std.Malformed { at: 6 }
+    let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 7 }
+    let streams = oath_kernel.expand_graph(b.ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+        ?? fail std.Malformed { at: 8 }
+    if cert.mask != 0 || statement.expected != expected ||
+        oath_kernel.check_job(job,expected,b.ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) != .Accepted([]) { fail std.Malformed { at: 9 } }
+    if args[0] != "-" {
+        std.sys.Fs.write_atomic("${args[0]}.okc",a.evidence.view_of())?
+        std.sys.Fs.write_atomic("${args[0]}.oks",a.statements.view_of())?
+    }
+    std.sys.Stdio.write_out("${root.name}: ${lib.units.len()} modules $edges edges depth ${depths[depths.len()-1]}, ${roots.len()} roots ${out.goals.len()} goals $frames frames ${b.rows} rows ${b.ticks} ticks\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { run(std.os.args())? } catch {
+        oath.declarative.Diagnostic { at, message, .. } => {
+            std.sys.Stdio.write_err_bytes("${at.line}:${at.column}: $message\n") ?? return 2
+            2u8
+        }
+        std.sys.IoError { path, .. } => { std.sys.Stdio.write_err_bytes("I/O failure at $path\n") ?? return 2; 2u8 }
+        std.Malformed { at } => { std.sys.Stdio.write_err_bytes("invalid proof or certificate at $at\n") ?? return 2; 2u8 }
+    }
+}

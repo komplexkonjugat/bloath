@@ -1,214 +1,996 @@
-import machine
+import addition
+import order
+import product
+import euclidean
 
-// An exhaustive decision, independent of divisibility tests and sieves.
-// The k candidates are 2, ..., k+1. Both directions carry actual bounds.
-def any_from_two(k: Nat, f: Nat -> Bool) -> Bool {
-    induction k {
-        Zero => False
-        Succ(i,seen) => Choose(Bool,f(Succ(Succ(i))),True,seen)
+let one = fork(nil,nil);
+let two = fork(nil,one);
+fn bit(x) = select(x,nil,one);
+fn neg(x) = select(x,one,nil);
+
+lemma bit_choice(r,x) ensures select(r,bit(x),nil) == bit(select(r,x,nil)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
     }
 }
-def Found(k: Nat, f: Nat -> Bool) -> Type {
-    Sigma(Nat,fn(a) => And(Le(2,a),And(Le(a,Succ(k)),Holds(f(a)))))
+
+// Keep the cofactor as an explicit witness. A divisor is sorted, so
+// the first factor is always on the small side of the square bound.
+pred Divisor(slot,t,d,q) = order.Le(two,d) && order.Le(d,q) && product.mul(slot,d,q) == t;
+pred Composite(slot,t,d,q) = Divisor(slot,addition.add(t,nil),d,q);
+
+lemma below_product(slot,inner,d,q) requires pos: order.Lt(nil,q);
+ensures order.Le(d,product.mul(slot,d,q)); {
+    rewrite product.mul_comm {a:d,b:q} forward at lhs;
+    rewrite product.positive_cell {n:q} forward at lhs;
+    rewrite product.mul_succ_left {x:left(q),a:right(q),b:d} forward at lhs;
+    finish by order.le_add {a:d,b:product.mul(slot,right(q),d)};
 }
-theorem find_witness(k: Nat, f: Nat -> Bool) ->
-    Holds(any_from_two(k,f)) -> Found(k,f) {
+
+lemma factor_square(slot,inner,t,d,q) requires f: Divisor(slot,t,d,q);
+ensures order.Le(product.mul(slot,d,d),t); {
+    have eq: product.mul(slot,d,q) == t by logic;
+    rewrite eq backward at lhs;
+    finish by product.times_mono {a:d,b:d,c:q};
+}
+
+lemma square_lower(slot,inner,d) requires h: order.Le(two,d);
+ensures order.Le(d,product.mul(slot,d,d)); {
+    finish by below_product {q:d} where { pos by order.weaken {a:one,b:d}; };
+}
+
+lemma square_test(slot,inner,r,g,p,d)
+ensures select(r,g,nil) == select(r,order.le(order.le(g,product.mul(slot,r,d)),product.mul(slot,r,p)),nil); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+// A positive square gap forces a positive gap between the bases.
+// The triangle inequality splits the square gap at the mixed product.
+lemma factor_passed(slot,inner,t,p,d,q) requires f: Divisor(slot,t,d,q);
+requires stop: order.Lt(t,product.mul(slot,p,p));
+ensures order.Lt(d,p); {
+    have low: order.Lt(product.mul(slot,d,d),product.mul(slot,p,p)) by {
+        have mid: order.Le(fork(nil,product.mul(slot,d,d)),fork(nil,t)) by {
+            rewrite order.drop_heads {a:product.mul(slot,d,d),b:t,x:nil,y:nil} forward at lhs;
+            finish by factor_square;
+        };
+        finish by order.le_trans {a:fork(nil,product.mul(slot,d,d)),b:fork(nil,t),c:product.mul(slot,p,p)};
+    };
+    have cut: order.le(order.le(order.le(product.mul(slot,p,p),product.mul(slot,d,d)),
+        product.mul(slot,order.le(p,d),d)),product.mul(slot,order.le(p,d),p)) == nil by {
+        rewrite product.scale_gap {x:p,y:d} backward at lhs;
+        rewrite product.scale_gap {d:p,x:p,y:d} backward at lhs;
+        rewrite product.mul_comm {a:d,b:p} forward at lhs;
+        finish by order.trim {a:product.mul(slot,p,p),b:product.mul(slot,p,d),c:product.mul(slot,d,d)};
+    };
+    have zero: select(order.le(p,d),order.le(product.mul(slot,p,p),product.mul(slot,d,d)),nil) == nil by {
+        rewrite square_test {r:order.le(p,d),g:order.le(product.mul(slot,p,p),product.mul(slot,d,d))} forward at lhs;
+        rewrite cut forward at lhs;
+        finish by order.constant_select {x:order.le(p,d),y:nil};
+    };
+    have guard: select(order.le(p,d),one,nil) == nil by {
+        calc test {
+            from select(order.le(p,d),one,nil);
+            == select(order.le(p,d),bit(order.le(product.mul(slot,p,p),product.mul(slot,d,d))),nil) by {
+                rewrite order.fail_le {a:product.mul(slot,p,p),b:product.mul(slot,d,d),x:nil,y:one} forward at rhs;
+                finish by refl;
+            };
+            == bit(select(order.le(p,d),order.le(product.mul(slot,p,p),product.mul(slot,d,d)),nil)) by
+                bit_choice {r:order.le(p,d),x:order.le(product.mul(slot,p,p),product.mul(slot,d,d))};
+            == nil by { rewrite zero forward at lhs; finish by compute; };
+        }
+        finish by test;
+    };
+    finish by order.not_le {a:p,b:d} where { miss by order.positive {r:order.le(p,d)}; };
+}
+
+lemma exact_factor(slot,inner,t,d) requires lo: order.Le(two,d);
+requires test: order.Le(product.mul(slot,d,d),t); requires zero: product.remainder(slot,t,d) == nil;
+ensures Divisor(slot,addition.add(t,nil),d,product.quotient(slot,t,d)); {
+    have nz: order.Lt(nil,d) by order.weaken {a:one,b:d};
+    have eq: product.mul(slot,d,product.quotient(slot,t,d)) == addition.add(t,nil) by {
+        rewrite euclidean.divmod_eq {n:t} backward at rhs;
+        rewrite zero forward at rhs;
+        rewrite addition.zero_add {n:nil} forward at rhs;
+        rewrite product.unary_product {q:d,d:product.quotient(slot,t,d)} forward at rhs;
+        finish by refl;
+    };
+    have le: order.Le(d,product.quotient(slot,t,d)) by
+        product.times_cancel_le {x:d,y:product.quotient(slot,t,d)} where {
+            h by {
+                rewrite eq forward at lhs;
+                finish by order.le_trans {a:product.mul(slot,d,d),b:t,c:addition.add(t,nil)}
+                    where { bc by order.le_add {a:t,b:nil}; };
+            };
+        };
+    finish by congr using [lo,le,eq];
+}
+
+lemma factor_exact(slot,inner,t,d,q) requires f: Divisor(slot,t,d,q);
+ensures product.remainder(slot,t,d) == nil; {
+    finish by euclidean.rem_exact {n:t} where { nz by order.weaken {a:one,b:d}; };
+}
+
+lemma factor_product(slot,inner,t,p,d,r,q) requires lo: order.Le(two,d);
+requires dr: order.Le(d,r); requires pos: order.Lt(nil,q);
+requires first: product.mul(slot,d,r) == p; requires second: product.mul(slot,p,q) == t;
+ensures Divisor(slot,t,d,product.mul(slot,r,q)); {
+    have bound: order.Le(d,product.mul(slot,r,q)) by order.le_trans {a:d,b:r,c:product.mul(slot,r,q)}
+        where { bc by below_product {d:r}; };
+    have eq: product.mul(slot,d,product.mul(slot,r,q)) == t by {
+        rewrite product.mul_assoc {a:d,b:r,c:q} backward at lhs;
+        rewrite first forward at lhs;
+        finish by second;
+    };
+    finish by congr using [lo,bound,eq];
+}
+
+lemma skip_composite(slot,inner,t,p,d,r,q)
+requires before: Divisor(slot,p,d,r); requires row: Divisor(slot,t,p,q);
+ensures Divisor(slot,t,d,product.mul(slot,r,q)); {
+    finish by factor_product where {
+        pos by order.le_trans {a:one,b:p,c:q} where { ab by order.weaken {a:one,b:p}; };
+    };
+}
+
+lemma factor_positive(slot,inner,r,p)
+ensures select(r,product.mul(slot,r,p),nil) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma multiple_gap(slot,inner,t,p,j,q,r)
+requires jq: product.mul(slot,p,q) == j; requires tr: product.mul(slot,p,r) == t;
+requires below: order.Lt(t,addition.add(p,j));
+ensures order.Le(t,j); {
+    have higher: order.Lt(t,product.mul(slot,p,fork(nil,q))) by {
+        rewrite product.mul_succ {a:p,b:q,y:nil} forward at lhs;
+        rewrite jq forward at lhs;
+        finish by below;
+    };
+    have pos: order.Lt(nil,order.le(fork(nil,q),r)) by {
+        rewrite order.bit {x:order.le(fork(nil,q),r)} forward at lhs;
+        calc test {
+            from neg(order.le(fork(nil,q),r));
+            == select(order.le(fork(nil,q),r),bit(product.mul(slot,order.le(fork(nil,q),r),p)),nil) by {
+                rewrite product.scale_gap {x:fork(nil,q),y:r,d:p} backward at rhs;
+                rewrite tr forward at rhs;
+                rewrite order.fail_le {a:product.mul(slot,p,fork(nil,q)),b:t,x:nil,y:one} forward at rhs;
+                finish by refl;
+            };
+            == bit(select(order.le(fork(nil,q),r),product.mul(slot,order.le(fork(nil,q),r),p),nil))
+                by bit_choice {r:order.le(fork(nil,q),r),x:product.mul(slot,order.le(fork(nil,q),r),p)};
+            == nil by { rewrite factor_positive {r:order.le(fork(nil,q),r)} forward at lhs; finish by compute; };
+        }
+        finish by test;
+    };
+    rewrite jq backward at lhs;
+    rewrite tr backward at lhs;
+    finish by product.times_mono {a:p,b:r,c:q} where { h by order.not_lt {a:q,b:r}; };
+}
+
+lemma adjacent_multiples(slot,inner,t,p,j,q,r)
+requires row: Divisor(slot,t,p,r); requires previous: Divisor(slot,j,p,q);
+requires below: order.Lt(t,addition.add(p,j));
+ensures order.Le(t,j); { finish by multiple_gap; }
+
+// A query succeeds with nil. Tag 0 reads an arbitrary Boolean table,
+// tag 1 checks a product in row (t,a), and tag 2 asks whether any
+// cofactor in [2,t] satisfies that product. Neither search uses division.
+fn candidate(i) = fork(nil,fork(nil,i));
+fn compare_product(t,p) = select(order.le(t,p),order.le(p,t),one);
+fn cell(slot,f,b) = compare_product(left(f),product.mul(slot,right(f),addition.add(b,nil)));
+fn row(slot,inner,k,f) = fold(k,nil,s,
+    select(cell(slot,f,candidate(right(left(s)))),candidate(right(left(s))),right(right(s))));
+fn query(slot,inner,kind,f,a) = select(kind,neg(left(order.le(f,addition.add(a,nil)))),
+    select(right(kind),cell(slot,f,a),neg(row(slot,inner,right(f),fork(f,addition.add(a,nil))))));
+fn search(slot,inner,outer,k,kind,f) = fold(k,nil,t,
+    select(query(slot,inner,kind,f,candidate(right(left(t)))),candidate(right(left(t))),right(right(t))));
+fn any_from_two(slot,inner,outer,k,kind,f) = bit(search(slot,inner,outer,k,kind,f));
+pred Found(slot,inner,k,kind,f,a) = order.Le(two,a) && order.Le(a,fork(nil,k)) &&
+    query(slot,inner,kind,f,a) == nil;
+
+lemma search_next(slot,inner,outer,frame,x,k,kind,f)
+ensures search(slot,inner,outer,fork(x,k),kind,f) ==
+    select(query(slot,inner,kind,f,candidate(k)),candidate(k),search(slot,inner,outer,k,kind,f)); {
+    have a: right(left(fork(fork(x,k),fork(search(slot,inner,outer,x,kind,f),search(slot,inner,outer,k,kind,f))))) == k
+        by compute;
+    have b: right(right(fork(fork(x,k),fork(search(slot,inner,outer,x,kind,f),search(slot,inner,outer,k,kind,f))))) ==
+        search(slot,inner,outer,k,kind,f) by compute;
+    calc unfold {
+        from search(slot,inner,outer,fork(x,k),kind,f);
+        == select(query(slot,inner,kind,f,candidate(right(left(fork(fork(x,k),fork(
+                search(slot,inner,outer,x,kind,f),search(slot,inner,outer,k,kind,f))))))),
+            candidate(right(left(fork(fork(x,k),fork(search(slot,inner,outer,x,kind,f),search(slot,inner,outer,k,kind,f)))))),
+            right(right(fork(fork(x,k),fork(search(slot,inner,outer,x,kind,f),search(slot,inner,outer,k,kind,f)))))) by compute;
+        == select(query(slot,inner,kind,f,candidate(k)),candidate(k),search(slot,inner,outer,k,kind,f)) by congr using [a,b];
+    }
+    finish by unfold;
+}
+
+// The empty search passes vacuously. For a successful candidate
+// the two independent checks are the lower bound and the predicate.
+fn review(slot,inner,kind,f,a) = select(a,one,fork(order.le(two,a),query(slot,inner,kind,f,a)));
+lemma review_choice(slot,inner,outer,kind,f,c,a,b)
+ensures review(slot,inner,kind,f,select(c,a,b)) == select(c,review(slot,inner,kind,f,a),review(slot,inner,kind,f,b)); {
+    induction c {
+        nil => {
+            have yes: select(c,a,b) == a by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have no: select(c,a,b) == b by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma clear_choice(c) ensures select(c,fork(nil,c),one) == one; {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma valid_choice(slot,inner,outer,frame,k,kind,f)
+ensures review(slot,inner,kind,f,search(slot,inner,outer,k,kind,f)) == one; {
     induction k {
-        Zero => fn(h) => void(Found(0,f),h)
-        Succ(i,ih) => fn(h) =>
-            let a = Succ(Succ(i));
-            cases f(a) {
-                True(t) => pair(a,pair(refl,pair(le_refl(a),t)))
-                False(e) =>
-                    let old = choose_no(Bool,f(a),True,any_from_two(i,f),e);
-                    let w = ih(trans(symm(old),h));
-                    pair(fst(w),pair(fst(snd(w)),pair(
-                        raise(fst(w),Succ(i),fst(snd(snd(w)))),snd(snd(snd(w))))))
+        nil => { finish by compute; }
+        fork(x,j) => {
+            rewrite search_next {k:j} forward at lhs;
+            rewrite review_choice {c:query(slot,inner,kind,f,candidate(j)),a:candidate(j),
+                b:search(slot,inner,outer,j,kind,f)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            have low: order.Le(two,candidate(j)) by {
+                rewrite order.drop_heads {a:one,b:fork(nil,j),x:nil,y:nil} forward at lhs;
+                rewrite order.bit {x:fork(nil,j)} forward at lhs;
+                finish by compute;
+            };
+            have take: review(slot,inner,kind,f,candidate(j)) == fork(nil,query(slot,inner,kind,f,candidate(j))) by {
+                rewrite low forward at lhs;
+                finish by compute;
+            };
+            rewrite take forward at lhs;
+            finish by clear_choice {c:query(slot,inner,kind,f,candidate(j))};
+        }
+    }
+}
+
+lemma upper_choice(slot,c,a,b,k)
+ensures order.le(select(c,a,b),k) == select(c,order.le(a,k),order.le(b,k)); {
+    induction c {
+        nil => {
+            have yes: select(c,a,b) == a by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
+        fork(x,j) => {
+            have no: select(c,a,b) == b by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma upper(slot,inner,outer,frame,k,kind,f)
+ensures order.Le(search(slot,inner,outer,k,kind,f),fork(nil,k)); {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,j) => {
+            have high: order.Le(candidate(j),fork(nil,k)) by {
+                rewrite order.drop_heads {a:fork(nil,j),b:k,x:nil,y:nil} forward at lhs;
+                rewrite order.drop_heads {a:j,b:j,x:nil,y:x} forward at lhs;
+                finish by order.le_refl {a:j};
+            };
+            have old: order.Le(search(slot,inner,outer,j,kind,f),fork(nil,k)) by {
+                have drop: order.le(search(slot,inner,outer,j,kind,f),fork(nil,k)) ==
+                    right(order.le(search(slot,inner,outer,j,kind,f),fork(nil,j))) by compute;
+                rewrite drop forward at lhs;
+                rewrite j_ih forward at lhs;
+                finish by compute;
+            };
+            rewrite search_next {k:j} forward at lhs;
+            rewrite upper_choice {c:query(slot,inner,kind,f,candidate(j)),a:candidate(j),
+                b:search(slot,inner,outer,j,kind,f),k:fork(nil,k)} forward at lhs;
+            rewrite high forward at lhs;
+            rewrite old forward at lhs;
+            finish by order.constant_select {x:query(slot,inner,kind,f,candidate(j)),y:nil};
+        }
+    }
+}
+
+lemma bit_test(r,x,y) ensures select(bit(r),x,y) == select(r,x,y); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma checked_candidate(slot,inner,outer,k,kind,f,a)
+requires yes: bit(a) == one; requires good: review(slot,inner,kind,f,a) == one;
+requires high: order.Le(a,fork(nil,k));
+ensures Found(slot,inner,k,kind,f,a); {
+    have tests: fork(order.le(two,a),query(slot,inner,kind,f,a)) == one by {
+        calc check_test {
+            from fork(order.le(two,a),query(slot,inner,kind,f,a));
+            == select(one,one,fork(order.le(two,a),query(slot,inner,kind,f,a))) by compute;
+            == select(bit(a),one,fork(order.le(two,a),query(slot,inner,kind,f,a))) by congr using [yes];
+            == review(slot,inner,kind,f,a) by bit_test {r:a,x:one,y:fork(order.le(two,a),query(slot,inner,kind,f,a))};
+            == one by good;
+        }
+        finish by check_test;
+    };
+    have hit: query(slot,inner,kind,f,a) == nil by {
+        calc tail {
+            from query(slot,inner,kind,f,a);
+            == right(fork(order.le(two,a),query(slot,inner,kind,f,a))) by compute;
+            == right(one) by congr using [tests];
+            == nil by compute;
+        }
+        finish by tail;
+    };
+    finish by congr using [tests,high,hit];
+}
+
+lemma find_witness(slot,inner,outer,frame,k,kind,f)
+requires yes: any_from_two(slot,inner,outer,k,kind,f) == one;
+ensures Found(slot,inner,k,kind,f,search(slot,inner,outer,k,kind,f)); {
+    finish by checked_candidate {a:search(slot,inner,outer,k,kind,f)}
+        where { good by valid_choice; high by upper; };
+}
+
+lemma mark(c,a,b) ensures bit(select(c,candidate(a),b)) == select(c,one,bit(b)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma clear(c) ensures select(c,c,nil) == nil; {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma mark_guard(c,a,b) ensures select(select(c,one,a),b,nil) == select(c,nil,select(a,b,nil)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma positive_bit(r) requires miss: neg(bit(r)) == nil;
+ensures bit(r) == one; {
+    have same: neg(neg(bit(r))) == bit(r) by {
+        induction r {
+            nil => { finish by compute; }
+            fork(h,k) => { finish by compute; }
+        }
+    };
+    rewrite same backward at lhs;
+    rewrite miss forward at lhs;
+    finish by compute;
+}
+
+lemma found_next(slot,inner,outer,frame,x,k,kind,f)
+ensures any_from_two(slot,inner,outer,fork(x,k),kind,f) ==
+    select(query(slot,inner,kind,f,candidate(k)),one,any_from_two(slot,inner,outer,k,kind,f)); {
+    rewrite search_next forward at lhs;
+    finish by mark {c:query(slot,inner,kind,f,candidate(k)),a:k,b:search(slot,inner,outer,k,kind,f)};
+}
+
+lemma extend_search(slot,inner,outer,frame,k,kind,f,extra)
+ensures select(any_from_two(slot,inner,outer,addition.add(extra,k),kind,f),any_from_two(slot,inner,outer,k,kind,f),nil) == nil; {
+    induction extra {
+        nil => {
+            rewrite addition.zero_add {n:k} forward at lhs;
+            finish by clear {c:any_from_two(slot,inner,outer,k,kind,f)};
+        }
+        fork(x,j) => {
+            have inc: addition.add(extra,k) == fork(nil,addition.add(j,k)) by compute;
+            rewrite inc forward at lhs;
+            rewrite found_next {x:nil,k:addition.add(j,k)} forward at lhs;
+            rewrite mark_guard {c:query(slot,inner,kind,f,candidate(addition.add(j,k))),
+                a:any_from_two(slot,inner,outer,addition.add(j,k),kind,f),b:any_from_two(slot,inner,outer,k,kind,f)}
+                forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by order.constant_select {x:query(slot,inner,kind,f,candidate(addition.add(j,k))),y:nil};
+        }
+    }
+}
+
+// Each candidate in [2,k+1] has exactly this representation: i is its
+// offset from two, and extra is the number of candidates after it.
+lemma find_at(slot,inner,outer,frame,kind,f,i,extra)
+requires hit: query(slot,inner,kind,f,candidate(i)) == nil;
+ensures any_from_two(slot,inner,outer,addition.add(extra,fork(nil,i)),kind,f) == one; {
+    have first: any_from_two(slot,inner,outer,fork(nil,i),kind,f) == one by {
+        rewrite found_next {x:nil,k:i} forward at lhs;
+        rewrite hit forward at lhs;
+        finish by compute;
+    };
+    have miss: neg(any_from_two(slot,inner,outer,addition.add(extra,fork(nil,i)),kind,f)) == nil by {
+        calc guard {
+            from neg(any_from_two(slot,inner,outer,addition.add(extra,fork(nil,i)),kind,f));
+            == select(any_from_two(slot,inner,outer,addition.add(extra,fork(nil,i)),kind,f),
+                any_from_two(slot,inner,outer,fork(nil,i),kind,f),nil) by congr using [first];
+            == nil by extend_search {k:fork(nil,i)};
+        }
+        finish by guard;
+    };
+    finish by positive_bit {r:search(slot,inner,outer,addition.add(extra,fork(nil,i)),kind,f)};
+}
+
+fn composite(slot,inner,outer,t) = any_from_two(slot,inner,outer,right(t),two,t);
+fn prime(slot,inner,outer,t) = select(order.le(two,t),neg(composite(slot,inner,outer,t)),nil);
+pred Prime(slot,inner,outer,t) = order.Le(two,t) && composite(slot,inner,outer,t) == nil;
+
+lemma prime_true(slot,inner,outer,frame,t) requires h: Prime(slot,inner,outer,t);
+ensures prime(slot,inner,outer,t) == one; {
+    have lo: order.Le(two,t) by logic;
+    have none: composite(slot,inner,outer,t) == nil by logic;
+    rewrite lo forward at lhs;
+    rewrite none forward at lhs;
+    finish by compute;
+}
+
+lemma test_success(a,b) requires h: select(a,neg(b),nil) == one;
+ensures a == nil && b == nil; {
+    have test: select(select(a,neg(b),nil),one,fork(a,b)) == one by {
+        induction a {
+            nil => {
+                induction b {
+                    nil => { finish by compute; }
+                    fork(x,k) => { finish by compute; }
+                }
             }
+            fork(x,k) => { finish by compute; }
+        }
+    };
+    have pair: fork(a,b) == one by {
+        calc both {
+            from fork(a,b);
+            == select(one,one,fork(a,b)) by compute;
+            == select(select(a,neg(b),nil),one,fork(a,b)) by congr using [h];
+            == one by test;
+        }
+        finish by both;
+    };
+    have right_eq: b == nil by {
+        calc tail {
+            from b;
+            == right(fork(a,b)) by compute;
+            == right(one) by congr using [pair];
+            == nil by compute;
+        }
+        finish by tail;
+    };
+    finish by congr using [pair,right_eq];
+}
+
+lemma is_prime(slot,inner,outer,frame,t) requires h: prime(slot,inner,outer,t) == one;
+ensures Prime(slot,inner,outer,t); {
+    finish by test_success {a:order.le(two,t),b:composite(slot,inner,outer,t)};
+}
+
+// Count inclusively. The measure and the decision both observe the
+// current input; the recursive count always belongs to its predecessor.
+fn bump(c,n) = select(c,n,fork(nil,n));
+fn prime_count(slot,inner,outer,frame,n) = fold(n,nil,t,bump(prime(slot,inner,outer,left(t)),right(right(t))));
+lemma count_next(slot,inner,outer,frame,index,x,k)
+ensures prime_count(slot,inner,outer,frame,fork(x,k)) ==
+    bump(prime(slot,inner,outer,fork(x,k)),prime_count(slot,inner,outer,frame,k)); {
+    have a: left(fork(fork(x,k),fork(prime_count(slot,inner,outer,frame,x),prime_count(slot,inner,outer,frame,k)))) ==
+        fork(x,k) by compute;
+    have b: right(right(fork(fork(x,k),fork(prime_count(slot,inner,outer,frame,x),prime_count(slot,inner,outer,frame,k))))) ==
+        prime_count(slot,inner,outer,frame,k) by compute;
+    calc step {
+        from prime_count(slot,inner,outer,frame,fork(x,k));
+        == bump(prime(slot,inner,outer,left(fork(fork(x,k),fork(prime_count(slot,inner,outer,frame,x),
+                prime_count(slot,inner,outer,frame,k))))),right(right(fork(fork(x,k),fork(
+                prime_count(slot,inner,outer,frame,x),prime_count(slot,inner,outer,frame,k)))))) by compute;
+        == bump(prime(slot,inner,outer,fork(x,k)),prime_count(slot,inner,outer,frame,k)) by congr using [a,b];
     }
-}
-theorem find_member(k: Nat, f: Nat -> Bool) ->
-    forall(a: Nat) -> Le(2,a) -> Le(a,Succ(k)) -> Holds(f(a)) -> Holds(any_from_two(k,f)) {
-    induction k {
-        Zero => fn(a,lo,hi,_) => void(Holds(any_from_two(0,f)),le_trans(2,a,1,lo,hi))
-        Succ(i,ih) => fn(a,lo,hi,yes) =>
-            let b = Succ(Succ(i));
-            cases f(b) {
-                True(t) => choose_yes(Bool,f(b),True,any_from_two(i,f),t)
-                False(e) =>
-                    let old = choose_no(Bool,f(b),True,any_from_two(i,f),e);
-                    cases le(a,Succ(i)) {
-                        True(t) => trans(old,ih(a,lo,t,yes))
-                        False(g) =>
-                            let eq = le_antisym(a,b,hi,not_le(a,Succ(i),g));
-                            void(Holds(any_from_two(Succ(i),f)),clash(f(a),yes,rw(eq,e)))
-                    }
-            }
-    }
+    finish by step;
 }
 
-def composite(t: Nat) -> Bool {
-    any_from_two(sub(t,1),fn(a) =>
-        any_from_two(sub(t,1),fn(b) => same(t,a*b)))
-}
-def prime(t: Nat) -> Bool { both(le(2,t),neg(composite(t))) }
-def prime_count(n: Nat) -> Nat {
-    induction n {
-        Zero => 0
-        Succ(k,total) => Choose(Nat,prime(Succ(k)),Succ(total),total)
-    }
-}
-
-// A sorted factorization, with the smaller factor exposed as a parameter.
-def Divisor(t: Nat, d: Nat) -> Type {
-    And(Le(2,d),Sigma(Nat,fn(q) => And(Le(d,q),d*q == t)))
-}
-def Composite(t: Nat) -> Type { Sigma(Nat,Divisor(t)) }
-def Prime(t: Nat) -> Type { And(Le(2,t),Composite(t) -> Void) }
-
-theorem order_pair(t: Nat, a: Nat, b: Nat, ha: Le(2,a), hb: Le(2,b), prod: a*b == t)
-    -> Composite(t) {
-    cases le(a,b) {
-        True(ab) => pair(a,pair(ha,pair(b,pair(ab,prod))))
-        False(e) => pair(b,pair(hb,pair(a,pair(weaken(b,a,not_le(a,b,e)),trans(mul_comm(b,a),prod)))))
-    }
-}
-theorem factor_row(t: Nat, a: Nat, ha: Le(2,a),
-                   y: Found(sub(t,1),fn(b) => same(t,a*b))) -> Composite(t) {
-    order_pair(t,a,fst(y),ha,fst(snd(y)),symm(same_eq(t,a*fst(y),snd(snd(snd(y))))))
-}
-theorem sorted_factors(t: Nat, h: Holds(composite(t))) -> Composite(t) {
-    let k = sub(t,1);
-    let x = find_witness(k,fn(a) => any_from_two(k,fn(b) => same(t,a*b)),h);
-    factor_row(t,fst(x),fst(snd(x)),find_witness(k,fn(b) => same(t,fst(x)*b),snd(snd(snd(x)))))
-}
-
-theorem below_product(d: Nat, q: Nat, pos: Lt(0,q)) -> Le(d,d*q) {
-    rewrite(mul_one(d),fn(x) => Le(x,d*q),times_mono(d,1,q,pos))
-}
-theorem factor_square(t: Nat, d: Nat, f: Divisor(t,d)) -> Le(d*d,t) {
-    let q = fst(snd(f));
-    rewrite(snd(snd(snd(f))),Le(d*d),times_mono(d,d,q,fst(snd(snd(f)))))
-}
-theorem square_lower(d: Nat, h: Le(2,d)) -> Le(d,d*d) {
-    below_product(d,d,weaken(1,d,h))
-}
-theorem include_factors(t: Nat, a: Nat, b: Nat, ha: Le(2,a), hb: Le(2,b), eq: a*b == t)
-    -> Holds(composite(t)) {
-    let at = rewrite(eq,Le(a),below_product(a,b,weaken(1,b,hb)));
-    let bt = rewrite(trans(mul_comm(b,a),eq),Le(b),below_product(b,a,weaken(1,a,ha)));
-    let k = sub(t,1);
-    let bound: t == Succ(k) = symm(restore(1,t,le_trans(1,a,t,weaken(1,a,ha),at)));
-    find_member(k,fn(x) => any_from_two(k,fn(y) => same(t,x*y)),a,ha,rewrite(bound,Le(a),at),
-        find_member(k,fn(y) => same(t,a*y),b,hb,rewrite(bound,Le(b),bt),eq_same(t,a*b,symm(eq))))
-}
-theorem composite_true(t: Nat, h: Composite(t)) -> Holds(composite(t)) {
-    let d = fst(h);
-    let f = snd(h);
-    let q = fst(snd(f));
-    include_factors(t,d,q,fst(f),le_trans(2,d,q,fst(f),fst(snd(snd(f)))),snd(snd(snd(f))))
-}
-theorem prime_true(t: Nat, h: Prime(t)) -> Holds(prime(t)) {
-    cases composite(t) {
-        True(c) => void(Holds(prime(t)),snd(h)(sorted_factors(t,c)))
-        False(e) => both_intro(le(2,t),neg(composite(t)),fst(h),neg_true(composite(t),e))
-    }
-}
-theorem is_prime(t: Nat, h: Holds(prime(t))) -> Prime(t) {
-    let c = composite(t);
-    pair(both_left(le(2,t),neg(c),h),fn(f) =>
-        clash(neg(c),both_right(le(2,t),neg(c),h),neg_false(c,composite_true(t,f))))
-}
-theorem prime_false(t: Nat, h: Composite(t)) -> Fails(prime(t)) {
-    both_false_right(le(2,t),neg(composite(t)),neg_false(composite(t),composite_true(t,h)))
-}
-
-// Past the square bound, every possible smaller factor is behind us.
-theorem factor_passed(t: Nat, p: Nat, d: Nat, f: Divisor(t,d), stop: Lt(t,p*p)) -> Lt(d,p) {
-    cases le(p,d) {
-        True(h) => void(Lt(d,p),impossible(t,p*p,stop,
-            le_trans(p*p,d*d,t,mul_mono(p,p,d,d,h,h),factor_square(t,d,f))))
-        False(e) => not_le(p,d,e)
-    }
-}
-theorem exact_factor(t: Nat, d: Nat, lo: Le(2,d), test: Le(d*d,t), zero: remainder(t,d) == 0)
-    -> Divisor(t,d) {
-    let q = quotient(t,d);
-    let nz = weaken(1,d,lo);
-    let eq = trans(symm(add_zero(d*q)),cong(add(d*q),symm(zero)),divmod_eq(t,d,nz));
-    pair(lo,pair(q,pair(times_cancel_le(d,d,q,nz,rewrite(symm(eq),Le(d*d),test)),eq)))
-}
-theorem factor_exact(t: Nat, d: Nat, f: Divisor(t,d)) -> remainder(t,d) == 0 {
-    rem_exact(t,d,fst(snd(f)),weaken(1,d,fst(f)),snd(snd(snd(f))))
-}
-
-// If p=d*r was already crossed out, p*q=d*(r*q) is covered by that
-// same earlier row. The new cofactor is still at least d.
-theorem factor_product(t: Nat, p: Nat, d: Nat, r: Nat, q: Nat, lo: Le(2,d),
-                       dr: Le(d,r), pos: Lt(0,q), first: d*r == p, second: p*q == t)
-    -> Divisor(t,d) {
-    let bound = le_trans(d,r,r*q,dr,below_product(r,q,pos));
-    let eq = trans(symm(mul_assoc(d,r,q)),cong(fn(x: Nat) => x*q,first),second);
-    pair(lo,pair(r*q,pair(bound,eq)))
-}
-theorem skip_composite(t: Nat, p: Nat, d: Nat, before: Divisor(p,d), row: Divisor(t,p))
-    -> Divisor(t,d) {
-    let q = fst(snd(row));
-    factor_product(t,p,d,fst(snd(before)),q,fst(before),fst(snd(snd(before))),
-        le_trans(1,p,q,weaken(1,p,fst(row)),fst(snd(snd(row)))),snd(snd(snd(before))),snd(snd(snd(row))))
-}
-
-// No multiple of p is strictly between j and the next multiple j+p.
-theorem multiple_gap(t: Nat, p: Nat, j: Nat, q: Nat, r: Nat, jq: p*q == j, tr: p*r == t,
-                     below: Lt(t,j+p)) -> Le(t,j) {
-    cases le(r,q) {
-        True(h) => rw(symm(tr),symm(jq),times_mono(p,r,q,h))
-        False(e) =>
-            let next: p*Succ(q) == j+p = trans(mul_succ(p,q),add_comm(p,p*q),cong(fn(x: Nat) => x+p,jq));
-            let beyond: Le(j+p,t) = rw(symm(next),symm(tr),times_mono(p,Succ(q),r,not_le(r,q,e)));
-            void(Le(t,j),impossible(t,j+p,below,beyond))
-    }
-}
-theorem adjacent_multiples(t: Nat, p: Nat, j: Nat, row: Divisor(t,p), at: Divisor(j,p),
-                           below: Lt(t,j+p)) -> Le(t,j) {
-    multiple_gap(t,p,j,fst(snd(at)),fst(snd(row)),snd(snd(snd(at))),snd(snd(snd(row))),below)
-}
-
-// Inclusive counting: pi(0)=pi(1)=0, and step t adds exactly [Prime(t)].
-theorem prime_step(t: Nat) -> Le(2,t) ->
-    prime_count(t) == Choose(Nat,prime(t),Succ(prime_count(sub(t,1))),prime_count(sub(t,1))) {
+lemma prime_step(slot,inner,outer,frame,index,t)
+ensures prime_count(slot,inner,outer,frame,t) ==
+    bump(prime(slot,inner,outer,t),prime_count(slot,inner,outer,frame,right(t))); {
     induction t {
-        Zero => fn(h) => void(prime_count(0) == Choose(Nat,prime(0),Succ(prime_count(0)),prime_count(0)),h)
-        Succ(k,_) => fn(_) => refl
-    }
-}
-theorem count_prime(t: Nat, h: Prime(t)) -> prime_count(t) == Succ(prime_count(sub(t,1))) {
-    let c = prime_count(sub(t,1));
-    trans(prime_step(t,fst(h)),choose_yes(Nat,prime(t),Succ(c),c,prime_true(t,h)))
-}
-theorem count_composite(t: Nat, h: Composite(t)) -> prime_count(t) == prime_count(sub(t,1)) {
-    let c = prime_count(sub(t,1));
-    let d = fst(h);
-    let lo = fst(snd(h));
-    let bound = le_trans(2,d,d*d,lo,square_lower(d,lo));
-    trans(prime_step(t,le_trans(2,d*d,t,bound,factor_square(t,d,snd(h)))),
-        choose_no(Nat,prime(t),Succ(c),c,prime_false(t,h)))
-}
-theorem count_bound(n: Nat) -> Le(prime_count(n),n) {
-    induction n {
-        Zero => refl
-        Succ(k,ih) =>
-            let c = prime_count(k);
-            let b = prime(Succ(k));
-            cases b {
-                True(t) => rewrite(symm(choose_yes(Nat,b,Succ(c),c,t)),fn(x) => Le(x,Succ(k)),ih)
-                False(e) => rewrite(symm(choose_no(Nat,b,Succ(c),c,e)),fn(x) => Le(x,Succ(k)),raise(c,k,ih))
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have tail: right(t) == k by compute;
+            calc step {
+                from prime_count(slot,inner,outer,frame,t);
+                == bump(prime(slot,inner,outer,t),prime_count(slot,inner,outer,frame,k)) by count_next;
+                == bump(prime(slot,inner,outer,t),prime_count(slot,inner,outer,frame,right(t))) by congr using [tail];
             }
+            finish by step;
+        }
     }
 }
-theorem count_start(n: Nat) -> Lt(n,2) -> 0 == prime_count(n) {
+
+lemma count_prime(slot,inner,outer,frame,index,t) requires h: Prime(slot,inner,outer,t);
+ensures prime_count(slot,inner,outer,frame,t) == fork(nil,prime_count(slot,inner,outer,frame,right(t))); {
+    rewrite prime_step forward at lhs;
+    rewrite prime_true forward at lhs;
+    finish by compute;
+}
+
+lemma count_bound(slot,inner,outer,frame,index,n) ensures order.Le(prime_count(slot,inner,outer,frame,n),n); {
     induction n {
-        Zero => fn(_) => refl
-        Succ(k,_) => fn(h) => rw(le_antisym(k,0,h,refl),refl)
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have low: order.Le(prime_count(slot,inner,outer,frame,k),n) by {
+                have drop: order.le(prime_count(slot,inner,outer,frame,k),n) ==
+                    right(order.le(prime_count(slot,inner,outer,frame,k),k)) by compute;
+                rewrite drop forward at lhs;
+                rewrite k_ih forward at lhs;
+                finish by compute;
+            };
+            rewrite count_next forward at lhs;
+            rewrite upper_choice {c:prime(slot,inner,outer,n),a:prime_count(slot,inner,outer,frame,k),
+                b:fork(nil,prime_count(slot,inner,outer,frame,k)),k:n} forward at lhs;
+            rewrite low forward at lhs;
+            rewrite order.drop_heads {a:prime_count(slot,inner,outer,frame,k),b:k,x:nil,y:x} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by order.constant_select {x:prime(slot,inner,outer,n),y:nil};
+        }
     }
+}
+
+lemma count_start(slot,inner,outer,frame,index,n) requires h: order.Lt(n,two);
+ensures nil == prime_count(slot,inner,outer,frame,n); {
+    have small: right(n) == nil by {
+        have first: order.lt(n,two) == right(n) by compute;
+        rewrite first backward at lhs;
+        finish by h;
+    };
+    rewrite prime_step {t:n} forward at rhs;
+    rewrite order.fail_le {a:two,b:n,x:neg(composite(slot,inner,outer,n)),y:nil} forward at rhs;
+    rewrite small forward at rhs;
+    finish by compute;
+}
+
+// Sort a proposed pair without testing a quotient. The first residual
+// is empty precisely when a is the smaller candidate.
+fn lesser(a,b) = select(order.le(a,b),a,b);
+fn greater(a,b) = select(order.le(a,b),b,a);
+lemma ordered_choice(slot,c,a,b)
+ensures order.le(select(c,a,b),select(c,b,a)) == select(c,order.le(a,b),order.le(b,a)); {
+    induction c {
+        nil => {
+            have l: select(c,a,b) == a by compute;
+            have r: select(c,b,a) == b by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            finish by compute;
+        }
+        fork(x,k) => {
+            have l: select(c,a,b) == b by compute;
+            have r: select(c,b,a) == a by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma lower_choice(slot,c,a,b)
+ensures order.le(two,select(c,a,b)) == select(c,order.le(two,a),order.le(two,b)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(x,k) => { finish by compute; }
+    }
+}
+
+lemma product_choice(slot,inner,c,a,b)
+ensures product.mul(slot,select(c,a,b),select(c,b,a)) == product.mul(slot,a,b); {
+    induction c {
+        nil => {
+            have l: select(c,a,b) == a by compute;
+            have r: select(c,b,a) == b by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            finish by refl;
+        }
+        fork(x,k) => {
+            have l: select(c,a,b) == b by compute;
+            have r: select(c,b,a) == a by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            finish by product.mul_comm {a:b,b:a};
+        }
+    }
+}
+
+lemma guard_pair(slot,c,b,x,y)
+ensures order.le(b,select(c,x,y)) == select(c,order.le(b,x),order.le(b,y)); {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma clear_other(c,x) ensures select(c,c,select(c,x,nil)) == nil; {
+    induction c {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma compare(slot,a,b) ensures order.Le(lesser(a,b),greater(a,b)); {
+    have parts: select(order.le(a,b),addition.add(a,nil),
+        addition.add(fork(nil,b),addition.add(order.le(a,fork(nil,b)),nil))) == addition.add(a,nil) by {
+        rewrite order.drop_heads {x:nil,y:nil} backward at lhs;
+        finish by order.prefix_guard {a:fork(nil,b),b:a};
+    };
+    have low: order.Le(b,addition.add(fork(nil,b),addition.add(order.le(a,fork(nil,b)),nil))) by {
+        have step: addition.add(fork(nil,b),addition.add(order.le(a,fork(nil,b)),nil)) ==
+            fork(nil,addition.add(b,addition.add(order.le(a,fork(nil,b)),nil))) by compute;
+        rewrite step forward at lhs;
+        finish by order.raise {a:b,b:addition.add(b,addition.add(order.le(a,fork(nil,b)),nil))}
+            where { h by order.le_add {a:b,b:addition.add(order.le(a,fork(nil,b)),nil)}; };
+    };
+    have same: order.le(b,addition.add(a,nil)) == order.le(b,a) by {
+        rewrite product.remove_sum {n:b,b:nil} forward at lhs;
+        have empty: order.le(b,nil) == b by compute;
+        rewrite empty forward at lhs;
+        finish by refl;
+    };
+    have alt: order.le(b,a) == select(order.le(a,b),order.le(b,a),nil) by {
+        calc test {
+            from order.le(b,a);
+            == order.le(b,addition.add(a,nil)) by symm using [same];
+            == order.le(b,select(order.le(a,b),addition.add(a,nil),
+                addition.add(fork(nil,b),addition.add(order.le(a,fork(nil,b)),nil)))) by congr using [parts];
+            == select(order.le(a,b),order.le(b,a),nil) by {
+                rewrite guard_pair {c:order.le(a,b),x:addition.add(a,nil),
+                    y:addition.add(fork(nil,b),addition.add(order.le(a,fork(nil,b)),nil))} forward at lhs;
+                rewrite same forward at lhs;
+                rewrite low forward at lhs;
+                finish by refl;
+            };
+        }
+        finish by test;
+    };
+    rewrite ordered_choice {c:order.le(a,b)} forward at lhs;
+    rewrite alt forward at lhs;
+    finish by clear_other {c:order.le(a,b),x:order.le(b,a)};
+}
+
+lemma order_pair(slot,inner,t,a,b)
+requires ha: order.Le(two,a); requires hb: order.Le(two,b); requires prod: product.mul(slot,a,b) == t;
+ensures Divisor(slot,t,lesser(a,b),greater(a,b)); {
+    have lo: order.Le(two,lesser(a,b)) by {
+        rewrite lower_choice {c:order.le(a,b)} forward at lhs;
+        rewrite ha forward at lhs;
+        rewrite hb forward at lhs;
+        finish by order.constant_select {x:order.le(a,b),y:nil};
+    };
+    have ord: order.Le(lesser(a,b),greater(a,b)) by compare;
+    rewrite product_choice {c:order.le(a,b)} forward at goal;
+    finish by congr using [lo,ord,prod];
+}
+
+lemma success(c,x) requires h: select(c,x,one) == nil;
+ensures c == nil && x == nil; {
+    have test: select(select(c,x,one),c,nil) == nil by {
+        induction c {
+            nil => {
+                induction x {
+                    nil => { finish by compute; }
+                    fork(a,b) => { finish by compute; }
+                }
+            }
+            fork(a,b) => { finish by compute; }
+        }
+    };
+    have a: c == nil by {
+        calc clear_test {
+            from c;
+            == select(nil,c,nil) by compute;
+            == select(select(c,x,one),c,nil) by congr using [h];
+            == nil by test;
+        }
+        finish by clear_test;
+    };
+    have b: x == nil by {
+        calc tail {
+            from x;
+            == select(nil,x,one) by compute;
+            == select(c,x,one) by congr using [a];
+            == nil by h;
+        }
+        finish by tail;
+    };
+    finish by congr using [a,b];
+}
+
+lemma first_bound(slot,inner,outer,k,kind,f,a) requires h: Found(slot,inner,k,kind,f,a);
+ensures order.Le(two,a); { finish by logic; }
+
+fn offset(d) = addition.add(right(right(d)),nil);
+
+lemma two_cells(slot,d) requires lo: order.Le(two,d);
+ensures candidate(offset(d)) == addition.add(d,nil); {
+    have cell: d == fork(left(d),right(d)) by product.positive_cell {n:d}
+        where { pos by order.weaken {a:one,b:d}; };
+    have tail: right(d) == fork(left(right(d)),right(right(d))) by product.positive_cell {n:right(d)}
+        where { pos by {
+            rewrite order.drop_heads {a:one,b:right(d),x:nil,y:left(d)} backward at lhs;
+            rewrite cell backward at lhs;
+            finish by lo;
+        }; };
+    calc index {
+        from candidate(offset(d));
+        == fork(nil,addition.add(fork(left(right(d)),right(right(d))),nil)) by compute;
+        == fork(nil,addition.add(right(d),nil)) by congr using [tail];
+        == addition.add(fork(left(d),right(d)),nil) by compute;
+        == addition.add(d,nil) by congr using [cell];
+    }
+    finish by index;
+}
+
+lemma normalize_factor(slot,inner,a,b)
+ensures product.mul(slot,addition.add(a,nil),b) == product.mul(slot,a,b); {
+    rewrite product.add_mul {b:nil,c:b} forward at lhs;
+    rewrite product.zero_mul forward at lhs;
+    finish by product.unary_product {q:a,d:b};
+}
+
+lemma query_spine(slot,inner,outer,kind,f,a)
+ensures query(slot,inner,kind,f,addition.add(a,nil)) == query(slot,inner,kind,f,a); {
+    rewrite addition.add_zero {n:a,b:nil} forward at lhs;
+    finish by refl;
+}
+
+lemma search_spine(slot,inner,outer,frame,kind,f,k)
+ensures any_from_two(slot,inner,outer,addition.add(k,nil),kind,f) == any_from_two(slot,inner,outer,k,kind,f); {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,j) => {
+            have inc: addition.add(k,nil) == fork(nil,addition.add(j,nil)) by compute;
+            rewrite inc forward at lhs;
+            rewrite found_next {k:addition.add(j,nil),x:nil} forward at lhs;
+            rewrite found_next {k:j} forward at rhs;
+            have norm: candidate(addition.add(j,nil)) == addition.add(candidate(j),nil) by compute;
+            rewrite norm forward at lhs;
+            rewrite query_spine {a:candidate(j)} forward at lhs;
+            finish by congr using [j_ih];
+        }
+    }
+}
+
+lemma span(slot,k,a) requires lo: order.Le(two,a); requires hi: order.Le(a,fork(nil,k));
+ensures addition.add(k,nil) == addition.add(order.le(k,right(a)),fork(nil,offset(a))); {
+    have fits: order.Le(right(a),k) by {
+        rewrite order.drop_tail {a:a,b:k} forward at lhs;
+        have drop: order.le(a,fork(nil,k)) == right(order.le(a,k)) by compute;
+        rewrite drop backward at lhs;
+        finish by hi;
+    };
+    have pos: order.Lt(nil,right(a)) by {
+        have head: a == fork(left(a),right(a)) by product.positive_cell {n:a}
+            where { pos by order.weaken {a:one,b:a}; };
+        rewrite order.drop_heads {a:one,b:right(a),x:nil,y:left(a)} backward at lhs;
+        rewrite head backward at lhs;
+        finish by lo;
+    };
+    have cell_eq: addition.add(right(a),nil) == fork(nil,offset(a)) by {
+        rewrite product.positive_cell {n:right(a)} forward at lhs;
+        finish by compute;
+    };
+    rewrite order.prefix_gap {a:right(a),b:k} backward at lhs;
+    rewrite addition.add_comm {a:right(a),b:order.le(k,right(a)),c:nil} forward at lhs;
+    rewrite cell_eq forward at lhs;
+    finish by refl;
+}
+
+lemma find_member(slot,inner,outer,frame,k,kind,f,a)
+requires lo: order.Le(two,a); requires hi: order.Le(a,fork(nil,k));
+requires hit: query(slot,inner,kind,f,a) == nil;
+ensures any_from_two(slot,inner,outer,k,kind,f) == one; {
+    rewrite search_spine backward at lhs;
+    rewrite span forward at lhs;
+    finish by find_at {extra:order.le(k,right(a)),i:offset(a)} where {
+        hit by {
+            rewrite two_cells {d:a} forward at lhs;
+            rewrite query_spine forward at lhs;
+            finish by hit;
+        };
+    };
+}
+
+// The inner loop is the same bounded search with its query fixed at
+// the product tag. Establish this once for all bounds and rows.
+lemma row_next(slot,inner,outer,k,x,f)
+ensures row(slot,inner,fork(x,k),f) == select(cell(slot,f,candidate(k)),candidate(k),row(slot,inner,k,f)); {
+    have a: right(left(fork(fork(x,k),fork(row(slot,inner,x,f),row(slot,inner,k,f))))) == k by compute;
+    have b: right(right(fork(fork(x,k),fork(row(slot,inner,x,f),row(slot,inner,k,f))))) == row(slot,inner,k,f)
+        by compute;
+    calc unfold {
+        from row(slot,inner,fork(x,k),f);
+        == select(cell(slot,f,candidate(right(left(fork(fork(x,k),fork(row(slot,inner,x,f),row(slot,inner,k,f))))))),
+            candidate(right(left(fork(fork(x,k),fork(row(slot,inner,x,f),row(slot,inner,k,f)))))),
+            right(right(fork(fork(x,k),fork(row(slot,inner,x,f),row(slot,inner,k,f)))))) by compute;
+        == select(cell(slot,f,candidate(k)),candidate(k),row(slot,inner,k,f)) by congr using [a,b];
+    }
+    finish by unfold;
+}
+
+lemma row_search(slot,inner,outer,frame,k,f)
+ensures row(slot,inner,k,f) == search(slot,inner,outer,k,one,f); {
+    induction k {
+        nil => { finish by compute; }
+        fork(x,j) => {
+            rewrite row_next {k:j} forward at lhs;
+            rewrite search_next {k:j,kind:one} forward at rhs;
+            have eval: query(slot,inner,one,f,candidate(j)) == cell(slot,f,candidate(j)) by compute;
+            rewrite eval forward at rhs;
+            finish by congr using [j_ih];
+        }
+    }
+}
+
+fn key(t,a) = fork(t,addition.add(a,nil));
+fn first_factor(slot,inner,outer,t) = search(slot,inner,outer,right(t),two,t);
+fn cofactor(slot,inner,outer,t,a) = search(slot,inner,outer,right(t),one,key(t,a));
+
+lemma row_query(slot,inner,outer,frame,t,a)
+ensures query(slot,inner,two,t,a) == neg(any_from_two(slot,inner,outer,right(t),one,key(t,a))); {
+    rewrite bit_test {r:cofactor(slot,inner,outer,t,a),x:one,y:nil} forward at rhs;
+    rewrite row_search {k:right(t),f:key(t,a)} forward at lhs;
+    finish by compute;
+}
+
+lemma product_query(slot,inner,outer,t,a,b)
+ensures query(slot,inner,one,key(t,a),b) == compare_product(t,product.mul(slot,a,b)); {
+    have eval: query(slot,inner,one,key(t,a),b) == cell(slot,key(t,a),b) by compute;
+    have l: left(key(t,a)) == t by compute;
+    have r: right(key(t,a)) == addition.add(a,nil) by compute;
+    rewrite eval forward at lhs;
+    rewrite l forward at lhs;
+    rewrite r forward at lhs;
+    rewrite normalize_factor {a:a,b:addition.add(b,nil)} forward at lhs;
+    rewrite product.mul_comm {a:a,b:addition.add(b,nil)} forward at lhs;
+    rewrite normalize_factor {a:b,b:a} forward at lhs;
+    rewrite product.mul_comm {a:b,b:a} forward at lhs;
+    finish by refl;
+}
+
+lemma matches_product(slot,inner,t,a,b) requires hit: compare_product(t,product.mul(slot,a,b)) == nil;
+ensures product.mul(slot,a,b) == addition.add(t,nil); {
+    have eq: order.same(t,product.mul(slot,a,b)) by success {c:order.le(t,product.mul(slot,a,b)),
+        x:order.le(product.mul(slot,a,b),t)};
+    rewrite order.same_eq {a:t,b:product.mul(slot,a,b)} forward at rhs;
+    rewrite product.unary_product {q:a,d:b} forward at rhs;
+    finish by refl;
+}
+
+lemma factor_row(slot,inner,outer,t,a,b)
+requires ha: order.Le(two,a); requires y: Found(slot,inner,right(t),one,key(t,a),b);
+ensures Composite(slot,t,lesser(a,b),greater(a,b)); {
+    have hit: query(slot,inner,one,key(t,a),b) == nil by logic;
+    finish by order_pair {t:addition.add(t,nil)} where {
+        prod by matches_product where {
+            hit by { rewrite product_query backward at lhs; finish by hit; };
+        };
+    };
+}
+
+lemma row_witness(slot,inner,outer,frame,t,a)
+requires x: Found(slot,inner,right(t),two,t,a);
+ensures Found(slot,inner,right(t),one,key(t,a),cofactor(slot,inner,outer,t,a)); {
+    have hit: query(slot,inner,two,t,a) == nil by logic;
+    finish by find_witness {k:right(t),kind:one,f:key(t,a)} where {
+        yes by positive_bit {r:cofactor(slot,inner,outer,t,a)}
+            where { miss by { rewrite row_query backward at lhs; finish by hit; }; };
+    };
+}
+
+lemma sorted_factors(slot,inner,outer,frame,t) requires yes: composite(slot,inner,outer,t) == one;
+ensures Composite(slot,t,
+    lesser(first_factor(slot,inner,outer,t),cofactor(slot,inner,outer,t,first_factor(slot,inner,outer,t))),
+    greater(first_factor(slot,inner,outer,t),cofactor(slot,inner,outer,t,first_factor(slot,inner,outer,t)))); {
+    have x: Found(slot,inner,right(t),two,t,first_factor(slot,inner,outer,t)) by find_witness
+        {k:right(t),kind:two,f:t};
+    finish by factor_row {a:first_factor(slot,inner,outer,t),
+        b:cofactor(slot,inner,outer,t,first_factor(slot,inner,outer,t))} where {
+        ha by first_bound {k:right(t),kind:two,f:t,a:first_factor(slot,inner,outer,t)};
+        y by row_witness {a:first_factor(slot,inner,outer,t)};
+    };
+}
+
+lemma range_end(slot,t) ensures order.Le(t,fork(nil,right(t))); {
+    induction t {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have tail: right(t) == k by compute;
+            rewrite tail forward at lhs;
+            rewrite order.drop_heads {a:k,b:k,x:x,y:nil} forward at lhs;
+            finish by order.le_refl {a:k};
+        }
+    }
+}
+
+lemma in_range(slot,inner,t,a,b)
+requires hb: order.Le(two,b); requires eq: product.mul(slot,a,b) == addition.add(t,nil);
+ensures order.Le(a,fork(nil,right(t))); {
+    have low: order.Le(a,addition.add(t,nil)) by {
+        rewrite eq backward at lhs;
+        finish by below_product {d:a,q:b} where { pos by order.weaken {a:one,b:b}; };
+    };
+    have bound: order.Le(a,t) by order.le_trans {a:a,b:addition.add(t,nil),c:t}
+        where { bc by order.drop_add {a:t,b:nil}; };
+    finish by order.le_trans {a:a,b:t,c:fork(nil,right(t))} where { bc by range_end; };
+}
+
+lemma product_matches(slot,inner,t,a,b) requires eq: product.mul(slot,a,b) == addition.add(t,nil);
+ensures compare_product(t,product.mul(slot,a,b)) == nil; {
+    rewrite eq forward at lhs;
+    rewrite order.le_add {a:t,b:nil} forward at lhs;
+    rewrite order.drop_add {a:t,b:nil} forward at lhs;
+    finish by compute;
+}
+
+lemma include_factors(slot,inner,outer,frame,t,a,b)
+requires ha: order.Le(two,a); requires hb: order.Le(two,b);
+requires eq: product.mul(slot,a,b) == addition.add(t,nil);
+ensures composite(slot,inner,outer,t) == one; {
+    have row_found: any_from_two(slot,inner,outer,right(t),one,key(t,a)) == one by
+        find_member {k:right(t),kind:one,f:key(t,a),a:b} where {
+            hi by in_range {a:b,b:a} where {
+                eq by { rewrite product.mul_comm {a:b,b:a} forward at lhs; finish by eq; };
+            };
+            hit by { rewrite product_query forward at lhs; finish by product_matches; };
+        };
+    finish by find_member {k:right(t),kind:two,f:t,a:a} where {
+        hi by in_range;
+        hit by {
+            rewrite row_query forward at lhs;
+            rewrite row_found forward at lhs;
+            finish by compute;
+        };
+    };
+}
+
+lemma composite_true(slot,inner,outer,frame,t,d,q) requires h: Composite(slot,t,d,q);
+ensures composite(slot,inner,outer,t) == one; {
+    finish by include_factors {a:d,b:q} where { hb by order.le_trans {a:two,b:d,c:q}; };
+}
+
+// Emptiness of the finite product search excludes every proposed
+// sorted factorization, even when supplied independently of the search.
+lemma excludes_factor(slot,inner,outer,frame,t,d,q)
+requires p: Prime(slot,inner,outer,t); requires h: Composite(slot,t,d,q);
+ensures nil == one; {
+    have none: composite(slot,inner,outer,t) == nil by logic;
+    rewrite none backward at lhs;
+    finish by composite_true;
+}
+
+lemma prime_false(slot,inner,outer,frame,t,d,q) requires h: Composite(slot,t,d,q);
+ensures prime(slot,inner,outer,t) == nil; {
+    rewrite composite_true forward at lhs;
+    have off: neg(one) == nil by compute;
+    rewrite off forward at lhs;
+    finish by order.constant_select {x:order.le(two,t),y:nil};
+}
+
+lemma count_composite(slot,inner,outer,frame,index,t,d,q) requires h: Composite(slot,t,d,q);
+ensures prime_count(slot,inner,outer,frame,t) == prime_count(slot,inner,outer,frame,right(t)); {
+    rewrite prime_step forward at lhs;
+    rewrite prime_false forward at lhs;
+    finish by compute;
 }

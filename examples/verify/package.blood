@@ -1,0 +1,7 @@
+Package {
+    name: "example_checks"
+    version: "0.10.0"
+    entry: "example_checks.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "oath_declarative" }, Dep { name: "oath_kernel" }]
+}
