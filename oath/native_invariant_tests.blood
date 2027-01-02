@@ -48,7 +48,9 @@ test "native invariant discharges checked subtraction only for validated input" 
     for changed in [text.replace("@invariant(key >= 112)",""),text.replace("112","110")] {
         let q = boundary_program(changed,name)?
         refuse_goal(.Contract(q.clone()),a)?
-        refuse_goal(.Typed { reference: p.clone(), candidate: move q },a)?
+        let changed = NativeGoal.Typed { reference: p.clone(), candidate: move q }
+        assert (try changed.check(EXIT_PROOF,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
+        assert changed.replay(a,.OKC1) == .Unknown
     }
     let internal = "$text
         @oath fn invalid() -> u32 { function_key(Shortcut { mods: 0, key: 111 }) }"
