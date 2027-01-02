@@ -157,13 +157,23 @@ test "native consumer Replay requires an actual varint contract violation at the
     let file = "${temp.path()}/length.blood"
     std.sys.Fs.write_atomic(file,src.replace("% 127","% v").replace("@oath",""))?
     let tool = test_compiler(temp.path())?
-    let inspect = author_request(["refute",file.clone(),p.target.clone(),"--out",path.clone(),"--emit-bir"])
+    let inspect = author_request(["refute",file.clone(),p.target.clone(),"--out",path.clone(),"--emit-bir","--json"])
         ?? fail std.Malformed { at: 2 }
     let selected = inspect.link(mut tool,"${temp.path()}/selected",file)?
-    assert inspect.consumer_replay(selected)?.code == 1
+    let fresh = inspect.consumer_replay(selected)?
+    assert fresh.code == 1
     let raw = std.sys.Fs.read("${temp.path()}/length.bir")?
     let .Some(.Contract(link)) = selected.goal else { fail std.Malformed { at: 3 } }
     assert std.bytes.eq(raw.view_of(),link.module.bytes.view_of())
+    let digest = blood.digest("oath.bir.v1",raw.view_of()).hex()
+    assert std.json.Value.parse(fresh.text)?.get("bir")?.as_str() == .Some(digest.clone())
+    inspect.point = .Some(.Words([1]))
+    inspect.output = .Some("${temp.path()}/normal.ocv")
+    let declined = inspect.consumer_replay(selected)?
+    let report = std.json.Value.parse(declined.text)?
+    assert declined.code == 2 && report.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert report.get("bir")?.as_str() == .Some(digest)
+    assert !std.sys.Fs.exists("${temp.path()}/normal.bir")? && !std.sys.Fs.exists("${temp.path()}/normal.ocv")?
     for op in ["check","prove","refute"] {
         let req = AuthorRequest { op: op.clone(), path: file.clone(), counter: op == "refute",
             function: if op == "refute" { "" } else { p.target.clone() } }

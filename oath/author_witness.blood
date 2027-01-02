@@ -6,7 +6,21 @@ namespace oath
 // before reading them, then replay against the current executable links.
 fn AuthorRequest.consumer_replay(r: AuthorRequest, a: AuthorInput) -> AuthorReport
     needs { std.sys.Fs } fails { Problem, oath.declarative.Diagnostic } {
-    let (snapshot,display) = r.counter_snapshot(a)?
+    // The compiler link can be identified even when the evaluator
+    // declines its contract. Only a confirmed observation emits files.
+    let bir: Option<str> = .None
+    if r.json && r.emit_bir && a.goal is .Some(g) {
+        let p = g.program()
+        p.check_identity()?
+        bir = .Some(p.bir.hex())
+    }
+    let (snapshot,display) = try { r.counter_snapshot(a)? } catch {
+        Problem { why } if bir is .Some => return r.failure(author_error("reconstruct",why),bir)
+        oath.declarative.Diagnostic { at, code, message } if bir is .Some =>
+            return r.failure(oath.declarative.Diagnostic { at, code, message },bir)
+        _ => ?
+    }
+    display.bir = move bir
     r.report(snapshot,display)
 }
 
