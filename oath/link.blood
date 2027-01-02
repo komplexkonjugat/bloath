@@ -125,7 +125,16 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     if entry_only { for u in units { let _ = direct.insert(u.id) } }
     let entry = prog.units[entry_unit].unit.id
     let abi = if views || entry_only { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
-    let linked = link_closure(prog,entry_unit,mut units,abi,entry_only && !opts.typed,target)?
+    let linked = link_closure(prog,entry_unit,mut units,abi,entry_only,target)?
+    if opts.typed && linked.wire.module.runtime.len() != 0 {
+        // The strict link above resolves and checks the runtime catalog
+        // required by str. For the interpreter retain only the original
+        // call cone. Implicit codegen helpers are not VM operations;
+        // every explicit call must still resolve in this second link.
+        if linked.gaps.len() != 0 { fail Problem { why: "incomplete native runtime closure" } }
+        units = cone_units(prog,entry_unit,true)?
+        linked = link_closure(prog,entry_unit,mut units,abi,false,target,.OmitImplicit)?
+    }
     if linked.gaps.len() != 0 {
         let gap = linked.gaps[0]
         fail Problem { why: "$target: unsupported linked function ${gap.func}: ${gap.what}" }
@@ -173,7 +182,8 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
 // the helpers requested by the strict linker, including their transitive
 // dependencies. A retry must consume at least one new compiler binding.
 priv fn link_closure(prog: blood.query.ClosedBundle, i: u64, mut units: Vec<blood.link.LinkUnit>,
-                     abi: compiler.EntryAbi, entry_only: bool, target: str) -> blood.link.LinkedBir fails { Problem } {
+                     abi: compiler.EntryAbi, entry_only: bool, target: str,
+                     policy: blood.link.RuntimePolicy = .Require) -> blood.link.LinkedBir fails { Problem } {
     let entry = prog.units[i].unit.id
     let roots: Vec<u64> = [i]
     let runtime: Vec<blood.link.RtBinding> = []
@@ -182,7 +192,7 @@ priv fn link_closure(prog: blood.query.ClosedBundle, i: u64, mut units: Vec<bloo
         let consts = linked_constants(prog,units)
         try {
             return blood.link.link_bir_named(units,prog.sigs,consts,[],runtime,prog.target,abi,
-                                              .Some(entry),.AllowWithProof,.Refuse,.Require,prog.nominal_keys)?
+                                              .Some(entry),.AllowWithProof,.Refuse,policy,prog.nominal_keys)?
         } catch {
             blood.link.RtMissing { names, .. } if entry_only && names.len() != 0 => {
                 for name in names {

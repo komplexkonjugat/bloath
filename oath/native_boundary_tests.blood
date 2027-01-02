@@ -25,6 +25,28 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     goal_receipt(g,name)?
 }
 
+// Exercise the exact selected image with Blood's interpreter as a
+// separate check on the lowering. An evaluator gap is never a trap.
+priv fn boundary_eval(p: Program, args: Vec<blood.eval.Val>, bytes: Option<Vec<u8>> = .None)
+    -> Result<u64,compiler.BirTrapKind> fails { blood.eval.Gap }
+{
+    let heap = blood.eval.heap_new()
+    let inputs: Vec<blood.eval.Val> = []
+    if bytes is .Some(data) {
+        let buf = blood.eval.heap_put(mut heap,.Bytes { bytes: data.clone() })
+        inputs.push(blood.eval.heap_view(mut heap,buf,0,data.len())?)
+    }
+    inputs.append_move(args.clone())
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 2048 } }
+    try {
+        let out = blood.eval.eval_run(p.module,0,inputs,mut heap,move how)?
+        .Ok(blood.eval.eval_bits(out.value)?)
+    } catch {
+        blood.eval.Trap { kind, .. } => .Err(kind)
+        _ => ?
+    }
+}
+
 priv fn goal_receipt(g: NativeGoal, name: str, looped: bool = false) -> oath.declarative.Artifact
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
 {
@@ -60,16 +82,14 @@ priv fn goal_receipt(g: NativeGoal, name: str, looped: bool = false) -> oath.dec
 
 priv fn refuse_goal(g: NativeGoal, a: oath.declarative.Artifact) fails { Problem } {
     let bad = Problem { why: "unexpected native proof" }
-    if (try g.check(EXIT_PROOF,.OKC1)) is .Ok(result) &&
-       (result.verdict != .Unknown || result.bill is .Some) { fail bad }
+    let result = g.check(EXIT_PROOF,.OKC1) ?? fail bad
+    if result.verdict != .Unknown || result.bill is .Some || result.goals.any(|row| row.certificate is .Some) { fail bad }
     if g.replay(a,.OKC1) != .Unknown { fail bad }
 }
 
 priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.Artifact) fails { Problem } {
-    let bad = Problem { why: "invalid native exit accepted" }
     let goal = NativeGoal.Typed { reference: reference.clone(), candidate: wrong.clone() }
-    let result = goal.check(EXIT_PROOF,.OKC1) ?? fail bad
-    if result.verdict != .Unknown || result.bill is .Some || goal.replay(a,.OKC1) != .Unknown { fail bad }
+    refuse_goal(goal,a)?
 }
 
 // With flag false the owner alone encodes the trap tag. A normal return

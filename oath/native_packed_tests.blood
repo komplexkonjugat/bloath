@@ -1,0 +1,98 @@
+namespace oath
+
+// Kyza/blxl jxl/jxltran/util.blood:268-275, read_be32 and read_be64.
+// Expand the halves to the individual shifts at each byte position;
+// reflect the shifts for the wire format in Hemoglobin/window/wire.blood.
+priv fn assembled(n: u64, order: str) -> str {
+    let terms: Vec<str> = []
+    for i in 0..n {
+        let j = if order == "le" { i } else { n-1-i }
+        let offset = if i == 0 { "at" } else { "at + $i" }
+        terms.push("(data[$offset].to_u${8*n}() << ${8*j})")
+    }
+    std.text.join(terms," | ")
+}
+
+@timeout(secs: 120)
+test "native packed compares unaligned standard loads to checked byte assembly in both orders" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for n in [4u64,2u64,8u64] {
+        let width = n*8
+        let name = "util.read_be$width"
+        let header = "namespace util
+            @oath pub fn read_be$width(data: [u8], at: u64) -> u$width"
+        let domain = "requires data.len() >= $n && at <= data.len() - $n"
+        let be = "{ std.bytes.load_u${width}_be(data, at) }"
+        let le = "{ std.bytes.load_u${width}_le(data, at) }"
+        let p = boundary_program("$header $domain $le",name)?
+        let q = boundary_program("$header $domain $be",name)?
+        let bytes: Vec<u8> = [0xff,1,2,3,4,5,6,7,0x80]
+        bytes.truncate(n+1)
+        let exact = Option.Some(bytes.clone())
+        let little = 0x8007060504030201u64 & maximum(width)
+        let big = 0x0102030405060780u64 >> (64-width)
+        assert boundary_eval(p,[.Bits(1)],exact)? == .Ok(little)
+        assert boundary_eval(q,[.Bits(1)],exact)? == .Ok(big)
+        let a = boundary_receipt(p,boundary_program("$header $domain { ${assembled(n,"le")} }",name)?,"le$width")?
+        let _ = boundary_receipt(q,boundary_program("$header $domain { ${assembled(n,"be")} }",name)?,"be$width")?
+        refuse_boundary(p,q,a)?
+        let short = "requires data.len() >= $n && at <= data.len() - ${n-1}"
+        let truncated = boundary_program("$header $short $le",name)?
+        bytes.truncate(n)
+        assert boundary_eval(truncated,[.Bits(1)],.Some(move bytes))? == .Err(.BoundsCheck)
+        refuse_boundary(truncated,truncated,a)?
+        refuse_goal(.Contract(move truncated),a)?
+    }
+}
+
+// mineiro/leech git.blood:92, be, specialized to a four-byte field.
+// The loop consumes a byte per visit. Its replacement reads the same
+// bytes through the remaining window and advances the cursor only once.
+@timeout(secs: 120)
+test "native packed aligns a byte cursor loop with one big-endian read from its tail" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "git.be"
+    let header = "namespace git
+        @oath fn be(d: [u8], at: u64) -> (u32,u64)
+        requires at <= d.len() && d.len() - at >= 4"
+    let looped = "$header {
+        let word: u32 = 0
+        for i in 0..4u64 {
+            word = (word << 8) | d[at + i].to_u32()
+        }
+        (word,at + 4)
+    }"
+    let packed = "$header {
+        let tail = d[at..d.len()]
+        (std.bytes.load_u32_be(tail,0),at + 4)
+    }"
+    let p = boundary_program(looped,name)?
+    let q = boundary_program(packed,name)?
+    let a = goal_receipt(.Typed { reference: p.clone(), candidate: q.clone() },"cursor",true)?
+    let _ = goal_receipt(.Contract(p.clone()),"cursor_loop",true)?
+    let _ = goal_receipt(.Contract(q.clone()),"cursor_load")?
+    refuse_boundary(p,boundary_program(packed.replace("at + 4","at + 3"),name)?,a)?
+    let short = boundary_program(looped.replace(">= 4",">= 3"),name)?
+    refuse_boundary(short,short,a)?
+    refuse_goal(.Contract(move short),a)?
+}
+
+// G-man3207/Hemoglobin window/wire.blood:62. Protect the original
+// endpoint addition itself and keep the zero fallback past the message.
+@timeout(secs: 120)
+test "native packed checks the endpoint addition before testing the message length" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "wire.word_at"
+    let header = "namespace wire
+        @oath priv fn word_at(m: [u8], at: u64) -> u32"
+    let body = "{ if at + 4 <= m.len() { std.bytes.load_u32_le(m,at) } else { 0 } }"
+    let domain = "requires at <= 18446744073709551611u64"
+    let p = boundary_program("$header $domain $body",name)?
+    let a = goal_receipt(.Contract(p.clone()),"wire_word")?
+    let bad = boundary_program("$header $body",name)?
+    refuse_goal(.Contract(bad.clone()),a)?
+    refuse_boundary(bad,bad,a)?
+}

@@ -8,7 +8,7 @@ struct Interval { lo: u64, hi: u64 }
 
 fn Interval.contains(d: Interval, x: u64) -> bool { d.lo <= x && x <= d.hi }
 
-fn Word.label(w: Word) -> str { if w.signed { "i64" } else if w.width == 1 { "bool" } else { "u${w.width}" } }
+fn Word.label(w: Word) -> str { if w.signed { "i${w.width}" } else if w.width == 1 { "bool" } else { "u${w.width}" } }
 
 @derive(Copy, Eq)
 struct Reference {

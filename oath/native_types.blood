@@ -87,7 +87,19 @@ priv fn spell_type(m: compiler.BirModule, nominals: Vec<NativeNominal>, ty: u32,
     if depth > 16 || out.len() > MAX_COMPACT_BIR { fail bad }
     let t = m.types.get_cloned(ty.to_u64()) ?? fail bad
     match t {
-        .Unit | .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 } => bind.Pack.pack(t,mut out.items)
+        .Unit | .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I8 | .I16 | .I32 | .I64 } =>
+            bind.Pack.pack(t,mut out.items)
+        .Str => bind.Pack.pack(t,mut out.items)
+        .Slice { elem } => {
+            if !(m.types.get_view(elem.to_u64()) is .Some(.Scalar { scalar: .U8 | .U32 | .U64 })) { fail bad }
+            bind.Pack.pack(compiler.BirTypeNode.Slice { elem: 0 },mut out.items)
+            spell_type(m,nominals,elem,mut out,depth+1)?
+        }
+        .View { elem } => {
+            if !(m.types.get_view(elem.to_u64()) is .Some(.Str | .Slice)) { fail bad }
+            bind.Pack.pack(compiler.BirTypeNode.View { elem: 0 },mut out.items)
+            spell_type(m,nominals,elem,mut out,depth+1)?
+        }
         .Tuple { items } => {
             bind.Pack.pack(compiler.BirTypeNode.Tuple { items: [] },mut out.items)
             bind.Pack.pack(items.len(),mut out.items)
@@ -209,6 +221,7 @@ enum NativeData {
     Digits(Vec<u32>)
     Product(Vec<u64>)
     Tagged { bits: Vec<u32>, arms: Vec<NativeArm> }
+    Window(NativeWindow)
 }
 struct NativeValue { ty: u32, data: NativeData }
 
@@ -216,6 +229,8 @@ struct Boundary {
     d: oath.declarative.Dag = oath.declarative.Dag.new()
     values: Vec<NativeValue> = []
     expanded: Map<u32,Vec<u32>> = Map.new()
+    comparisons: Map<(u32,u32),u32> = Map.new()
+    deltas: Map<u32,NativeDelta> = Map.new()
     paths: Vec<NativePath> = []
     callers: Vec<NativeCaller> = []
     work: u64 = 0
@@ -233,6 +248,19 @@ fn Boundary.bit(mut b: Boundary, flag: bool) -> u32 {
     if flag { b.d.add(.Fork(z,z)) } else { z }
 }
 
+fn Boundary.unpack_word(mut b: Boundary, raw: u32, n: u64) -> Vec<u32> {
+    let tail = raw
+    let bits: Vec<u32> = []
+    for _ in 0..n {
+        let x = b.d.add(.Left(tail))
+        // A selected storage bit needs no split on its address. Only
+        // mark actual inputs; a projection of a fold must still unfold.
+        bits.push(b.d.guard(x))
+        tail = b.d.add(.Right(tail))
+    }
+    move bits
+}
+
 fn Boundary.word(mut b: Boundary, m: compiler.BirModule, id: u64) -> Vec<u32> fails { Problem } {
     let n = width(m,b.values[id].ty)?
     let bad = Problem { why: "expected a word of the declared width" }
@@ -243,15 +271,7 @@ fn Boundary.word(mut b: Boundary, m: compiler.BirModule, id: u64) -> Vec<u32> fa
                 if bits.len() != n { fail bad }
                 return bits
             }
-            let tail = raw
-            let bits: Vec<u32> = []
-            let z = b.bit(false)
-            let o = b.bit(true)
-            for _ in 0..n {
-                let x = b.d.add(.Left(tail))
-                bits.push(b.d.add(.Select(x,z,o)))
-                tail = b.d.add(.Right(tail))
-            }
+            let bits = b.unpack_word(raw,n)
             b.expanded.insert(raw,bits.clone())
             move bits
         }
@@ -276,6 +296,11 @@ fn Boundary.input(mut b: Boundary, m: compiler.BirModule, ty: u32, raw: u32) -> 
     let data: NativeData = match m.types[ty.to_u64()] {
         .Unit => .Digits([])
         .Scalar | .Bool => .Raw(raw)
+        .Slice | .Str | .View => {
+            let extent = b.d.add(.Left(raw))
+            let storage = b.d.add(.Right(raw))
+            .Window(NativeWindow { storage, base: b.d.digits(0,64), length: b.unpack_word(extent,64) })
+        }
         .Struct | .Tuple => .Product(b.inputs(m,product_types(m,ty)?,raw)?)
         .Enum => {
             let e = native_enum(m,ty)?

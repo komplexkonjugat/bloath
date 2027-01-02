@@ -256,16 +256,9 @@ fn Dag.binary(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fa
         } else if !wrapping && !sign && (machine || sub) { fault = carry }
         bits = move sum
     } else if op is "*" | "*%" {
-        let wide = machine && !wrapping
-        bits = d.product(x,y,if wide { 2*n } else { n },sign)
-        if wide {
-            let fill = if sign { bits[n-1] } else { z }
-            for i in n..2*n {
-                let wrong = d.xor_bit(bits[i],fill)
-                fault = d.mux(wrong,fault,o)
-            }
-            bits.truncate(n)
-        }
+        let (product,overflow) = d.word_product(x,y,n,sort,machine && !wrapping)
+        bits = move product
+        fault = overflow
     } else if op is "/" | "%" {
         let nz = d.any_bit(y)
         fault = d.invert(nz)

@@ -1,0 +1,85 @@
+/// Share the same checked byte positions between a packed access, a
+/// caller's remaining-length test and the corresponding scalar reads.
+/// The remembered operands describe arithmetic, never facts about a path.
+namespace oath
+
+enum NativeDelta { Plus(Vec<u32>,u64), Minus(Vec<u32>,Vec<u32>) }
+
+// Only expand a literal span as wide as one supported load. All other
+// comparisons retain their full subtraction circuit.
+fn Boundary.small_span(mut b: Boundary, x: Vec<u32>) -> Option<u64> {
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let k = 0u64
+    for i in 0..x.len() {
+        if x[i] == z { continue }
+        if x[i] != o || i >= 4 { return .None }
+        k |= 1u64 << i
+    }
+    if k > 0 && k <= 8 { .Some(k) } else { .None }
+}
+
+fn Boundary.remember_delta(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool, result: Vec<u32>) {
+    let z = b.bit(false)
+    let o = b.bit(true)
+    if result == x || result.all(|v| v == z || v == o) { return }
+    let key = b.d.pack(result)
+    if sub { b.deltas.insert(key,.Minus(x.clone(),y.clone())) }
+    else if b.small_span(y) is .Some(k) { b.deltas.insert(key,.Plus(x.clone(),k)) }
+}
+
+// The carry at a literal byte offset is exactly the comparison that a
+// caller can write without first computing the potentially wrapping sum.
+fn Boundary.past_last(mut b: Boundary, at: Vec<u32>, k: u64) -> u32 {
+    let last = b.d.digits(std.u64.MAX-k,64)
+    b.less(last,at)
+}
+
+// Half-open [at, at+k) fits iff the extent can hold k bytes and every
+// position exists without wrap. The last byte must be strictly below
+// len, so even the exclusive endpoint fits in u64. Keep each guard
+// visible to `exits`, including carries for checked index additions.
+fn Boundary.span(mut b: Boundary, at: Vec<u32>, len: Vec<u32>, k: u64) -> u32 {
+    let z = b.bit(false)
+    let width = b.d.digits(k,64)
+    let short = b.less(len,width)
+    let pass = b.less(at,len)
+    for j in 1..k {
+        let delta = b.d.digits(j,64)
+        let (index,_) = b.plus(at,delta,false)
+        let overflow = b.past_last(at,j)
+        let within = b.less(index,len)
+        let ok = b.pick(overflow,within,z)
+        pass = b.pick(pass,z,ok)
+    }
+    let past = b.past_last(at,k)
+    let in_range = b.pick(past,pass,z)
+    b.pick(short,in_range,z)
+}
+
+// For no borrow, (len - k < at) and (len - at < k) both mean
+// [at,at+k) does not fit. For no carry, len < at+k means the same.
+// The wrapped alternatives are real comparisons, including in wrapping
+// code with no preceding overflow check.
+fn Boundary.below(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
+    let raw = b.less(x,y)
+    if x.len() != 64 { return raw }
+    let left = b.d.pack(x)
+    if b.deltas.get_cloned(left) is .Some(.Minus(len,sub)) {
+        let (at,k) = if b.small_span(sub) is .Some(count) { (y.clone(),count) }
+            else if b.small_span(y) is .Some(count) { (sub.clone(),count) }
+            else { return raw }
+        let borrow = b.less(len,sub)
+        let fits = b.span(at,len,k)
+        let short = b.flip(fits)
+        return b.pick(borrow,short,raw)
+    }
+    let right = b.d.pack(y)
+    if b.deltas.get_cloned(right) is .Some(.Plus(at,k)) {
+        let overflow = b.past_last(at,k)
+        let fits = b.span(at,x,k)
+        let short = b.flip(fits)
+        return b.pick(overflow,short,raw)
+    }
+    raw
+}

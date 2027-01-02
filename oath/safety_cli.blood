@@ -263,7 +263,8 @@ priv fn constant_length_trap(f: compiler.BirFunction, trap: u32) -> bool {
 // Only the rejecting edge of an actual source requirement at the entry
 // restricts its domain. The trap stays in the executable. No other edge
 // (including a later jump into the same trap) can use this exception.
-fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>) -> bool {
+fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>,
+                     branch: u32 = 0, clause: u64 = 0) -> bool {
     if trap == 0 || trap.to_u64() >= f.blocks.len() || f.blocks[trap.to_u64()].insts.len() != 0 { return false }
     let found = false
     for b in f.blocks {
@@ -273,7 +274,7 @@ fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin:
             .Branch { then_bb, else_bb, cond, .. } => {
                 if then_bb == trap { return false }
                 if else_bb != trap { continue }
-                if found || b.id != 0 || !source.matches_clause(0,.RequiresViolation,origin,b,cond) { return false }
+                if found || b.id != branch || !source.matches_clause(clause,.RequiresViolation,origin,b,cond) { return false }
                 found = true
             }
             _ => {}

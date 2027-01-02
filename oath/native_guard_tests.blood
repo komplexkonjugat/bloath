@@ -1,0 +1,163 @@
+namespace oath
+
+// Kyza/blxl jxl/modular/predict.blood:154, abs_i32. Compare the wrapping
+// predictor to checked negation on the domain excluding the signed minimum.
+// Apply the same check to the predictor's smaller samples, and to
+// Coobyk/bzapfast blood/src/webp.blood:2254, abs_i64.
+@timeout(secs: 120)
+test "native guards check narrow signed absolute values and reject overflow" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for (ty,hi) in [("i8","127"),("i16","32767"),("i32","2147483647"),("i64","9223372036854775807")] {
+        let name = "predict.abs_$ty"
+        let header = "namespace predict
+            @oath fn abs_$ty(x: $ty) -> $ty"
+        let domain = "requires x != (-$hi - 1)"
+        let checked = "$header $domain { if x < 0 { -x } else { x } }"
+        let original = checked.replace("-x","0${ty}.wrapping_sub(x)")
+        let p = boundary_program(checked,name)?
+        let q = boundary_program(original,name)?
+        let a = boundary_receipt(p,q,"abs_$ty")?
+        let high = hi.parse_u64() ?? fail std.Malformed { at: 0 }
+        assert boundary_eval(p,[.Bits(high+2)])? == .Ok(high)
+        assert boundary_eval(p,[.Bits(high+1)])? == .Err(.RequiresViolation)
+        for bad in [checked.replace(domain,""),"$header { x + 1 }","$header { x - 1 }"] {
+            let broken = boundary_program(bad,name)?
+            let arg = if bad.contains("x + 1") { high } else { high+1 }
+            assert boundary_eval(broken,[.Bits(arg)])? == .Err(.IntegerOverflow)
+            refuse_boundary(broken,broken,a)?
+            refuse_goal(.Contract(move broken),a)?
+        }
+    }
+}
+
+// gustavominions/libopus-blood src/codec/opus_fix.blood:28, fix_mulbb.
+// Shift the low halves through the sign position instead of casting.
+@timeout(secs: 120)
+test "native guards preserve signed low halves through wrapping multiplication and arithmetic shifts" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "opus.fix_mulbb"
+    let header = "namespace opus
+        @oath @overflow(wrap)
+        priv fn fix_mulbb(a: i32, b: i32) -> i32"
+    let p = boundary_program("$header { a.to_i16().to_i32() * b.to_i16().to_i32() }",name)?
+    let shifted = "$header { ((a << 16) >> 16) * ((b << 16) >> 16) }"
+    let q = boundary_program(shifted,name)?
+    let a = boundary_receipt(p,q,"mulbb")?
+    assert boundary_eval(p,[.Bits(0x8000),.Bits(0x8000)])? == .Ok(0x40000000)
+    assert boundary_eval(q,[.Bits(0x8000),.Bits(0x8000)])? == .Ok(0x40000000)
+    let overflow = boundary_program("${header.replace("@overflow(wrap)","")} { a * b }",name)?
+    assert boundary_eval(overflow,[.Bits(0x80000000),.Bits(2)])? == .Err(.IntegerOverflow)
+    refuse_goal(.Contract(overflow.clone()),a)?
+    refuse_boundary(overflow,overflow,a)?
+}
+
+// Coobyk/bzapfast blood/src/chat_export.blood:84, floor_div. Compare
+// the quotient and remainder before the rounding correction, including
+// the two exceptional input classes for each operation.
+@timeout(secs: 120)
+test "native guards enforce signed division and remainder preconditions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "chat.floor_div"
+    let header = "namespace chat
+        @oath priv fn floor_div(a: i64, b: i64) -> i64"
+    let min = "(-9223372036854775807 - 1)"
+    let nz = "b != 0"
+    let safe = "a != $min || b != -1"
+    for (op,label) in [("/","quotient"),("%","remainder")] {
+        let body = "{ a $op b }"
+        let p = boundary_program("$header requires $nz requires $safe $body",name)?
+        let q = boundary_program("$header requires !(b == 0 || (a == $min && b == -1)) $body",name)?
+        let a = boundary_receipt(p,q,label)?
+        let expected = if op == "/" { std.u64.MAX-1 } else { std.u64.MAX }
+        assert boundary_eval(p,[.Bits(std.u64.MAX-6),.Bits(3)])? == .Ok(expected)
+        for clause in [nz.clone(),safe.clone()] {
+            let broken = boundary_program("$header requires $clause $body",name)?
+            if clause == nz {
+                assert boundary_eval(broken,[.Bits(1u64 << 63),.Bits(std.u64.MAX)])? == .Err(.IntegerOverflow)
+            } else {
+                assert boundary_eval(broken,[.Bits(7),.Bits(0)])? == .Err(.DivisionByZero)
+            }
+            refuse_goal(.Contract(broken.clone()),a)?
+            refuse_boundary(broken,broken,a)?
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "native guards retain stacked and short circuit requirements at the entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "predict.abs_i32"
+    let header = "namespace predict
+        @oath fn abs_i32(x: i32) -> i32"
+    let body = "{ if x < 0 { -x } else { x + 1 } }"
+    let lo = "x != (-2147483647 - 1)"
+    let hi = "x < 2147483647"
+    let p = boundary_program("$header requires $lo requires $hi $body",name)?
+    let q = boundary_program("$header requires $lo && $hi $body",name)?
+    let a = boundary_receipt(p,q,"stacked")?
+    let _ = goal_receipt(.Contract(q.clone()),"conjunction")?
+    for clause in [lo,hi] {
+        let broken = boundary_program("$header requires $clause $body",name)?
+        refuse_boundary(p,broken,a)?
+        refuse_goal(.Contract(move broken),a)?
+    }
+}
+
+// Nsttt/vein core/switch/l2.blood:83. A full-width comparison must
+// discharge the reverse subtraction on just the forward clock path.
+@timeout(secs: 120)
+test "native guards share the clock comparison across a checked delta and an early return" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "switching.since"
+    let header = "namespace switching
+        @oath priv fn since(now: u64, then: u64) -> u64"
+    let p = boundary_program("$header { if now > then { now - then } else { 0 } }",name)?
+    let q = boundary_program("$header { if now <= then { return 0 }; now.wrapping_sub(then) }",name)?
+    let a = boundary_receipt(p,q,"delta")?
+    let broken = boundary_program("$header { if now < then { now - then } else { 0 } }",name)?
+    refuse_goal(.Contract(broken.clone()),a)?
+    refuse_boundary(p,broken,a)?
+}
+
+// ks250206/blood-poc projects/lang-bench/langs/blood/native/main.blood:2,
+// the variable shift used by the benchmark. Retain the count as a word.
+@timeout(secs: 120)
+test "native guards compare wrapping shifts to explicit mask and complement wiring" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "bench.rotl32"
+    let header = "namespace bench
+        @oath @overflow(wrap) priv fn rotl32(x: u32, r: u32) -> u32"
+    let body = "{ (x << r) | (x >> (32u32 - r)) }"
+    let p = boundary_program("$header $body",name)?
+    let mask = "{ (x << (r & 31)) | (x >> ((32u32 - r) & 31)) }"
+    let q = boundary_program("$header $mask",name)?
+    let a = boundary_receipt(p,q,"rotate")?
+    let checked = header.replace("@overflow(wrap)","")
+    refuse_goal(.Contract(boundary_program("$checked $body",name)?),a)?
+    refuse_boundary(p,boundary_program("$header ${mask.replace("31","15")}",name)?,a)?
+}
+
+// Coobyk/bzapfast blood/src/video.blood:437. The two-bit orientation
+// partitions the complete input, including every high-bit combination.
+@timeout(secs: 120)
+test "native guards align a finite switch with complementary arithmetic" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "video.orientation_turns"
+    let header = "namespace video
+        @oath pub fn orientation_turns(orientation: u8) -> u8"
+    let p = boundary_program("$header {
+        match orientation & 0x03 { 1 => 3, 2 => 2, 3 => 1, _ => 0 }
+    }",name)?
+    let q = boundary_program("$header { ((~orientation & 3) + 1) & 3 }",name)?
+    let a = boundary_receipt(p,q,"orientation")?
+    let change = "$header { (((orientation ^ 3) & 3) + 1) & 3 }"
+    let _ = boundary_receipt(q,boundary_program(change,name)?,"xor")?
+    refuse_boundary(p,boundary_program(change.replace("^ 3","^ 2"),name)?,a)?
+}
