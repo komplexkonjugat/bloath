@@ -83,13 +83,10 @@ test "prime declaration and export totals" provide { std.sys.SystemFs } {
 }
 
 // Each module joins the project only after its dependencies.
-priv fn replay_prime(target: str)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
-    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+priv fn prime_project(target: str) -> (SortingModule,oath.declarative.Sources)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
 {
-    let temp = std.r#test.TempDir.with_prefix("oath-native-prime")?
-    defer std.r#test.TempDir.close_quiet(move temp)
-    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
     let batch = prime_modules()
     assert batch.len() == 15
     let sources = sorting_sources(std.text.split_whitespace("addition bits logic order capacity product digits
@@ -101,7 +98,17 @@ priv fn replay_prime(target: str)
         let file = oath.declarative.Source { name: spec.name.clone(), text }
         sources.project.push(move file)
     }
-    let spec = batch[index]
+    (batch[index].clone(),move sources)
+}
+
+priv fn replay_prime(target: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-native-prime")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let (spec,sources) = prime_project(target)?
     let file = sources.project[sources.project.len()-1]
     let lib = sources.load(file)?
     assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
@@ -161,22 +168,25 @@ priv fn replay_prime(target: str)
     assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
     assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,saved.view_of(),.OKC1)
     assert search_damage(pin,actual,ticks,saved)
-    if spec.name == "agreement" {
-        // Rebuild the subject for each wrong instruction. The link to
-        // the packed scan must fail even with a matching source pin.
-        for (op,wrong) in [("read_op = bounds.both","read_op = bounds.either"),
-                           ("write_op = bounds.either","write_op = bounds.both")] {
-            let changed = file.clone()
-            changed.text = file.text.replace(op,wrong)
-            assert changed.text != file.text
-            let other = subject(sources.load(changed)?)
-            let bad = oath.declarative.check(changed,oath.declarative.Request {
-                expected: other.clone(), actual: other, sources: sources.clone(), format: .OKC1
-            })?
-            assert bad.verdict == .Unknown && bad.bill is .None
-            assert bad.goals.any(|g| g.id.starts_with("agreement/linked/") && g.status == .Unproved)
-        }
-    }
+}
+
+// Rebuild the subject for each wrong instruction. The link to
+// the packed scan must fail even with a matching source pin.
+priv fn reject_prime_instruction(op: str, wrong: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, oath.declarative.Diagnostic }
+{
+    let (_,sources) = prime_project("agreement")?
+    let file = sources.project[sources.project.len()-1]
+    let changed = file.clone()
+    changed.text = file.text.replace(op,wrong)
+    assert changed.text != file.text
+    let other = subject(sources.load(changed)?)
+    let bad = oath.declarative.check(changed,oath.declarative.Request {
+        expected: other.clone(), actual: other, sources: sources.clone(), format: .OKC1
+    })?
+    assert bad.verdict == .Unknown && bad.bill is .None
+    assert bad.goals.any(|g| g.id.starts_with("agreement/linked/") && g.status == .Unproved)
 }
 
 @timeout(secs: 180)
@@ -247,6 +257,16 @@ test "replay prime/odd_loop.proof" provide { std.sys.SystemFs, std.sys.SystemEnv
 @timeout(secs: 180)
 test "replay prime/agreement.proof" provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
     replay_prime("agreement")?
+}
+
+@timeout(secs: 180)
+test "prime linked read rejects OR in place of AND" provide { std.sys.SystemFs } {
+    reject_prime_instruction("read_op = bounds.both","read_op = bounds.either")?
+}
+
+@timeout(secs: 180)
+test "prime linked write rejects AND in place of OR" provide { std.sys.SystemFs } {
+    reject_prime_instruction("write_op = bounds.either","write_op = bounds.both")?
 }
 
 @timeout(secs: 180)
