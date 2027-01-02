@@ -1,0 +1,27 @@
+import areas
+import bounds
+import spec
+import order
+import words
+import machine
+import loops
+import run
+
+fn edges(slot,n) = run.guard(machine.I64NatBool(slot,n),run.guard(spec.D(slot,n),
+    run.guard(machine.I64NatBool(slot,words.plus(n,words.one)),
+    run.guard(machine.I64NatBool(slot,areas.perimeter(slot,n)),run.returned(areas.perimeter(slot,n))))));
+
+lemma value(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures edges(slot,n) == run.returned(areas.perimeter(slot,n)); {
+    rewrite areas.fits forward at lhs where { h by areas.smaller; };
+    rewrite bounds.within_domain {x:n} forward at lhs;
+    rewrite areas.fits {n:words.plus(n,words.one)} forward at lhs where { h by areas.edge; };
+    rewrite areas.border_fits forward at lhs;
+    finish by compute;
+}
+
+lemma entry(slot,inner,n) requires h: order.Le(n,spec.million(slot));
+ensures loops.EqualRuns(loops.trace(nil,edges(slot,n)),loops.trace(nil,edges(slot,n))); {
+    rewrite value forward at goal;
+    finish by compute;
+}

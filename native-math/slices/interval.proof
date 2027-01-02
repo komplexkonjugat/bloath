@@ -1,0 +1,602 @@
+import ranges
+import slice_search
+import replace
+import order
+import sequences
+import addition
+import halves
+import midpoint
+import binary
+import boundary
+import run
+import iteration
+import linear
+import merge
+import unsigned
+
+fn Interval(a,b) = fork(a,b);
+fn inc(a) = fork(nil,a);
+fn distance(s) = replace.gap(right(s),left(s));
+fn size(xs) = sequences.length(xs);
+fn data(xs) = slice_search.records(xs);
+fn low(s,m) = Interval(left(s),m);
+fn high(s,m) = Interval(inc(m),right(s));
+fn cut(slot,inner,xs,p) = ranges.cut(slot,inner,xs,p);
+fn sorted_issue(slot,xs) = sequences.Sorted(slot,data(xs));
+
+// Keep the unconditional bounds apart from the two inequalities
+// about the reference cut. The latter are used only on sorted input.
+pred Inside(xs,s) = order.Le(left(s),right(s)) && order.Le(right(s),size(xs));
+pred Between(slot,inner,xs,p,s) = order.Le(left(s),cut(slot,inner,xs,p)) && order.Le(cut(slot,inner,xs,p),right(s));
+pred Position(slot,inner,xs,p,r) = order.Le(r,size(xs)) &&
+    select(sorted_issue(slot,xs),r,cut(slot,inner,xs,p)) == cut(slot,inner,xs,p);
+
+fn after_read(slot,xs,p,s,more,m) = select(ranges.test(slot,xs,p,m),replace.resume_at(more,low(s,m)),
+    select(order.le(inc(m),replace.limit(slot)),replace.resume_at(more,high(s,m)),run.fault));
+fn probe_at(slot,xs,p,s,more,m) = select(order.lt(m,size(xs)),after_read(slot,xs,p,s,more,m),run.fault);
+fn search_step(slot,f,xs,p,s,more) = select(order.lt(left(s),right(s)),
+    replace.guarded(slot,f,left(s),right(s),probe_at(slot,xs,p,s,more,replace.index(slot,f,left(s),right(s)))),
+    run.returned(left(s)));
+
+lemma readable(slot,xs,s,m) requires inv: Inside(xs,s); requires mb: order.Lt(m,right(s));
+ensures order.Lt(m,size(xs)); { finish by order.le_trans {a:inc(m),b:right(s),c:size(xs)}; }
+
+lemma narrow_left(slot,xs,s,m) requires inv: Inside(xs,s);
+requires am: order.Le(left(s),m); requires mb: order.Lt(m,right(s));
+ensures Inside(xs,low(s,m)) && order.Lt(distance(low(s,m)),distance(s)); {
+    have a: left(low(s,m)) == left(s) by compute;
+    have b: right(low(s,m)) == m by compute;
+    have n: order.Le(m,size(xs)) by order.weaken {a:m,b:size(xs)} where { h by readable; };
+    have d: order.Lt(replace.gap(m,left(s)),distance(s)) by replace.shrink_left {a:left(s),j:m,b:right(s)};
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by congr using [am,n,d];
+}
+lemma narrow_right(slot,xs,s,m) requires inv: Inside(xs,s);
+requires am: order.Le(left(s),m); requires mb: order.Lt(m,right(s));
+ensures Inside(xs,high(s,m)) && order.Lt(distance(high(s,m)),distance(s)); {
+    have a: left(high(s,m)) == inc(m) by compute;
+    have b: right(high(s,m)) == right(s) by compute;
+    have n: order.Le(right(s),size(xs)) by logic;
+    have d: order.Lt(replace.gap(right(s),inc(m)),distance(s))
+        by replace.shrink_right {a:left(s),j:inc(m),b:right(s)} where { aj by replace.widen {a:left(s),b:m}; };
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by congr using [mb,n,d];
+}
+lemma left_cut(slot,inner,outer,xs,p,s,m) requires inv: Inside(xs,s);
+requires before: Between(slot,inner,xs,p,s); requires mb: order.Lt(m,right(s));
+requires miss: ranges.test(slot,xs,p,m) == nil;
+ensures Between(slot,inner,xs,p,low(s,m)); {
+    have a: left(low(s,m)) == left(s) by compute;
+    have b: right(low(s,m)) == m by compute;
+    have l: order.Le(left(s),cut(slot,inner,xs,p)) by logic;
+    have r: order.Le(cut(slot,inner,xs,p),m) by ranges.fails_at {i:m} where { h by readable; };
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by congr using [l,r];
+}
+lemma right_cut(slot,inner,outer,work,xs,p,s,m) requires inv: Inside(xs,s);
+requires before: Between(slot,inner,xs,p,s); requires mb: order.Lt(m,right(s));
+requires down: ranges.Down(slot,inner,outer,xs,p); requires sorted: slice_search.ordered(slot,xs,nil) == run.yes;
+requires pass: linear.neg(ranges.test(slot,xs,p,m)) == nil;
+ensures Between(slot,inner,xs,p,high(s,m)); {
+    have a: left(high(s,m)) == inc(m) by compute;
+    have b: right(high(s,m)) == right(s) by compute;
+    have l: order.Lt(m,cut(slot,inner,xs,p)) by ranges.passes {i:m} where { h by readable; ok by ranges.ordered; };
+    have r: order.Le(cut(slot,inner,xs,p),right(s)) by logic;
+    rewrite a forward at goal;
+    rewrite b forward at goal;
+    finish by congr using [l,r];
+}
+lemma advance(slot,inner,outer,frame,xs,p,s,more,m)
+requires fit: replace.Fits(slot,size(xs)); requires inv: Inside(xs,s); requires mb: order.Lt(m,right(s));
+ensures probe_at(slot,xs,p,s,more,m) == select(ranges.test(slot,xs,p,m),
+    replace.resume_at(more,low(s,m)),replace.resume_at(more,high(s,m))); {
+    have ok: order.Lt(m,size(xs)) by readable;
+    have safe: replace.Fits(slot,inc(m)) by order.le_trans {a:inc(m),b:size(xs),c:replace.limit(slot)};
+    have step: select(nil,replace.resume_at(more,high(s,m)),run.fault) == replace.resume_at(more,high(s,m)) by compute;
+    rewrite ok forward at lhs;
+    rewrite safe forward at lhs;
+    rewrite step forward at lhs;
+    finish by compute;
+}
+lemma progress(slot,inner,outer,frame,f,xs,p,s,more)
+requires hf: replace.Midpoint(slot,f,left(s),right(s)); requires fit: replace.Fits(slot,size(xs));
+requires inv: Inside(xs,s); requires go: order.Lt(left(s),right(s));
+ensures search_step(slot,f,xs,p,s,more) == probe_at(slot,xs,p,s,more,replace.mean(left(s),right(s))); {
+    have b: replace.Fits(slot,right(s)) by order.le_trans {a:right(s),b:size(xs),c:replace.limit(slot)};
+    have a: replace.Fits(slot,left(s)) by order.le_trans {a:left(s),b:right(s),c:replace.limit(slot)};
+    have v: right(fork(run.yes,replace.mean(left(s),right(s)))) == replace.mean(left(s),right(s)) by compute;
+    rewrite replace.selected {a:left(s),b:right(s)} forward at lhs;
+    rewrite go forward at lhs;
+    rewrite v forward at lhs;
+    finish by compute;
+}
+lemma stop(slot,inner,outer,frame,f,xs,p,s,more) requires done: order.Le(right(s),left(s));
+ensures search_step(slot,f,xs,p,s,more) == run.returned(left(s)); {
+    finish by order.fail_lt {a:left(s),b:right(s),x:replace.guarded(slot,f,left(s),right(s),
+        probe_at(slot,xs,p,s,more,replace.index(slot,f,left(s),right(s)))),y:run.returned(left(s))};
+}
+lemma stop_cut(slot,inner,xs,p,s) requires before: Between(slot,inner,xs,p,s);
+requires done: order.Le(right(s),left(s));
+ensures replace.nat(left(s)) == replace.nat(cut(slot,inner,xs,p)); {
+    finish by order.le_antisym {a:left(s),b:cut(slot,inner,xs,p)}
+        where { ba by order.le_trans {a:cut(slot,inner,xs,p),b:right(s),c:left(s)}; };
+}
+lemma same_probe(slot,inner,outer,frame,xs,p,s,l,r,m)
+requires a: replace.resume_at(l,low(s,m)) == replace.resume_at(r,low(s,m));
+requires b: replace.resume_at(l,high(s,m)) == replace.resume_at(r,high(s,m));
+ensures probe_at(slot,xs,p,s,l,m) == probe_at(slot,xs,p,s,r,m); {
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    finish by refl;
+}
+lemma aligned(slot,inner,outer,frame,depth,f,g,xs,p,s,l,r)
+requires hf: replace.Midpoint(slot,f,left(s),right(s)); requires hg: replace.Midpoint(slot,g,left(s),right(s));
+requires a: replace.resume_at(l,low(s,replace.index(slot,g,left(s),right(s)))) ==
+    replace.resume_at(r,low(s,replace.index(slot,g,left(s),right(s))));
+requires b: replace.resume_at(l,high(s,replace.index(slot,g,left(s),right(s)))) ==
+    replace.resume_at(r,high(s,replace.index(slot,g,left(s),right(s))));
+ensures search_step(slot,f,xs,p,s,l) == search_step(slot,g,xs,p,s,r); {
+    rewrite hf forward at lhs;
+    rewrite hg backward at lhs;
+    rewrite same_probe {m:replace.index(slot,g,left(s),right(s))} forward at lhs;
+    finish by refl;
+}
+
+// A path state holds the remaining slice and the absolute offset of
+// its first word. The upper endpoint can only decrease. This proof
+// uses the two physical child sizes, independently of the test.
+fn start(v) = binary.rank(right(v));
+fn end(v) = addition.add(start(v),size(left(v)));
+fn state(slot,inner,xs,p,k) = binary.path(slot,inner,p,k,data(xs));
+fn child_end(s,b) = addition.add(binary.offset(s,b),size(binary.descend(s,b)));
+lemma child_bound(slot,s,b) ensures order.Le(child_end(s,b),size(midpoint.unfocus(s))); {
+    rewrite sequences.length_join {xs:midpoint.before(s),ys:fork(midpoint.pivot(s),midpoint.after(s))} forward at lhs;
+    induction b {
+        nil => {
+            have child: binary.descend(s,nil) == midpoint.before(s) by compute;
+            have offset: binary.offset(s,nil) == nil by compute;
+            rewrite child forward at lhs;
+            rewrite offset forward at lhs;
+            rewrite addition.zero_add {n:size(midpoint.before(s))} forward at lhs;
+            finish by order.le_add {a:size(midpoint.before(s)),b:size(fork(midpoint.pivot(s),midpoint.after(s)))};
+        }
+        fork(u,v) => {
+            have child: binary.descend(s,b) == midpoint.after(s) by compute;
+            have offset: binary.offset(s,b) == inc(size(midpoint.before(s))) by compute;
+            have tail: size(fork(midpoint.pivot(s),midpoint.after(s))) == inc(size(midpoint.after(s))) by compute;
+            rewrite child forward at lhs;
+            rewrite offset forward at lhs;
+            rewrite tail forward at lhs;
+            rewrite addition.add_succ {a:size(midpoint.before(s)),b:size(midpoint.after(s))} forward at lhs;
+            have more: addition.add(inc(size(midpoint.before(s))),size(midpoint.after(s))) ==
+                inc(addition.add(size(midpoint.before(s)),size(midpoint.after(s)))) by compute;
+            rewrite more forward at lhs;
+            finish by order.le_refl {a:inc(addition.add(size(midpoint.before(s)),size(midpoint.after(s))))};
+        }
+    }
+}
+lemma move_bound(slot,inner,p,ys)
+ensures order.Le(addition.add(binary.amount(slot,p,ys),size(binary.move(slot,p,ys))),size(ys)); {
+    induction ys {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            have a: binary.amount(slot,p,ys) == binary.offset(binary.center(slot,ys),binary.outcome(slot,p,ys)) by compute;
+            have b: binary.move(slot,p,ys) == binary.descend(binary.center(slot,ys),binary.outcome(slot,p,ys)) by compute;
+            have c: midpoint.unfocus(binary.center(slot,ys)) == ys by {
+                rewrite binary.center_step {xs:r} forward at lhs;
+                finish by midpoint.middle_rebuild {xs:r};
+            };
+            have d: order.Le(child_end(binary.center(slot,ys),binary.outcome(slot,p,ys)),size(ys)) by {
+                calc bound {
+                    from order.le(child_end(binary.center(slot,ys),binary.outcome(slot,p,ys)),size(ys));
+                    == order.le(child_end(binary.center(slot,ys),binary.outcome(slot,p,ys)),size(midpoint.unfocus(binary.center(slot,ys))))
+                        by congr using [c];
+                    == nil by child_bound {s:binary.center(slot,ys),b:binary.outcome(slot,p,ys)};
+                }
+                finish by bound;
+            };
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by d;
+        }
+    }
+}
+lemma decreases_end(slot,inner,p,v) ensures order.Le(end(binary.step(slot,p,v)),end(v)); {
+    have a: start(binary.step(slot,p,v)) == addition.add(binary.amount(slot,p,left(v)),start(v)) by compute;
+    have b: left(binary.step(slot,p,v)) == binary.move(slot,p,left(v)) by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite addition.add_assoc {a:binary.amount(slot,p,left(v)),b:start(v),c:size(binary.move(slot,p,left(v)))} forward at lhs;
+    rewrite addition.add_comm {a:binary.amount(slot,p,left(v)),b:start(v),c:size(binary.move(slot,p,left(v)))} forward at lhs;
+    finish by order.add_mono {a:start(v),b:addition.add(binary.amount(slot,p,left(v)),size(binary.move(slot,p,left(v)))),
+        c:size(left(v))} where { h by move_bound {ys:left(v)}; };
+}
+lemma path_bound(slot,inner,outer,xs,p,k) ensures order.Le(end(state(slot,inner,xs,p,k)),size(xs)); {
+    induction k {
+        nil => {
+            have a: left(state(slot,inner,xs,p,nil)) == data(xs) by compute;
+            have b: start(state(slot,inner,xs,p,nil)) == nil by compute;
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            rewrite addition.zero_add {n:size(data(xs))} forward at lhs;
+            rewrite slice_search.size forward at lhs;
+            finish by order.le_refl {a:size(xs)};
+        }
+        fork(z,r) => {
+            rewrite binary.path_step {h:r,xs:data(xs)} forward at lhs;
+            finish by order.le_trans {a:end(binary.step(slot,p,state(slot,inner,xs,p,r))),
+                b:end(state(slot,inner,xs,p,r)),c:size(xs)} where { ab by decreases_end {v:state(slot,inner,xs,p,r)}; };
+        }
+    }
+}
+
+// Use the callee's absolute result to split the remaining slice.
+// In particular no array position comes from the linear reference.
+fn focus(slot,ys,a,m) = select(ys,binary.center(slot,ys),midpoint.cut(slot,replace.gap(m,a),ys));
+fn prediction(v) = fork(run.yes,replace.mean(start(v),end(v)));
+fn decision(slot,p,z) = binary.decision(slot,p,midpoint.pivot(z));
+fn update(slot,p,v,z) = fork(select(left(v),nil,binary.descend(z,decision(slot,p,z))),
+    fork(addition.add(select(left(v),nil,binary.offset(z,decision(slot,p,z))),start(v)),
+        sequences.join(binary.events(right(v)),select(left(v),nil,sequences.single(binary.probe(z,decision(slot,p,z)))))));
+fn execute(slot,p,v,u) = update(slot,p,v,focus(slot,left(v),start(v),right(u)));
+lemma translate(slot,ys,a)
+ensures replace.gap(replace.mean(a,addition.add(a,size(ys))),a) == halves.right_size(size(ys)); {
+    rewrite unsigned.half_shift {n:size(ys)} backward at lhs;
+    finish by order.drop_add {b:halves.right_size(size(ys))};
+}
+lemma center(slot,inner,ys,a)
+ensures focus(slot,ys,a,replace.mean(a,addition.add(a,size(ys)))) == binary.center(slot,ys); {
+    rewrite translate forward at lhs;
+    induction ys {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            have h: halves.right_size(size(ys)) == halves.left_size(size(r)) by compute;
+            rewrite h forward at lhs;
+            rewrite binary.center_step {xs:r} forward at goal;
+            rewrite binary.middle_cut {xs:r} forward at goal;
+            finish by compute;
+        }
+    }
+}
+lemma predicted_step(slot,inner,p,v)
+ensures execute(slot,p,v,prediction(v)) == binary.step(slot,p,v); {
+    have a: right(prediction(v)) == replace.mean(start(v),end(v)) by compute;
+    rewrite a forward at lhs;
+    rewrite center {ys:left(v),a:start(v)} forward at lhs;
+    finish by refl;
+}
+
+// Record only the callee's flag and numeric answer. A padded visit
+// to an empty slice is idle. The caller checks the bounds on replay.
+fn observe(slot,f,v) = select(left(v),prediction(v),replace.report(slot,f,start(v),end(v)));
+fn log(slot,inner,outer,f,xs,p,k) = fold(k,nil,t,
+    fork(observe(slot,f,state(slot,inner,xs,p,right(left(t)))),right(right(t))));
+fn schedule(slot,inner,outer,xs,p,k) = fold(k,nil,t,
+    fork(prediction(state(slot,inner,xs,p,right(left(t)))),right(right(t))));
+pred Midpoints(slot,inner,outer,f,xs,p,k) = log(slot,inner,outer,f,xs,p,k) == schedule(slot,inner,outer,xs,p,k);
+
+lemma pointwise(slot,inner,outer,f,v)
+requires hf: replace.Midpoint(slot,f,start(v),end(v)); requires fit: replace.Fits(slot,end(v));
+requires live: order.Lt(start(v),end(v));
+ensures observe(slot,f,v) == prediction(v); {
+    have lo: replace.Fits(slot,start(v)) by order.le_trans {a:start(v),b:end(v),c:replace.limit(slot)}
+        where { ab by order.le_add {a:start(v),b:size(left(v))}; };
+    rewrite replace.selected {a:start(v),b:end(v)} forward at lhs;
+    finish by order.constant_select {x:left(v),y:prediction(v)};
+}
+lemma inactive(slot,inner,outer,f,v) requires empty: left(v) == nil;
+ensures observe(slot,f,v) == prediction(v); {
+    rewrite empty forward at goal;
+    finish by compute;
+}
+lemma available(slot,inner,outer,xs,p,k) requires fit: replace.Fits(slot,size(xs));
+ensures replace.Fits(slot,end(state(slot,inner,xs,p,k))); {
+    finish by order.le_trans {a:end(state(slot,inner,xs,p,k)),b:size(xs),c:replace.limit(slot)}
+        where { ab by path_bound; };
+}
+
+// A read is strictly below the current upper bound. Prove the
+// increment fits independently, using that the upper bound fits.
+fn active(ys) = run.neg(ys);
+fn check(ys,r) = select(active(ys),r,nil);
+fn inspect(slot,v,c) = select(check(left(v),order.lt(right(c),end(v))),
+    select(check(left(v),order.le(inc(right(c)),replace.limit(slot))),left(c),nil),nil);
+lemma nonempty(slot,a,x,r) ensures order.Lt(a,addition.add(a,size(fork(x,r)))); {
+    have len: size(fork(x,r)) == inc(size(r)) by compute;
+    rewrite len forward at lhs;
+    rewrite addition.add_succ {b:size(r)} forward at lhs;
+    rewrite order.drop_heads {a:a,b:addition.add(a,size(r)),x:nil,y:nil} forward at lhs;
+    finish by order.le_add {b:size(r)};
+}
+lemma read_ok(slot,a,ys)
+ensures check(ys,order.lt(replace.mean(a,addition.add(a,size(ys))),addition.add(a,size(ys)))) == nil; {
+    induction ys {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            have ok: order.Lt(a,addition.add(a,size(ys))) by nonempty;
+            have h: order.Lt(replace.mean(a,addition.add(a,size(ys))),addition.add(a,size(ys))) by
+                replace.upper {b:addition.add(a,size(ys)),m:replace.mean(a,addition.add(a,size(ys)))}
+                    where { ok by replace.mean_bounds {b:addition.add(a,size(ys))}; };
+            rewrite h forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma increment_ok(slot,a,b,c) requires bc: order.Le(b,c);
+ensures select(order.le(a,b),order.le(a,c),nil) == nil; {
+    have step: select(order.le(a,b),select(order.le(b,c),order.le(a,c),nil),nil) == nil
+        by sequences.guarded_trans;
+    have keep: select(order.le(b,c),order.le(a,c),nil) == order.le(a,c)
+        by { rewrite bc forward at lhs; finish by compute; };
+    rewrite keep backward at lhs;
+    finish by step;
+}
+lemma checked(slot,inner,v) requires fit: replace.Fits(slot,end(v));
+ensures inspect(slot,v,prediction(v)) == run.yes; {
+    have val: right(prediction(v)) == replace.mean(start(v),end(v)) by compute;
+    have read: check(left(v),order.lt(replace.mean(start(v),end(v)),end(v))) == nil
+        by read_ok {a:start(v),ys:left(v)};
+    have safe: check(left(v),order.le(inc(replace.mean(start(v),end(v))),replace.limit(slot))) == nil
+        by merge.guard_trans {d:active(left(v)),e:order.lt(replace.mean(start(v),end(v)),end(v)),
+            f:order.le(inc(replace.mean(start(v),end(v))),replace.limit(slot))}
+            where { b by increment_ok {a:inc(replace.mean(start(v),end(v))),b:end(v),c:replace.limit(slot)}; };
+    rewrite val forward at lhs;
+    rewrite read forward at lhs;
+    rewrite safe forward at lhs;
+    finish by compute;
+}
+fn consume(slot,p,c,r) = fork(run.both(inspect(slot,right(r),c),left(r)),execute(slot,p,right(r),c));
+fn replay(slot,inner,xs,p,cs) = fold(cs,fork(run.yes,fork(data(xs),binary.done)),t,
+    consume(slot,p,left(left(t)),right(right(t))));
+lemma next_call(slot,inner,outer,xs,p,c,cs)
+ensures replay(slot,inner,xs,p,fork(c,cs)) == consume(slot,p,c,replay(slot,inner,xs,p,cs)); {
+    have a: left(left(fork(fork(c,cs),fork(replay(slot,inner,xs,p,c),replay(slot,inner,xs,p,cs))))) == c by compute;
+    have b: right(right(fork(fork(c,cs),fork(replay(slot,inner,xs,p,c),replay(slot,inner,xs,p,cs))))) ==
+        replay(slot,inner,xs,p,cs) by compute;
+    calc step {
+        from replay(slot,inner,xs,p,fork(c,cs));
+        == consume(slot,p,left(left(fork(fork(c,cs),fork(replay(slot,inner,xs,p,c),replay(slot,inner,xs,p,cs))))),
+            right(right(fork(fork(c,cs),fork(replay(slot,inner,xs,p,c),replay(slot,inner,xs,p,cs)))))) by compute;
+        == consume(slot,p,c,replay(slot,inner,xs,p,cs)) by congr using [a,b];
+    }
+    finish by step;
+}
+lemma next_schedule(slot,inner,outer,frame,xs,p,z,k)
+ensures schedule(slot,inner,outer,xs,p,fork(z,k)) ==
+    fork(prediction(state(slot,inner,xs,p,k)),schedule(slot,inner,outer,xs,p,k)); {
+    have a: right(left(fork(fork(z,k),fork(schedule(slot,inner,outer,xs,p,z),schedule(slot,inner,outer,xs,p,k))))) == k by compute;
+    have b: right(right(fork(fork(z,k),fork(schedule(slot,inner,outer,xs,p,z),schedule(slot,inner,outer,xs,p,k))))) ==
+        schedule(slot,inner,outer,xs,p,k) by compute;
+    calc step {
+        from schedule(slot,inner,outer,xs,p,fork(z,k));
+        == fork(prediction(state(slot,inner,xs,p,
+            right(left(fork(fork(z,k),fork(schedule(slot,inner,outer,xs,p,z),schedule(slot,inner,outer,xs,p,k))))))),
+            right(right(fork(fork(z,k),fork(schedule(slot,inner,outer,xs,p,z),schedule(slot,inner,outer,xs,p,k)))))) by compute;
+        == fork(prediction(state(slot,inner,xs,p,k)),schedule(slot,inner,outer,xs,p,k)) by congr using [a,b];
+    }
+    finish by step;
+}
+lemma follow(slot,inner,p,v) requires fit: replace.Fits(slot,end(v));
+ensures consume(slot,p,prediction(v),fork(run.yes,v)) == fork(run.yes,binary.step(slot,p,v)); {
+    have a: right(fork(run.yes,v)) == v by compute;
+    rewrite a forward at lhs;
+    rewrite predicted_step forward at lhs;
+    rewrite checked forward at lhs;
+    finish by compute;
+}
+// Mask only the induction parameter. The actual input is recovered
+// below for every representable length.
+fn bounded(slot,xs) = select(order.le(size(xs),replace.limit(slot)),xs,nil);
+lemma select_size(slot,c,xs,n)
+ensures order.le(size(select(c,xs,nil)),n) == select(c,order.le(size(xs),n),nil); {
+    induction c {
+        nil => {
+            have keep: select(c,xs,nil) == xs by compute;
+            rewrite keep forward at lhs;
+            finish by compute;
+        }
+        fork(x,r) => {
+            have clear: size(select(c,xs,nil)) == nil by compute;
+            rewrite clear forward at lhs;
+            rewrite sequences.zero_le {b:n} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+lemma bounded_fit(slot,inner,xs) ensures replace.Fits(slot,size(bounded(slot,xs))); {
+    rewrite select_size {c:order.le(size(xs),replace.limit(slot)),n:replace.limit(slot)} forward at lhs;
+    finish by sequences.clear {v:order.le(size(xs),replace.limit(slot))};
+}
+lemma replay_zero(slot,inner,outer,frame,xs,p)
+ensures replay(slot,inner,xs,p,schedule(slot,inner,outer,xs,p,nil)) == fork(run.yes,state(slot,inner,xs,p,nil)); {
+    finish by compute;
+}
+lemma replay_bounded(slot,inner,outer,frame,xs,p,k)
+ensures replay(slot,inner,bounded(slot,xs),p,schedule(slot,inner,outer,bounded(slot,xs),p,k)) ==
+    fork(run.yes,state(slot,inner,bounded(slot,xs),p,k)); {
+    induction k {
+        nil => { finish by replay_zero {xs:bounded(slot,xs)}; }
+        fork(z,r) => {
+            rewrite next_schedule {xs:bounded(slot,xs),k:r} forward at lhs;
+            rewrite next_call {xs:bounded(slot,xs),c:prediction(state(slot,inner,bounded(slot,xs),p,r)),
+                cs:schedule(slot,inner,outer,bounded(slot,xs),p,r)} forward at lhs;
+            rewrite r_ih forward at lhs;
+            rewrite binary.path_step {h:r,xs:data(bounded(slot,xs))} forward at rhs;
+            finish by follow {v:state(slot,inner,bounded(slot,xs),p,r)} where {
+                fit by available {xs:bounded(slot,xs),k:r} where { fit by bounded_fit; };
+            };
+        }
+    }
+}
+lemma replay_path(slot,inner,outer,frame,xs,p,k) requires fit: replace.Fits(slot,size(xs));
+ensures replay(slot,inner,xs,p,schedule(slot,inner,outer,xs,p,k)) == fork(run.yes,state(slot,inner,xs,p,k)); {
+    have keep: bounded(slot,xs) == xs by { rewrite fit forward at lhs; finish by compute; };
+    rewrite keep backward at goal;
+    finish by replay_bounded;
+}
+
+// A caller supplies the pointwise contract along the finite list of
+// visited arguments. The induction step only needs the next argument.
+lemma next_log(slot,inner,outer,frame,f,xs,p,z,k)
+ensures log(slot,inner,outer,f,xs,p,fork(z,k)) ==
+    fork(observe(slot,f,state(slot,inner,xs,p,k)),log(slot,inner,outer,f,xs,p,k)); {
+    have a: right(left(fork(fork(z,k),fork(log(slot,inner,outer,f,xs,p,z),log(slot,inner,outer,f,xs,p,k))))) == k by compute;
+    have b: right(right(fork(fork(z,k),fork(log(slot,inner,outer,f,xs,p,z),log(slot,inner,outer,f,xs,p,k))))) ==
+        log(slot,inner,outer,f,xs,p,k) by compute;
+    calc step {
+        from log(slot,inner,outer,f,xs,p,fork(z,k));
+        == fork(observe(slot,f,state(slot,inner,xs,p,
+            right(left(fork(fork(z,k),fork(log(slot,inner,outer,f,xs,p,z),log(slot,inner,outer,f,xs,p,k))))))),
+            right(right(fork(fork(z,k),fork(log(slot,inner,outer,f,xs,p,z),log(slot,inner,outer,f,xs,p,k)))))) by compute;
+        == fork(observe(slot,f,state(slot,inner,xs,p,k)),log(slot,inner,outer,f,xs,p,k)) by congr using [a,b];
+    }
+    finish by step;
+}
+lemma extend(slot,inner,outer,frame,f,xs,p,z,k) requires prior: Midpoints(slot,inner,outer,f,xs,p,k);
+requires fit: replace.Fits(slot,size(xs));
+requires hf: replace.Midpoint(slot,f,start(state(slot,inner,xs,p,k)),end(state(slot,inner,xs,p,k)));
+requires live: order.Lt(start(state(slot,inner,xs,p,k)),end(state(slot,inner,xs,p,k)));
+ensures Midpoints(slot,inner,outer,f,xs,p,fork(z,k)); {
+    rewrite next_log forward at lhs;
+    rewrite next_schedule forward at rhs;
+    rewrite prior forward at lhs;
+    rewrite pointwise {v:state(slot,inner,xs,p,k)} forward at lhs where { fit by available; };
+    finish by refl;
+}
+lemma empty_log(slot,inner,outer,frame,f,xs,p) ensures Midpoints(slot,inner,outer,f,xs,p,nil); {
+    finish by compute;
+}
+lemma pad(slot,inner,outer,frame,f,xs,p,z,k) requires prior: Midpoints(slot,inner,outer,f,xs,p,k);
+requires empty: left(state(slot,inner,xs,p,k)) == nil;
+ensures Midpoints(slot,inner,outer,f,xs,p,fork(z,k)); {
+    rewrite next_log forward at lhs;
+    rewrite next_schedule forward at rhs;
+    rewrite prior forward at lhs;
+    rewrite inactive {v:state(slot,inner,xs,p,k)} forward at lhs;
+    finish by refl;
+}
+
+fn input(slot,xs) = linear.take(slot,replace.narrow32(slot,size(xs)),xs);
+lemma narrow_input(slot,inner,xs) requires fit: replace.Fits(slot,size(xs)); ensures input(slot,xs) == xs; {
+    have empty: linear.drop(size(xs),xs) == nil by {
+        rewrite iteration.canonical_index {n:xs,i:xs} forward at lhs;
+        finish by order.le_refl {a:xs};
+    };
+    rewrite replace.narrow_exact {n:size(xs)} forward at lhs;
+    calc full {
+        from linear.take(slot,size(xs),xs);
+        == sequences.join(linear.take(slot,size(xs),xs),linear.drop(size(xs),xs)) by {
+            rewrite empty forward at rhs;
+            rewrite sequences.join_empty {xs:linear.take(slot,size(xs),xs)} forward at rhs;
+            finish by refl;
+        };
+        == xs by linear.take_drop {n:size(xs)};
+    }
+    finish by full;
+}
+
+fn answer(slot,inner,xs,p) = binary.binary(slot,inner,p,data(xs));
+fn clock(slot,inner,xs,p) = binary.events(answer(slot,inner,xs,p));
+fn rank(slot,inner,xs,p) = binary.rank(answer(slot,inner,xs,p));
+fn conclude(r) = run.guard(left(r),select(left(right(r)),run.returned(start(right(r))),run.fault));
+fn search_run(slot,inner,outer,f,xs,p,k) = select(k,run.fault,
+    conclude(replay(slot,inner,input(slot,xs),p,log(slot,inner,outer,f,input(slot,xs),p,right(k)))));
+fn fuel(slot,inner,xs,p) = inc(clock(slot,inner,xs,p));
+pred Returns(slot,inner,xs,p,t) = run.normal(t) == run.yes && Position(slot,inner,xs,p,run.value(t));
+
+lemma finished(slot,inner,outer,xs,p)
+ensures state(slot,inner,xs,p,clock(slot,inner,xs,p)) == fork(nil,answer(slot,inner,xs,p)); {
+    have path: binary.Executes(slot,inner,p,data(xs),answer(slot,inner,xs,p)) by binary.binary_safe {xs:data(xs)};
+    have pair: answer(slot,inner,xs,p) == fork(rank(slot,inner,xs,p),clock(slot,inner,xs,p))
+        by binary.pack_answer {xs:data(xs),h:binary.level(slot,inner,data(xs))};
+    rewrite path forward at lhs;
+    rewrite pair backward at lhs;
+    finish by refl;
+}
+lemma result_bound(slot,inner,outer,xs,p) ensures order.Le(rank(slot,inner,xs,p),size(xs)); {
+    have bound: order.Le(end(state(slot,inner,xs,p,clock(slot,inner,xs,p))),size(xs))
+        by path_bound {k:clock(slot,inner,xs,p)};
+    have pos: start(state(slot,inner,xs,p,clock(slot,inner,xs,p))) == rank(slot,inner,xs,p)
+        by { rewrite finished forward at lhs; finish by compute; };
+    rewrite pos backward at lhs;
+    finish by order.le_trans {a:start(state(slot,inner,xs,p,clock(slot,inner,xs,p))),
+        b:end(state(slot,inner,xs,p,clock(slot,inner,xs,p))),c:size(xs)} where {
+        ab by order.le_add {a:start(state(slot,inner,xs,p,clock(slot,inner,xs,p))),
+            b:size(left(state(slot,inner,xs,p,clock(slot,inner,xs,p))))};
+    };
+}
+lemma exact_balance(slot,inner,outer,xs,p)
+ensures boundary.balance(slot,inner,p,clock(slot,inner,xs,p),data(xs)) == rank(slot,inner,xs,p); {
+    have a: linear.linear(slot,inner,p,left(fork(nil,answer(slot,inner,xs,p)))) == nil by compute;
+    have b: start(fork(nil,answer(slot,inner,xs,p))) == rank(slot,inner,xs,p) by compute;
+    rewrite finished forward at lhs;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    finish by binary.unary_rank {h:binary.level(slot,inner,data(xs)),xs:data(xs)};
+}
+lemma position(slot,inner,outer,work,xs,p) requires down: ranges.Down(slot,inner,outer,xs,p);
+ensures Position(slot,inner,xs,p,rank(slot,inner,xs,p)); {
+    have bound: order.Le(rank(slot,inner,xs,p),size(xs)) by result_bound;
+    have guard: select(sorted_issue(slot,xs),linear.ordered(slot,inner,outer,p,data(xs)),nil) == nil by {
+        have h: linear.hypothesis(slot,inner,outer,p,data(xs)) == sorted_issue(slot,xs)
+            by { rewrite down forward at lhs; finish by compute; };
+        rewrite h backward at lhs;
+        finish by linear.implication_guard {xs:data(xs)};
+    };
+    have cond: select(sorted_issue(slot,xs),rank(slot,inner,xs,p),cut(slot,inner,xs,p)) == cut(slot,inner,xs,p)
+        by sequences.propagate {d:sorted_issue(slot,xs),t:linear.ordered(slot,inner,outer,p,data(xs)),
+            u:rank(slot,inner,xs,p),v:cut(slot,inner,xs,p)} where {
+            ih by {
+                rewrite exact_balance backward at lhs;
+                finish by boundary.conserve {xs:data(xs),h:clock(slot,inner,xs,p)};
+            };
+        };
+    rewrite bound forward at goal;
+    rewrite cond forward at goal;
+    finish by logic;
+}
+lemma sorted_result(slot,inner,outer,work,xs,p) requires down: ranges.Down(slot,inner,outer,xs,p);
+requires sorted: slice_search.ordered(slot,xs,nil) == run.yes;
+ensures rank(slot,inner,xs,p) == cut(slot,inner,xs,p); {
+    finish by boundary.binary_linear {xs:data(xs)} where { downwards by ranges.ordered; };
+}
+
+lemma run_value(slot,inner,outer,frame,f,xs,p) requires fit: replace.Fits(slot,size(xs));
+requires hf: Midpoints(slot,inner,outer,f,xs,p,clock(slot,inner,xs,p));
+ensures search_run(slot,inner,outer,f,xs,p,fuel(slot,inner,xs,p)) == run.returned(rank(slot,inner,xs,p)); {
+    have ticks: right(fuel(slot,inner,xs,p)) == clock(slot,inner,xs,p) by compute;
+    rewrite ticks forward at lhs;
+    rewrite narrow_input forward at lhs;
+    rewrite hf forward at lhs;
+    rewrite replay_path {k:clock(slot,inner,xs,p)} forward at lhs;
+    rewrite finished forward at lhs;
+    finish by compute;
+}
+lemma with_position(slot,inner,outer,frame,xs,p,r) requires ok: Position(slot,inner,xs,p,r);
+ensures run.yes == run.yes && Position(slot,inner,xs,p,r); { finish by logic; }
+lemma finish_search(slot,inner,outer,frame,f,xs,p)
+requires fit: replace.Fits(slot,size(xs)); requires down: ranges.Down(slot,inner,outer,xs,p);
+requires hf: Midpoints(slot,inner,outer,f,xs,p,clock(slot,inner,xs,p));
+ensures Returns(slot,inner,xs,p,search_run(slot,inner,outer,f,xs,p,fuel(slot,inner,xs,p))); {
+    have n: run.normal(run.returned(rank(slot,inner,xs,p))) == run.yes by compute;
+    have v: run.value(run.returned(rank(slot,inner,xs,p))) == rank(slot,inner,xs,p) by compute;
+    rewrite run_value forward at goal;
+    rewrite n forward at goal;
+    rewrite v forward at goal;
+    finish by with_position {r:rank(slot,inner,xs,p)} where { ok by position {work:frame}; };
+}
+
+// Exchange depends only on the calls actually observed up to the
+// supplied fuel. There is no ordering or downward-closure premise.
+lemma exchange(slot,inner,outer,frame,f,g,xs,p,k)
+requires hf: Midpoints(slot,inner,outer,f,input(slot,xs),p,right(k));
+requires hg: Midpoints(slot,inner,outer,g,input(slot,xs),p,right(k));
+requires live: run.normal(search_run(slot,inner,outer,f,xs,p,k)) == run.yes;
+ensures replace.EqualRuns(replace.trace(k,search_run(slot,inner,outer,f,xs,p,k)),
+    replace.trace(k,search_run(slot,inner,outer,g,xs,p,k))); {
+    finish by replace.replace_run {x:search_run(slot,inner,outer,f,xs,p,k),y:search_run(slot,inner,outer,g,xs,p,k)}
+        where { eq by { rewrite hf forward at lhs; rewrite hg forward at rhs; finish by refl; }; };
+}
